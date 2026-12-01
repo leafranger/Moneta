@@ -1,0 +1,5 @@
+# Fine riga coerenti tra Windows (laptop) e Linux (homelab)
+* text=auto eol=lf
+*.bat text eol=crlf
+gradlew text eol=lf
+*.jar binary
