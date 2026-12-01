@@ -12,10 +12,21 @@ import java.net.InetAddress
  */
 class EzbConfig(
     val baseUrl: HttpUrl,
-    val token: String,
+    token: String,
     val timezone: String = "Europe/Rome",
     val lanOverride: Pair<String, InetAddress>? = null,
 ) {
+    /** Token senza spazi o a capo incollati per sbaglio. */
+    val token: String = token.trim()
+
+    init {
+        // Un carattere non valido farebbe fallire OkHttp sul thread di rete (crash su Android).
+        // Il messaggio non contiene il token.
+        require(this.token.isNotEmpty() && this.token.all { it in '!'..'~' }) {
+            "Token API non valido: deve contenere solo caratteri ASCII stampabili, senza spazi"
+        }
+    }
+
     override fun toString(): String =
         "EzbConfig(baseUrl=$baseUrl, timezone=$timezone, lanOverride=${lanOverride?.first})"
 }

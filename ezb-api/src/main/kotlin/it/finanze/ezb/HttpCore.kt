@@ -53,7 +53,13 @@ internal class HttpCore(
         }
     }.build()
 
-    private val writes: OkHttpClient = reads.newBuilder().retryOnConnectionFailure(false).build()
+    // Le scritture non vengono mai ripetute da OkHttp: né dopo un errore di connessione né seguendo
+    // un redirect (307/308 rimanderebbe il corpo). Un redirect diventa UnexpectedResponse.
+    private val writes: OkHttpClient = reads.newBuilder()
+        .retryOnConnectionFailure(false)
+        .followRedirects(false)
+        .followSslRedirects(false)
+        .build()
     private val uploads: OkHttpClient = writes.newBuilder().readTimeout(60, TimeUnit.SECONDS).build()
 
     private val jsonType = "application/json; charset=utf-8".toMediaType()
@@ -129,10 +135,13 @@ internal class HttpCore(
 }
 
 /** Esegue la chiamata OkHttp in modo sospendibile; annullare la coroutine annulla la richiesta. */
-private suspend fun Call.await(): Response = suspendCancellableCoroutine { cont ->
+internal suspend fun Call.await(): Response = suspendCancellableCoroutine { cont ->
     cont.invokeOnCancellation { cancel() }
     enqueue(object : Callback {
-        override fun onResponse(call: Call, response: Response) = cont.resume(response)
+        // Se la coroutine è già stata annullata la risposta viene scartata: va chiusa,
+        // altrimenti la connessione non torna nel pool.
+        override fun onResponse(call: Call, response: Response) =
+            cont.resume(response) { _, _, _ -> response.close() }
         override fun onFailure(call: Call, e: IOException) = cont.resumeWithException(e)
     })
 }

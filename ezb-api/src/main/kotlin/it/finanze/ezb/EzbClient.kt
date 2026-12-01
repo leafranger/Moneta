@@ -81,7 +81,11 @@ class EzbClient(config: EzbConfig, logger: ((String) -> Unit)? = null) {
 
     // --- Scritture: mai ritentate qui. Dopo EzbException.Network l'esito sul server è sconosciuto. ---
 
-    /** Crea una transazione. Ritentare solo con lo stesso `clientSessionId` (vedi design §8). */
+    /**
+     * Crea una transazione. Ritentare solo con lo stesso `clientSessionId` (vedi design §8).
+     * Esito sconosciuto sul server dopo [EzbException.Network] **e** dopo l'annullamento della
+     * coroutine (CancellationException) a richiesta già partita: il Sync Engine li tratta allo stesso modo.
+     */
     suspend fun addTransaction(req: TransactionCreateDto): TransactionDto =
         http.postJson("transactions/add.json", encode(TransactionCreateDto.serializer(), req), TransactionDto.serializer())
 

@@ -19,26 +19,31 @@ La prima sincronizzazione dell'app scrive sul database vero: serve un backup che
    ls -la /opt/homelab/backups/
    ```
 
-2. **[richiede approvazione]** Copia coerente con SQLite (funziona anche con l'app accesa):
+2. **[richiede approvazione]** Copia coerente con SQLite (funziona anche con l'app accesa).
+   `sqlite3` gira come uid 1000, lo stesso di ezBookkeeping, e mai come root: un `sqlite3` lanciato da root
+   sul database vivo può creare file `-wal`/`-shm` di proprietà di root e bloccare le scritture dell'app.
+   Il nome del backup contiene l'ora, così una seconda esecuzione nello stesso giorno non sovrascrive la prima.
 
    ```bash
-   sudo sqlite3 /opt/homelab/appdata/ezbookkeeping/data/ezbookkeeping.db \
-     ".backup '/opt/homelab/backups/ezbookkeeping-$(date +%F).db'"
-   sudo sqlite3 /opt/homelab/backups/ezbookkeeping-$(date +%F).db "PRAGMA integrity_check;"
+   DB=/opt/homelab/appdata/ezbookkeeping/data/ezbookkeeping.db
+   BK=/opt/homelab/backups/ezbookkeeping-$(date +%F-%H%M).db
+   sudo -u '#1000' sqlite3 -readonly "$DB" ".backup '$BK'"
+   sudo -u '#1000' sqlite3 -readonly "$BK" "PRAGMA integrity_check;"
    ```
 
-   Atteso: `ok`.
+   Atteso: `ok`. Se uid 1000 non può scrivere in `/opt/homelab/backups/`, fermarsi e chiedere all'utente
+   invece di passare a root.
 
 3. **[richiede approvazione]** Prova di ripristino in un container temporaneo, isolato da `proxy` e `finance_tailnet`, raggiungibile solo da localhost:
 
    ```bash
-   mkdir -p /tmp/ebk-restore/data && cp /opt/homelab/backups/ezbookkeeping-$(date +%F).db /tmp/ebk-restore/data/ezbookkeeping.db
+   mkdir -p /tmp/ebk-restore/data && cp "$BK" /tmp/ebk-restore/data/ezbookkeeping.db
    sudo chown -R 1000:1000 /tmp/ebk-restore
    docker run -d --name ebk-restore-test -p 127.0.0.1:18080:8080 \
      -v /tmp/ebk-restore/data:/ezbookkeeping/data mayswind/ezbookkeeping:2.2.0
    curl -s http://127.0.0.1:18080/api/v1/systems/version.json   # atteso: errore di autenticazione JSON (server vivo)
-   sudo sqlite3 /tmp/ebk-restore/data/ezbookkeeping.db "SELECT COUNT(*) FROM \"transaction\" WHERE deleted = 0;"
-   sudo sqlite3 /opt/homelab/appdata/ezbookkeeping/data/ezbookkeeping.db "SELECT COUNT(*) FROM \"transaction\" WHERE deleted = 0;"
+   sudo -u '#1000' sqlite3 -readonly /tmp/ebk-restore/data/ezbookkeeping.db "SELECT COUNT(*) FROM \"transaction\" WHERE deleted = 0;"
+   sudo -u '#1000' sqlite3 -readonly "$DB" "SELECT COUNT(*) FROM \"transaction\" WHERE deleted = 0;"
    ```
 
    Atteso: il container parte e risponde; i due conteggi coincidono. Il percorso interno dei dati (`/ezbookkeeping/data`) e il nome della tabella vanno verificati prima sul `compose.yaml` attuale e sullo schema (`.tables`).
