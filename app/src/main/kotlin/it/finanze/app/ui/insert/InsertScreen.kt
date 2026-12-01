@@ -1,0 +1,265 @@
+package it.finanze.app.ui.insert
+
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
+import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.CloudDownload
+import androidx.compose.material.icons.rounded.CloudOff
+import androidx.compose.material.icons.rounded.CloudUpload
+import androidx.compose.material.icons.rounded.Edit
+import androidx.compose.material.icons.rounded.Mic
+import androidx.compose.material.icons.rounded.PhotoCamera
+import androidx.compose.material.icons.rounded.Repeat
+import androidx.compose.material.icons.rounded.Settings
+import androidx.compose.material3.Button
+import androidx.compose.material3.FilledIconButton
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.IconButtonDefaults
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateMapOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.buildAnnotatedString
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.withStyle
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import it.finanze.app.domain.QuickEntry
+import it.finanze.app.ui.components.AnimatedAmount
+import it.finanze.app.ui.components.EmptyState
+import it.finanze.app.ui.components.QuickTile
+import it.finanze.app.ui.components.SaveSnackbar
+import it.finanze.app.ui.components.SaveSnackbarState
+import it.finanze.app.ui.components.TxKind
+import it.finanze.app.ui.components.TypeSelector
+import it.finanze.app.ui.components.swipeToChangeKind
+import it.finanze.app.ui.formatCents
+import kotlinx.coroutines.delay
+
+private const val AGGIORNA_OROLOGIO_MS = 30_000L
+
+/**
+ * Schermata iniziale (spec §8.1): totali di oggi e del mese, tipo, abituali a un tocco, "+ Importo".
+ * [onOpenAmount] apre il tastierino (precompilato o no) per il tipo scelto; Scrivi, Foto e Voce
+ * aprono il foglio "In arrivo" con [onOpenComingSoon]; [offline] lo decide la shell.
+ */
+@Composable
+fun InsertScreen(
+    vm: InsertViewModel,
+    onOpenAmount: (QuickEntry?, TxKind) -> Unit,
+    onOpenComingSoon: () -> Unit,
+    onOpenSettings: () -> Unit,
+    offline: Boolean,
+    modifier: Modifier = Modifier,
+) {
+    val ui by vm.ui.collectAsStateWithLifecycle()
+    val conferma = remember { SaveSnackbarState(vm.undoSeconds) }
+    // Salvataggi per tessera: il lampo parte solo per la tessera appena salvata
+    val salvataggi = remember { mutableStateMapOf<String, Int>() }
+    val tipo by rememberUpdatedState(ui.kind)
+    val apriImporto by rememberUpdatedState(onOpenAmount)
+
+    LaunchedEffect(vm) {
+        vm.events.collect { e ->
+            when (e) {
+                is InsertEvent.Saved -> {
+                    e.entryKey?.let { salvataggi[it] = (salvataggi[it] ?: 0) + 1 }
+                    conferma.show(e.message) { vm.undo(e.localId) }
+                }
+                is InsertEvent.OpenAmount -> apriImporto(e.prefill, tipo)
+            }
+        }
+    }
+    LaunchedEffect(vm) {
+        while (true) {
+            vm.refresh()
+            delay(AGGIORNA_OROLOGIO_MS)
+        }
+    }
+
+    Surface(modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
+        Box(Modifier.fillMaxSize()) {
+            Column(
+                Modifier
+                    .fillMaxSize()
+                    .swipeToChangeKind(ui.kind, vm::selectKind)
+                    .padding(horizontal = 16.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                RigaStato(offline, ui.pending, onOpenSettings)
+                Totali(ui, vm.monthName())
+                TypeSelector(ui.kind, vm::selectKind)
+                Box(Modifier.weight(1f).fillMaxWidth()) {
+                    when {
+                        !ui.hasData -> EmptyState(
+                            Icons.Rounded.CloudDownload,
+                            "Ancora nessun dato",
+                            "Scarica i dati da casa per iniziare",
+                        )
+                        ui.entries.isEmpty() -> EmptyState(
+                            Icons.Rounded.Repeat,
+                            "Nessuna abituale",
+                            "Le spese che ripeti appariranno qui",
+                        )
+                        else -> Abituali(
+                            entries = ui.entries,
+                            salvataggi = salvataggi,
+                            onTap = vm::tap,
+                            onLongPress = { apriImporto(it, ui.kind) },
+                        )
+                    }
+                }
+                BarraInBasso(
+                    onImporto = { onOpenAmount(null, ui.kind) },
+                    onInArrivo = onOpenComingSoon,
+                )
+            }
+            SaveSnackbar(
+                conferma,
+                Modifier
+                    .align(Alignment.BottomCenter)
+                    .padding(start = 16.dp, end = 16.dp, bottom = 84.dp),
+            )
+        }
+    }
+}
+
+@Composable
+private fun RigaStato(offline: Boolean, pending: Int, onOpenSettings: () -> Unit) {
+    Row(Modifier.fillMaxWidth().heightIn(min = 48.dp), verticalAlignment = Alignment.CenterVertically) {
+        statusText(offline, pending)?.let { testo ->
+            Icon(
+                if (offline) Icons.Rounded.CloudOff else Icons.Rounded.CloudUpload,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.size(14.dp),
+            )
+            Spacer(Modifier.width(4.dp))
+            Text(testo, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+        Spacer(Modifier.weight(1f))
+        IconButton(onClick = onOpenSettings) {
+            Icon(Icons.Rounded.Settings, contentDescription = "Impostazioni", tint = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+    }
+}
+
+/** "Oggi" con il contatore animato e, sotto, il mese confrontato con lo stesso tratto del precedente. */
+@Composable
+private fun Totali(ui: InsertUi, mese: String) {
+    Column {
+        Text("Oggi", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        AnimatedAmount(ui.todayCents, MaterialTheme.typography.displaySmall)
+        val variazione = monthChangeText(ui.monthCents, ui.prevMonthSameSpanCents)
+        val inCalo = ui.monthCents < ui.prevMonthSameSpanCents
+        Text(
+            buildAnnotatedString {
+                append("$mese ${formatCents(ui.monthCents)}")
+                if (variazione != null) {
+                    append(" · ")
+                    // Lime solo per la variazione favorevole; un aumento resta neutro, mai rosso
+                    if (inCalo) {
+                        withStyle(SpanStyle(color = MaterialTheme.colorScheme.secondary)) { append(variazione) }
+                    } else {
+                        append(variazione)
+                    }
+                    append(" sul mese scorso")
+                }
+            },
+            style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+    }
+}
+
+@Composable
+private fun Abituali(
+    entries: List<QuickEntry>,
+    salvataggi: Map<String, Int>,
+    onTap: (QuickEntry) -> Unit,
+    onLongPress: (QuickEntry) -> Unit,
+) {
+    LazyVerticalGrid(
+        columns = GridCells.Fixed(2),
+        horizontalArrangement = Arrangement.spacedBy(10.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp),
+        contentPadding = PaddingValues(bottom = 8.dp),
+        modifier = Modifier.fillMaxSize(),
+    ) {
+        items(entries, key = { it.key }) { entry ->
+            // Il conteggio al momento in cui la tessera entra in composizione non va rigiocato:
+            // si passa a QuickTile solo ciò che è successo dopo.
+            val giaVisti = remember { salvataggi[entry.key] ?: 0 }
+            QuickTile(
+                entry = entry,
+                onClick = { onTap(entry) },
+                onLongClick = { onLongPress(entry) },
+                flash = (salvataggi[entry.key] ?: 0) - giaVisti,
+            )
+        }
+    }
+}
+
+@Composable
+private fun BarraInBasso(onImporto: () -> Unit, onInArrivo: () -> Unit) {
+    Row(
+        Modifier.fillMaxWidth().padding(bottom = 12.dp),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Button(
+            onClick = onImporto,
+            shape = RoundedCornerShape(18.dp),
+            modifier = Modifier.weight(1f).height(56.dp),
+        ) {
+            Icon(Icons.Rounded.Add, contentDescription = null)
+            Spacer(Modifier.width(6.dp))
+            Text("Importo", style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.SemiBold, fontSize = 15.sp)
+        }
+        PulsanteInArrivo(Icons.Rounded.Edit, "Scrivi", onInArrivo)
+        PulsanteInArrivo(Icons.Rounded.PhotoCamera, "Foto", onInArrivo)
+        PulsanteInArrivo(Icons.Rounded.Mic, "Voce", onInArrivo)
+    }
+}
+
+@Composable
+private fun PulsanteInArrivo(icon: ImageVector, descrizione: String, onClick: () -> Unit) {
+    FilledIconButton(
+        onClick = onClick,
+        shape = RoundedCornerShape(16.dp),
+        colors = IconButtonDefaults.filledIconButtonColors(
+            containerColor = MaterialTheme.colorScheme.surfaceContainer,
+            contentColor = MaterialTheme.colorScheme.onSurface,
+        ),
+        modifier = Modifier.size(48.dp),
+    ) {
+        Icon(icon, contentDescription = descrizione)
+    }
+}
