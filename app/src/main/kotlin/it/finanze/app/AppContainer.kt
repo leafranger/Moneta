@@ -9,6 +9,7 @@ import it.finanze.app.data.remote.EzbRemoteSource
 import it.finanze.app.security.AppLock
 import it.finanze.app.security.KeystoreCipher
 import it.finanze.app.security.SecretStore
+import it.finanze.app.security.tokenFingerprint as fingerprintOf
 import it.finanze.app.sync.PullSync
 import it.finanze.app.sync.PullWorker
 import it.finanze.ezb.EzbClient
@@ -54,6 +55,10 @@ class AppContainer(private val context: Context) {
     fun database(): FinanzeDatabase? = db
 
     fun hasToken(): Boolean = secrets.hasToken()
+
+    /** Impronta del token in uso (lunghezza e hash parziale), per la diagnostica. Mai il token. */
+    @Synchronized
+    fun tokenFingerprint(): String? = token?.let { t -> fingerprintOf(t) }
 
     /** Salva un nuovo token (app sbloccata). La sync successiva userà il nuovo token. */
     @Synchronized

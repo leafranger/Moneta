@@ -29,6 +29,7 @@ import kotlinx.coroutines.flow.catch
 fun StatusScreen(
     db: FinanzeDatabase,
     syncState: StateFlow<SyncState>?,
+    tokenFingerprint: String?,
     onSyncNow: () -> Unit,
     onReplaceToken: () -> Unit,
     onWipe: () -> Unit,
@@ -42,6 +43,7 @@ fun StatusScreen(
 
     Column(Modifier.fillMaxSize().padding(24.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
         Text(ui.message)
+        tokenFingerprint?.let { Text("Token in uso: $it") }
         Button(onClick = onSyncNow, enabled = state != SyncState.Running) { Text("Sincronizza ora") }
         OutlinedButton(onClick = onReplaceToken) { Text("Sostituisci token") }
         OutlinedButton(onClick = { confirmWipe = true }) { Text("Esci e cancella dati locali") }

@@ -136,6 +136,7 @@ class MainActivity : FragmentActivity() {
                     else -> StatusScreen(
                         db = db,
                         syncState = container.pullSync()?.state,
+                        tokenFingerprint = container.tokenFingerprint(),
                         onSyncNow = { app.appScope.launch { container.pullIfStale(force = true) } },
                         onReplaceToken = { replacingToken.value = true },
                         onWipe = ::reset,
