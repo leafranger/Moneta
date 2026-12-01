@@ -22,7 +22,8 @@ import it.finanze.app.security.tokenFingerprint as fingerprintOf
 
 /**
  * Dipendenze dell'app, costruite a mano. Database e token esistono solo dopo lo sblocco:
- * al blocco si fermano le sync in corso, poi si chiude il database e il token esce dalla memoria.
+ * al blocco si svuotano i ViewModel della sessione, si fermano le sync in corso, poi si chiude il
+ * database e il token esce dalla memoria.
  */
 class AppContainer(private val context: Context, scope: CoroutineScope) {
 
@@ -35,6 +36,9 @@ class AppContainer(private val context: Context, scope: CoroutineScope) {
     private val cipher = KeystoreCipher()
     val secrets = SecretStore(context.noBackupFilesDir, cipher)
     private val syncJobs = SyncJobs(scope)
+
+    /** Chi tiene il database aperto (la shell con i suoi ViewModel) si registra qui per il blocco. */
+    val session = SessionHooks()
 
     private var db: FinanzeDatabase? = null
     val writer = LocalWriter(db = ::database, clock = { System.currentTimeMillis() / 1000 })
@@ -56,8 +60,12 @@ class AppContainer(private val context: Context, scope: CoroutineScope) {
         lock.unlocked()
     }
 
-    /** Ferma le sync, aspetta che finiscano, poi chiude il database e dimentica il token. */
+    /**
+     * Svuota i ViewModel della sessione, ferma le sync e aspetta che finiscano, poi chiude il
+     * database e dimentica il token. L'ordine conta: nessuno deve più interrogare il database chiuso.
+     */
     suspend fun lockAndClose() {
+        session.beforeClose()
         syncJobs.stopAndJoin()
         synchronized(this) {
             pull = null

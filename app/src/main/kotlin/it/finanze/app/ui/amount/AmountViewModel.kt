@@ -23,6 +23,7 @@ import it.finanze.app.ui.formatCents
 import java.time.Instant
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -270,26 +271,36 @@ class AmountViewModel(
 
     init {
         viewModelScope.launch {
-            val dalle = apertura - Places.GIORNI_FINESTRA * 86_400L
-            val gruppi = db.tagDao().observeGroups().first()
-            val gruppoLuogo = Places.groupId(gruppi)
-            val d = Dati(
-                conti = db.accountDao().observeAll().first(),
-                categorie = db.categoryDao().observeAll().first(),
-                luoghi = db.tagDao().observeAll().first().filter { it.groupId == gruppoLuogo },
-                storico = db.transactionDao().since(dalle).filter { it.time <= apertura },
-                predefinito = db.metadataDao().get(MetaKeys.DEFAULT_ACCOUNT),
-                ora = Instant.ofEpochSecond(apertura).atZone(zone).hour,
-                zone = zone,
-                adesso = apertura,
-            )
-            // Ciò che è stato digitato nel frattempo resta
-            scelte.update { s ->
-                val base = if (prefill != null) d.daAbituale(prefill, s.kind) else d.predefinite(Scelte(s.kind, accountId = d.contoPredefinito()))
-                base.copy(input = s.input, time = s.time, comment = s.comment)
+            try {
+                carica(db, prefill)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                // Database chiuso dal blocco mentre la pagina si apriva: niente dati, niente salvataggio
             }
-            dati.value = d
         }
+    }
+
+    private suspend fun carica(db: FinanzeDatabase, prefill: QuickEntry?) {
+        val dalle = apertura - Places.GIORNI_FINESTRA * 86_400L
+        val gruppi = db.tagDao().observeGroups().first()
+        val gruppoLuogo = Places.groupId(gruppi)
+        val d = Dati(
+            conti = db.accountDao().observeAll().first(),
+            categorie = db.categoryDao().observeAll().first(),
+            luoghi = db.tagDao().observeAll().first().filter { it.groupId == gruppoLuogo },
+            storico = db.transactionDao().since(dalle).filter { it.time <= apertura },
+            predefinito = db.metadataDao().get(MetaKeys.DEFAULT_ACCOUNT),
+            ora = Instant.ofEpochSecond(apertura).atZone(zone).hour,
+            zone = zone,
+            adesso = apertura,
+        )
+        // Ciò che è stato digitato nel frattempo resta
+        scelte.update { s ->
+            val base = if (prefill != null) d.daAbituale(prefill, s.kind) else d.predefinite(Scelte(s.kind, accountId = d.contoPredefinito()))
+            base.copy(input = s.input, time = s.time, comment = s.comment)
+        }
+        dati.value = d
     }
 
     private fun risolvi(d: Dati?, s: Scelte): AmountUi {

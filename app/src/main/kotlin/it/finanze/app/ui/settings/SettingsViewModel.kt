@@ -24,6 +24,7 @@ import java.time.Instant
 import java.time.ZoneId
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
@@ -89,7 +90,8 @@ class SettingsViewModel(
         meta.observe(MetaKeys.DEFAULT_ACCOUNT),
     ) { fissate, senzaTocco, predefinito -> Triple(csv(fissate), csv(senzaTocco).toSet(), predefinito) }
 
-    // La finestra delle abituali si calcola all'apertura: le Impostazioni restano aperte poco
+    // La finestra delle abituali si calcola alla creazione: il ViewModel vive nell'archivio della
+    // pagina e si ricrea a ogni apertura delle Impostazioni
     private val storico = db.transactionDao()
         .observeBetween(clock() / 1000 - Places.GIORNI_FINESTRA * 86_400L, Long.MAX_VALUE)
 
@@ -129,6 +131,8 @@ class SettingsViewModel(
             pending = s.pending,
             problems = s.problems,
         )
+    }.catch {
+        // Database chiuso dal blocco: resta l'ultimo stato, la pagina se ne sta andando
     }.stateIn(
         viewModelScope,
         SharingStarted.Eagerly,

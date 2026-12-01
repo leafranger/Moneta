@@ -90,7 +90,8 @@ enum class Tab(val label: String, val icon: ImageVector) {
 /** Pagine aperte sopra le schede. */
 sealed interface Overlay {
     data class Amount(val prefill: QuickEntry?, val kind: TxKind) : Overlay
-    data object Settings : Overlay
+    /** Classe e non object: ogni apertura è un'istanza nuova, quindi un ViewModel nuovo. */
+    class Settings : Overlay
     data object ComingSoon : Overlay
 }
 
@@ -101,7 +102,7 @@ sealed interface Overlay {
 @Composable
 fun AppShell(container: AppContainer, db: FinanzeDatabase, onReplaceToken: () -> Unit, onWipe: () -> Unit) {
     // Nell'archivio dell'activity: sopravvive ai cambi di configurazione
-    val stato: ShellState = viewModel()
+    val stato: ShellState = viewModel { ShellState(container.session) }
     // I ViewModel tengono il database, che cambia a ogni sblocco: un archivio per sessione
     ViewModelScope(stato, ShellState.SESSIONE, db) { Shell(container, db, stato, onReplaceToken, onWipe) }
 }
@@ -120,7 +121,7 @@ private fun ViewModelScope(stato: ShellState, posto: String, key: Any, content: 
         }
     }
     DisposableEffect(owner) {
-        onDispose { if (activity?.isChangingConfigurations != true) stato.release(posto, key) }
+        onDispose { if (activity?.isChangingConfigurations != true) stato.release(posto, key, owner.viewModelStore) }
     }
     CompositionLocalProvider(LocalViewModelStoreOwner provides owner, content = content)
 }
@@ -162,7 +163,7 @@ private fun Shell(
         if (overlay != null) overlay = null else tab = Tab.INSERT
     }
 
-    val apriImpostazioni = { overlay = Overlay.Settings }
+    val apriImpostazioni = { overlay = Overlay.Settings() }
 
     Box(Modifier.fillMaxSize()) {
         Scaffold(
@@ -248,17 +249,20 @@ private fun Shell(
                         )
                     }
                 }
-                Overlay.Settings -> Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
-                    SettingsScreen(
-                        vm = viewModel(factory = SettingsViewModel.factory(db, container.prefs)),
-                        syncState = syncState,
-                        tokenFingerprint = container.tokenFingerprint(),
-                        onBack = { overlay = null },
-                        onSyncNow = { container.requestPull(force = true) },
-                        onReplaceToken = { overlay = null; onReplaceToken() },
-                        onWipe = onWipe,
-                        modifier = Modifier.safeDrawingPadding(),
-                    )
+                is Overlay.Settings -> Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
+                    // Ogni apertura ricalcola la finestra delle abituali e l'ora dei suggerimenti
+                    ViewModelScope(stato, ShellState.PAGINA, pagina) {
+                        SettingsScreen(
+                            vm = viewModel(factory = SettingsViewModel.factory(db, container.prefs)),
+                            syncState = syncState,
+                            tokenFingerprint = container.tokenFingerprint(),
+                            onBack = { overlay = null },
+                            onSyncNow = { container.requestPull(force = true) },
+                            onReplaceToken = { overlay = null; onReplaceToken() },
+                            onWipe = onWipe,
+                            modifier = Modifier.safeDrawingPadding(),
+                        )
+                    }
                 }
                 else -> Unit
             }

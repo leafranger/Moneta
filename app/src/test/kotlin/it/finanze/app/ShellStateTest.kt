@@ -5,7 +5,10 @@ import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.ViewModelStore
 import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
+import it.finanze.app.SessionHooks
 import it.finanze.app.ui.components.TxKind
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.runBlocking
 import it.finanze.app.ui.shell.Overlay
 import it.finanze.app.ui.shell.ShellState
 import org.junit.Assert.assertEquals
@@ -87,5 +90,46 @@ class ShellStateTest {
         val c = stato.snackbar(5)
         assertSame(c, stato.snackbar(5))
         assertEquals(8, stato.snackbar(8).undoSeconds)
+    }
+
+    @Test
+    fun alBloccoGliArchiviSiSvuotanoPrimaDellaChiusura() = runBlocking {
+        val hooks = SessionHooks(Dispatchers.Unconfined)
+        val stato = ShellState(hooks)
+        val sessione = sonda(stato.storeFor(ShellState.SESSIONE, Any()))
+        val pagina = sonda(stato.storeFor(ShellState.PAGINA, Any()))
+        stato.overlay = Overlay.Amount(null, TxKind.EXPENSE)
+        // Come AppContainer.lockAndClose: prima le azioni del blocco, poi la chiusura del database
+        val ordine = mutableListOf<String>()
+        hooks.add { ordine += if (sessione.chiuso && pagina.chiuso) "vm chiusi" else "vm vivi" }
+        hooks.beforeClose()
+        ordine += "db chiuso"
+        assertEquals(listOf("vm chiusi", "db chiuso"), ordine)
+        assertNull(stato.overlay)
+    }
+
+    @Test
+    fun archivioSvuotatoDalBloccoSiSvuotaAncheAllUscita() {
+        val stato = ShellState()
+        val chiave = Any()
+        val store = stato.storeFor(ShellState.SESSIONE, chiave)
+        stato.closeSession()
+        // Un ViewModel creato nell'archivio orfano prima che Compose smonti la shell
+        val tardivo = sonda(store)
+        stato.release(ShellState.SESSIONE, chiave, store)
+        assertTrue(tardivo.chiuso)
+    }
+
+    @Test
+    fun laShellChiusaNonAscoltaPiuIlBlocco() = runBlocking {
+        val hooks = SessionHooks(Dispatchers.Unconfined)
+        val stato = ShellState(hooks)
+        val activity = ViewModelStore()
+        ViewModelProvider.create(activity, viewModelFactory { initializer { stato } })[ShellState::class]
+        activity.clear()
+        stato.overlay = Overlay.Amount(null, TxKind.EXPENSE)
+        hooks.beforeClose()
+        // Nessuna azione registrata: la shell chiusa non viene più toccata
+        assertTrue(stato.overlay != null)
     }
 }
