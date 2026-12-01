@@ -110,7 +110,12 @@ internal class HttpCore(
     }
 
     private fun <T> decode(response: Response, resultSer: KSerializer<T>): T {
-        if (response.code == 401) throw EzbException.Unauthorized()
+        if (response.code == 401) {
+            // Il corpo, se è JSON, dice perché il token è stato rifiutato
+            val body = runCatching { response.body?.string().orEmpty() }.getOrDefault("")
+            val envelope = runCatching { EzbJson.decodeFromString(Envelope.serializer(JsonElement.serializer()), body) }.getOrNull()
+            throw EzbException.Unauthorized(envelope?.errorCode, envelope?.errorMessage)
+        }
         val contentType = response.header("Content-Type")
         if (contentType == null || !contentType.contains("json", ignoreCase = true)) {
             throw EzbException.UnexpectedResponse(response.code, contentType)

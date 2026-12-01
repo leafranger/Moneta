@@ -11,8 +11,11 @@ sealed interface SyncState {
     /** Server non raggiungibile: fuori casa, Wi-Fi spento o server giù. I dati locali restano. */
     data object Offline : SyncState
 
-    /** Token scaduto o revocato: serve un nuovo token. I dati locali restano. */
-    data object TokenInvalid : SyncState
+    /**
+     * Token rifiutato dal server: serve un nuovo token. I dati locali restano.
+     * [detail] è il motivo dato dal server (codice e messaggio), mai il token.
+     */
+    data class TokenInvalid(val detail: String = "") : SyncState
 
     /** Altro errore; [message] non contiene mai il token. */
     data class Error(val message: String) : SyncState

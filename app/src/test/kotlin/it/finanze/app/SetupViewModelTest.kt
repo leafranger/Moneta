@@ -47,9 +47,9 @@ class SetupViewModelTest {
 
     @Test
     fun pullFallitoRiportato() {
-        val vm = vm(SyncState.TokenInvalid)
+        val vm = vm(SyncState.TokenInvalid())
         vm.submit("ebk-ok")
         val s = vm.state.value
-        assertTrue(s is SetupState.Failed && s.reason == SyncState.TokenInvalid)
+        assertTrue(s is SetupState.Failed && s.reason is SyncState.TokenInvalid)
     }
 }

@@ -62,6 +62,7 @@ fun SetupScreen(vm: SetupViewModel, onDone: () -> Unit) {
 }
 
 private fun failureText(reason: SyncState) = when (reason) {
-    SyncState.TokenInvalid -> "Il server non accetta questo token: generane uno nuovo."
+    is SyncState.TokenInvalid -> "Il server non accetta questo token: generane uno nuovo." +
+        (if (reason.detail.isNotEmpty()) " (${reason.detail})" else "")
     else -> "Token salvato, ma il download non è riuscito. " + statusUi(reason, null).message
 }

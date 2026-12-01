@@ -5,8 +5,12 @@ import java.io.IOException
 /** Errori dell'adapter. Nessun messaggio contiene il token. */
 sealed class EzbException(message: String, cause: Throwable? = null) : Exception(message, cause) {
 
-    /** HTTP 401: token scaduto o revocato. La sync si ferma e l'app chiede un nuovo token. */
-    class Unauthorized : EzbException("Token non valido, scaduto o revocato")
+    /**
+     * HTTP 401: token rifiutato. La sync si ferma e l'app chiede un nuovo token.
+     * [errorCode] e [errorMessage] sono quelli del server, se li ha mandati: dicono il perché.
+     */
+    class Unauthorized(val errorCode: Int? = null, val errorMessage: String? = null) :
+        EzbException("Token rifiutato dal server" + (errorCode?.let { " (codice $it: ${errorMessage.orEmpty()})" } ?: ""))
 
     /** Il server ha risposto `success:false`. */
     class Api(val errorCode: Int, val errorMessage: String, val httpStatus: Int) :

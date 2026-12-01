@@ -131,9 +131,15 @@ class PullSyncTest {
         sync(remote).pull()
         remote.failOnVersion = EzbException.Unauthorized()
         val s = sync(remote)
-        assertEquals(SyncState.TokenInvalid, s.pull())
-        assertEquals(SyncState.TokenInvalid, s.state.value)
+        assertEquals(SyncState.TokenInvalid(), s.pull())
+        assertEquals(SyncState.TokenInvalid(), s.state.value)
         assertEquals(listOf("1"), contiLocali())
+    }
+
+    @Test
+    fun motivoDelRifiutoConservato() = runBlocking {
+        val remote = FakeRemote(failOnVersion = EzbException.Unauthorized(202001, "token is invalid"))
+        assertEquals(SyncState.TokenInvalid("codice 202001: token is invalid"), sync(remote).pull())
     }
 
     @Test

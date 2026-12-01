@@ -35,7 +35,7 @@ class PullSync(
         } catch (e: EzbException.Network) {
             SyncState.Offline
         } catch (e: EzbException.Unauthorized) {
-            SyncState.TokenInvalid
+            SyncState.TokenInvalid(e.errorCode?.let { "codice $it: ${e.errorMessage.orEmpty()}" } ?: "")
         } catch (e: EzbException) {
             SyncState.Error(e.message.orEmpty())
         } catch (e: IllegalArgumentException) {

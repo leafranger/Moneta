@@ -15,6 +15,9 @@ fun statusUi(state: SyncState, lastPull: Long?): StatusUi = when (state) {
         "Fuori casa o server spento: " + (lastPull?.let { "dati locali del ${formatLocal(it)}" } ?: "nessun dato scaricato"),
         false,
     )
-    SyncState.TokenInvalid -> StatusUi("Token non più valido: inseriscine uno nuovo", true)
+    is SyncState.TokenInvalid -> StatusUi(
+        "Token non più valido: inseriscine uno nuovo" + (if (state.detail.isNotEmpty()) " (${state.detail})" else ""),
+        true,
+    )
     is SyncState.Error -> StatusUi("Errore: ${state.message}", false)
 }

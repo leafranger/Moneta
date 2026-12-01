@@ -12,9 +12,15 @@ class StatusViewModelTest {
 
     @Test
     fun tokenRevocato() {
-        val ui = statusUi(SyncState.TokenInvalid, lastPull = null)
+        val ui = statusUi(SyncState.TokenInvalid(), lastPull = null)
         assertEquals("Token non più valido: inseriscine uno nuovo", ui.message)
         assertTrue(ui.showReplaceToken)
+    }
+
+    @Test
+    fun tokenRevocatoConMotivo() {
+        val ui = statusUi(SyncState.TokenInvalid("codice 202001: token is invalid"), lastPull = null)
+        assertEquals("Token non più valido: inseriscine uno nuovo (codice 202001: token is invalid)", ui.message)
     }
 
     @Test

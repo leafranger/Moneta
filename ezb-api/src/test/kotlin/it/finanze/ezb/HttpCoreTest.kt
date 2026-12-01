@@ -63,6 +63,22 @@ class HttpCoreTest {
     }
 
     @Test
+    fun http401ConservaCodiceServer() = runBlocking {
+        server.enqueue(json(401, """{"success":false,"errorCode":202001,"errorMessage":"token is invalid"}"""))
+        val e = assertFailsWith<EzbException.Unauthorized> { core().get("systems/version.json", emptyMap(), versione) }
+        assertEquals(202001, e.errorCode)
+        assertEquals("token is invalid", e.errorMessage)
+        assertTrue(e.message!!.contains("202001"))
+    }
+
+    @Test
+    fun http401SenzaCorpoResta() = runBlocking {
+        server.enqueue(MockResponse().setResponseCode(401))
+        val e = assertFailsWith<EzbException.Unauthorized> { core().get("systems/version.json", emptyMap(), versione) }
+        assertEquals(null, e.errorCode)
+    }
+
+    @Test
     fun htmlDiventaUnexpected() = runBlocking {
         server.enqueue(
             MockResponse().setResponseCode(404).setHeader("Content-Type", "text/html").setBody("404 page not found"),
