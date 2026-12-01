@@ -21,6 +21,16 @@ class ManifestTest {
     }
 
     @Test
+    fun nomeMoneta() {
+        assertEquals("Moneta", app.applicationInfo.loadLabel(app.packageManager).toString())
+    }
+
+    @Test
+    fun iconaPresente() {
+        assertTrue(app.applicationInfo.icon != 0)
+    }
+
+    @Test
     fun pacchettoGiusto() {
         assertEquals("it.finanze.app", app.packageName)
     }

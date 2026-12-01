@@ -9,9 +9,10 @@
         android:allowBackup="false"
         android:fullBackupContent="false"
         android:dataExtractionRules="@xml/data_extraction_rules"
-        android:label="Finanze"
+        android:icon="@mipmap/ic_launcher"
+        android:label="Moneta"
         android:supportsRtl="true"
-        android:theme="@android:style/Theme.Material.Light.NoActionBar">
+        android:theme="@style/Theme.Moneta">
 
         <activity
             android:name=".MainActivity"

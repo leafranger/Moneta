@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Solo tema scuro: fondo notte e barre di sistema trasparenti -->
+    <style name="Theme.Moneta" parent="android:Theme.Material.NoActionBar">
+        <item name="android:windowBackground">#0F0D14</item>
+        <item name="android:statusBarColor">@android:color/transparent</item>
+        <item name="android:navigationBarColor">@android:color/transparent</item>
+    </style>
+</resources>

@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Icona Moneta (bozze §7): viewBox 100 ridotta a 66 dp e centrata nell'area sicura di 108 dp -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+  <group android:scaleX="0.66" android:scaleY="0.66" android:translateX="21" android:translateY="21">
+    <path android:strokeColor="#FFFFFF" android:strokeWidth="6" android:strokeLineCap="round"
+        android:pathData="M72.6,22.6 A34,34 0 1 0 50,84"/>
+    <group android:translateX="3">
+      <path android:strokeColor="#FFFFFF" android:strokeWidth="8.5" android:strokeLineCap="round" android:strokeLineJoin="round"
+          android:pathData="M33,64V36.5c0,-1.5 1.8,-2.2 2.8,-1.1L50,51l14.2,-15.6c1,-1.1 2.8,-0.4 2.8,1.1V64"/>
+    </group>
+    <path android:fillColor="#FFFFFF" android:pathData="M56,83 v6 a17,6 0 0 0 34,0 v-6 a17,6 0 1 0 -34,0 z"/>
+    <path android:fillColor="#FFFFFF" android:pathData="M56,74 v6 a17,6 0 0 0 34,0 v-6 a17,6 0 1 0 -34,0 z"/>
+    <path android:fillColor="#FFFFFF" android:pathData="M56,65 v6 a17,6 0 0 0 34,0 v-6 a17,6 0 1 0 -34,0 z"/>
+    <path android:fillColor="#FFFFFF" android:pathData="M56,56 v6 a17,6 0 0 0 34,0 v-6 a17,6 0 1 0 -34,0 z"/>
+  </group>
+</vector>
