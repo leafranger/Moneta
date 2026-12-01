@@ -1,0 +1,67 @@
+package it.finanze.app.ui.setup
+
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material3.Button
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.unit.dp
+import it.finanze.app.sync.SyncState
+import it.finanze.app.ui.status.statusUi
+
+/** Inserimento del token API generato in ezBookkeeping (Settings > Security). */
+@Composable
+fun SetupScreen(vm: SetupViewModel, onDone: () -> Unit) {
+    val state by vm.state.collectAsState()
+    var token by remember { mutableStateOf("") }
+
+    LaunchedEffect(state) { if (state == SetupState.Done) onDone() }
+
+    Column(
+        Modifier.fillMaxSize().padding(24.dp),
+        verticalArrangement = Arrangement.spacedBy(16.dp),
+    ) {
+        Text("Collega ezBookkeeping", style = MaterialTheme.typography.headlineSmall)
+        Text(
+            "In ezBookkeeping, dal computer: Settings > Security > Generate token. " +
+                "Copia il token e incollalo qui. Serve essere a casa, sul Wi-Fi.",
+        )
+        OutlinedTextField(
+            value = token,
+            onValueChange = { token = it },
+            label = { Text("Token API") },
+            singleLine = true,
+            visualTransformation = PasswordVisualTransformation(),
+            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
+            modifier = Modifier.fillMaxWidth(),
+        )
+        Button(onClick = { vm.submit(token) }, enabled = state != SetupState.Saving) { Text("Salva e scarica i dati") }
+        when (val s = state) {
+            SetupState.Saving -> CircularProgressIndicator()
+            SetupState.Invalid -> Text("Token non valido: controlla di averlo copiato tutto, senza spazi.")
+            is SetupState.Failed -> Text(failureText(s.reason))
+            else -> Unit
+        }
+    }
+}
+
+private fun failureText(reason: SyncState) = when (reason) {
+    SyncState.TokenInvalid -> "Il server non accetta questo token: generane uno nuovo."
+    else -> "Token salvato, ma il download non è riuscito. " + statusUi(reason, null).message
+}

@@ -72,6 +72,18 @@ class AppContainer(private val context: Context) {
         return PullSync(database, EzbRemoteSource(EzbClient(EzbConfigs.lan(t)))).also { pull = it }
     }
 
+    /**
+     * Scarica dal server se l'ultimo download ha più di 5 minuti (o se [force]).
+     * Non fa nulla se l'app è bloccata o manca il token.
+     */
+    suspend fun pullIfStale(force: Boolean = false) {
+        val sync = pullSync() ?: return
+        val database = database() ?: return
+        val last = database.metadataDao().get(PullSync.KEY_LAST_PULL)?.toLongOrNull()
+        val now = System.currentTimeMillis() / 1000
+        if (force || last == null || now - last > STALE_SECONDS) sync.pull()
+    }
+
     /** Cancella tutto ciò che è sul telefono: database, token, chiave, lavori pianificati. */
     @Synchronized
     fun resetAll() {
@@ -81,5 +93,9 @@ class AppContainer(private val context: Context) {
         cipher.deleteKey()
         WorkManager.getInstance(context).cancelUniqueWork(PullWorker.NAME)
         lock.lock()
+    }
+
+    private companion object {
+        const val STALE_SECONDS = 300L
     }
 }
