@@ -44,6 +44,7 @@ import it.finanze.app.ui.setup.SetupScreen
 import it.finanze.app.ui.setup.SetupViewModel
 import it.finanze.app.ui.status.StatusScreen
 import it.finanze.app.ui.transactions.TransactionsScreen
+import it.finanze.app.ui.transactions.TransactionsViewModel
 import kotlinx.coroutines.launch
 
 /** Unica activity. Estende FragmentActivity perché BiometricPrompt lo richiede. */
@@ -143,7 +144,13 @@ class MainActivity : FragmentActivity() {
         ) { padding ->
             Box(Modifier.padding(padding)) {
                 when (tab) {
-                    0 -> TransactionsScreen(db)
+                    0 -> TransactionsScreen(
+                        // Chiave sul database: dopo un nuovo sblocco il ViewModel riparte con quello aperto
+                        viewModel(
+                            key = "movimenti-${System.identityHashCode(db)}",
+                            factory = TransactionsViewModel.factory(db, container.writer),
+                        ),
+                    )
                     1 -> AccountsScreen(db)
                     else -> StatusScreen(
                         db = db,
