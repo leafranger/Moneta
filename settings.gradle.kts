@@ -3,6 +3,7 @@ rootProject.name = "finanze-android"
 
 pluginManagement {
     repositories {
+        google()
         gradlePluginPortal()
         mavenCentral()
     }
@@ -10,8 +11,10 @@ pluginManagement {
 
 dependencyResolutionManagement {
     repositories {
+        google()
         mavenCentral()
     }
 }
 
 include(":ezb-api")
+include(":app")
