@@ -6,6 +6,7 @@ import android.os.SystemClock
 import androidx.work.WorkManager
 import it.finanze.app.data.local.FinanzeDatabase
 import it.finanze.app.data.remote.EzbRemoteSource
+import it.finanze.app.prefs.UserPrefs
 import it.finanze.app.security.AppLock
 import it.finanze.app.security.KeystoreCipher
 import it.finanze.app.security.SecretStore
@@ -24,7 +25,12 @@ import it.finanze.app.security.tokenFingerprint as fingerprintOf
  */
 class AppContainer(private val context: Context, scope: CoroutineScope) {
 
-    val lock = AppLock(clock = { SystemClock.elapsedRealtime() }, scope = scope)
+    val prefs = UserPrefs(context.getSharedPreferences("moneta_prefs", Context.MODE_PRIVATE))
+    val lock = AppLock(
+        clock = { SystemClock.elapsedRealtime() },
+        timeoutMs = { prefs.lockTimeoutSeconds * 1000L },
+        scope = scope,
+    )
     private val cipher = KeystoreCipher()
     val secrets = SecretStore(context.noBackupFilesDir, cipher)
     private val syncJobs = SyncJobs(scope)

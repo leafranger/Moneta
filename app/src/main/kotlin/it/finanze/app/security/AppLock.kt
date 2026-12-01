@@ -10,17 +10,21 @@ import kotlinx.coroutines.launch
 
 /**
  * Stato di blocco dell'app. Parte bloccata; si sblocca dopo impronta o PIN; si riblocca dopo
- * [timeoutMs] in background (5 minuti, come la validità della chiave Keystore).
+ * [timeoutMs] di inattività in primo piano o di permanenza in background.
+ *
+ * Il tempo massimo è 300 s: la chiave Keystore è valida 5 minuti dopo l'autenticazione
+ * (AUTH_VALIDITY_SECONDS = 300, spec §8.9), oltre non si potrebbe più leggere il database.
  *
  * Con [scope] il blocco scatta allo scadere del tempo anche se l'utente non torna nell'app,
  * così il database si chiude e il token esce dalla memoria. Senza [scope] (test semplici) si
  * controlla solo al ritorno in primo piano.
  *
  * @param clock tempo monotono in millisecondi (SystemClock.elapsedRealtime in produzione).
+ * @param timeoutMs tempo di blocco, letto a ogni uso così una modifica nelle preferenze vale subito.
  */
 class AppLock(
     private val clock: () -> Long,
-    private val timeoutMs: Long = 300_000,
+    private val timeoutMs: () -> Long = { 300_000 },
     private val scope: CoroutineScope? = null,
 ) {
 
@@ -28,30 +32,45 @@ class AppLock(
     val locked: StateFlow<Boolean> = _locked.asStateFlow()
 
     private var backgroundSince: Long? = null
+    private var inForeground = true
     private var timer: Job? = null
 
     fun unlocked() {
         _locked.value = false
+        startTimer()
     }
 
     fun lock() {
+        timer?.cancel()
+        timer = null
         _locked.value = true
     }
 
+    /** Un tocco o un gesto dell'utente: con l'app sbloccata e in primo piano il conto riparte. */
+    fun onUserActivity() {
+        if (!_locked.value && inForeground) startTimer()
+    }
+
     fun onBackground() {
+        inForeground = false
         backgroundSince = clock()
-        timer?.cancel()
-        timer = scope?.launch {
-            delay(timeoutMs)
-            lock()
-        }
+        startTimer()
     }
 
     fun onForeground() {
+        inForeground = true
         timer?.cancel()
         timer = null
         val since = backgroundSince ?: return
         backgroundSince = null
-        if (clock() - since > timeoutMs) lock()
+        if (clock() - since > timeoutMs()) lock()
+    }
+
+    private fun startTimer() {
+        timer?.cancel()
+        timer = scope?.launch {
+            delay(timeoutMs())
+            lock()
+        }
     }
 }

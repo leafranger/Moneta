@@ -1,0 +1,54 @@
+package it.finanze.app.prefs
+
+import android.content.SharedPreferences
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+
+/**
+ * Preferenze dell'utente, solo dati non sensibili (file `moneta_prefs`).
+ * Le scelte che citano conti (predefinito, fissati, senza salvataggio diretto) stanno invece
+ * nei metadati cifrati del database.
+ */
+class UserPrefs(private val prefs: SharedPreferences) {
+
+    private val _changes = MutableStateFlow(0)
+
+    /** Cambia a ogni modifica: serve a chi deve rileggere le preferenze (il valore è un contatore). */
+    val changes: StateFlow<Int> = _changes.asStateFlow()
+
+    /** Secondi di inattività o di background prima del blocco; uno dei [LOCK_OPTIONS]. */
+    var lockTimeoutSeconds: Int
+        get() = prefs.getInt(KEY_LOCK, DEFAULT_LOCK).takeIf { it in LOCK_OPTIONS } ?: DEFAULT_LOCK
+        set(value) {
+            require(value in LOCK_OPTIONS) { "Tempo di blocco non valido: $value" }
+            prefs.edit().putInt(KEY_LOCK, value).apply()
+            _changes.value++
+        }
+
+    /** Secondi in cui si può annullare un salvataggio. */
+    var undoSeconds: Int
+        get() = prefs.getInt(KEY_UNDO, DEFAULT_UNDO)
+        set(value) {
+            prefs.edit().putInt(KEY_UNDO, value).apply()
+            _changes.value++
+        }
+
+    /** Animazioni ridotte: solo dissolvenze brevi. */
+    var reducedMotion: Boolean
+        get() = prefs.getBoolean(KEY_MOTION, false)
+        set(value) {
+            prefs.edit().putBoolean(KEY_MOTION, value).apply()
+            _changes.value++
+        }
+
+    companion object {
+        /** Massimo 300 s: vincolo della chiave Keystore (AUTH_VALIDITY_SECONDS = 300, spec §8.9). */
+        val LOCK_OPTIONS = listOf(30, 60, 120, 300)
+        private const val DEFAULT_LOCK = 300
+        private const val DEFAULT_UNDO = 5
+        private const val KEY_LOCK = "lock_timeout_seconds"
+        private const val KEY_UNDO = "undo_seconds"
+        private const val KEY_MOTION = "reduced_motion"
+    }
+}

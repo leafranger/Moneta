@@ -12,6 +12,10 @@ class AppLockTest {
     private var ora = 0L
     private val lock = AppLock(clock = { ora })
 
+    private fun secondi(s: Long) {
+        ora += s * 1000
+    }
+
     private fun minuti(m: Long) {
         ora += m * 60_000
     }
@@ -70,6 +74,55 @@ class AppLockTest {
         testScheduler.advanceTimeBy(600_000)
         testScheduler.runCurrent()
         assertFalse(l.locked.value)
+    }
+
+    @Test
+    fun inattivitaInPrimoPianoBlocca() = kotlinx.coroutines.test.runTest {
+        val l = AppLock(clock = { ora }, timeoutMs = { 60_000 }, scope = backgroundScope)
+        l.unlocked()
+        testScheduler.advanceTimeBy(59_000)
+        testScheduler.runCurrent()
+        assertFalse(l.locked.value)
+        testScheduler.advanceTimeBy(2_000)
+        testScheduler.runCurrent()
+        assertTrue(l.locked.value)
+    }
+
+    @Test
+    fun attivitaRimandaIlBlocco() = kotlinx.coroutines.test.runTest {
+        val l = AppLock(clock = { ora }, timeoutMs = { 60_000 }, scope = backgroundScope)
+        l.unlocked()
+        testScheduler.advanceTimeBy(50_000)
+        l.onUserActivity()
+        testScheduler.advanceTimeBy(50_000)
+        testScheduler.runCurrent()
+        assertFalse(l.locked.value)
+        testScheduler.advanceTimeBy(11_000)
+        testScheduler.runCurrent()
+        assertTrue(l.locked.value)
+    }
+
+    @Test
+    fun timeoutLettoOgniVolta() {
+        var timeout = 300_000L
+        val l = AppLock(clock = { ora }, timeoutMs = { timeout })
+        timeout = 30_000L
+        l.unlocked()
+        l.onBackground()
+        secondi(31)
+        l.onForeground()
+        assertTrue(l.locked.value)
+    }
+
+    @Test
+    fun attivitaInBackgroundNonRiavviaIlTimerDiInattivita() = kotlinx.coroutines.test.runTest {
+        val l = AppLock(clock = { ora }, timeoutMs = { 60_000 }, scope = backgroundScope)
+        l.unlocked()
+        l.onBackground()
+        l.onUserActivity()
+        testScheduler.advanceTimeBy(61_000)
+        testScheduler.runCurrent()
+        assertTrue(l.locked.value)
     }
 
     @Test
