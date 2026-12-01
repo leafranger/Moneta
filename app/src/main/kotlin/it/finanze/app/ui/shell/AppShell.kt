@@ -12,10 +12,8 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.togetherWith
-import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -28,11 +26,9 @@ import androidx.compose.material.icons.rounded.AccountBalance
 import androidx.compose.material.icons.rounded.AddCircle
 import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.Insights
-import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material3.Button
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.NavigationBar
@@ -65,6 +61,7 @@ import it.finanze.app.data.local.SyncStatus
 import it.finanze.app.domain.QuickEntry
 import it.finanze.app.sync.SyncState
 import it.finanze.app.ui.accounts.AccountsScreen
+import it.finanze.app.ui.analysis.AnalysisPlaceholder
 import it.finanze.app.ui.amount.AmountScreen
 import it.finanze.app.ui.amount.AmountViewModel
 import it.finanze.app.ui.components.EmptyState
@@ -220,16 +217,8 @@ private fun Shell(
                         Tab.TRANSACTIONS -> TransactionsScreen(
                             viewModel(factory = TransactionsViewModel.factory(db, container.writer)),
                         )
-                        // Segnaposto: lo sostituisce AnalysisPlaceholder (Task 12)
-                        Tab.ANALYSIS -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                            EmptyState(Icons.Rounded.Insights, "Analisi in arrivo", "Grafici e confronti arriveranno presto")
-                        }
-                        Tab.ACCOUNTS -> Column(Modifier.fillMaxSize()) {
-                            Row(Modifier.fillMaxWidth().padding(end = 4.dp), horizontalArrangement = Arrangement.End) {
-                                PulsanteImpostazioni(apriImpostazioni)
-                            }
-                            AccountsScreen(db)
-                        }
+                        Tab.ANALYSIS -> AnalysisPlaceholder()
+                        Tab.ACCOUNTS -> AccountsScreen(db, onOpenSettings = apriImpostazioni)
                     }
                 }
             }
@@ -276,13 +265,6 @@ private fun Shell(
         }
 
         if (overlay == Overlay.ComingSoon) InArrivo(onDismiss = { overlay = null })
-    }
-}
-
-@Composable
-private fun PulsanteImpostazioni(onClick: () -> Unit) {
-    IconButton(onClick = onClick) {
-        Icon(Icons.Rounded.Settings, contentDescription = "Impostazioni", tint = MaterialTheme.colorScheme.onSurfaceVariant)
     }
 }
 

@@ -1,6 +1,8 @@
 package it.finanze.app
 
 import it.finanze.app.security.AppLock
+import it.finanze.app.ui.lock.lockReason
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -147,5 +149,39 @@ class AppLockTest {
         lock.unlocked()
         lock.lock()
         assertTrue(lock.locked.value)
+        assertFalse(lock.lockedByInactivity.value)
+    }
+
+    @Test
+    fun allAvvioNonEInattivita() = assertFalse(lock.lockedByInactivity.value)
+
+    @Test
+    fun timerDiInattivitaSegnaIlMotivo() = kotlinx.coroutines.test.runTest {
+        val l = AppLock(clock = { ora }, timeoutMs = { 60_000 }, scope = backgroundScope)
+        l.unlocked()
+        testScheduler.advanceTimeBy(61_000)
+        testScheduler.runCurrent()
+        assertTrue(l.locked.value)
+        assertTrue(l.lockedByInactivity.value)
+        // Dopo lo sblocco il motivo si azzera
+        l.unlocked()
+        assertFalse(l.lockedByInactivity.value)
+    }
+
+    @Test
+    fun backgroundLungoSegnaIlMotivo() {
+        lock.unlocked()
+        lock.onBackground()
+        minuti(6)
+        lock.onForeground()
+        assertTrue(lock.lockedByInactivity.value)
+    }
+
+    @Test
+    fun testoDelMotivo() {
+        assertEquals("Tocca per sbloccare", lockReason(byInactivity = false, timeoutSeconds = 300))
+        assertEquals("Bloccata dopo 30 secondi senza uso", lockReason(byInactivity = true, timeoutSeconds = 30))
+        assertEquals("Bloccata dopo 1 minuto senza uso", lockReason(byInactivity = true, timeoutSeconds = 60))
+        assertEquals("Bloccata dopo 5 minuti senza uso", lockReason(byInactivity = true, timeoutSeconds = 300))
     }
 }

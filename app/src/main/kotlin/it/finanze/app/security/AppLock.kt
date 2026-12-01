@@ -31,18 +31,28 @@ class AppLock(
     private val _locked = MutableStateFlow(true)
     val locked: StateFlow<Boolean> = _locked.asStateFlow()
 
+    private val _lockedByInactivity = MutableStateFlow(false)
+
+    /** Vero se l'ultimo blocco è scattato per il tempo senza uso (primo piano o background). */
+    val lockedByInactivity: StateFlow<Boolean> = _lockedByInactivity.asStateFlow()
+
     private var backgroundSince: Long? = null
     private var inForeground = true
     private var timer: Job? = null
 
     fun unlocked() {
+        _lockedByInactivity.value = false
         _locked.value = false
         startTimer()
     }
 
-    fun lock() {
+    fun lock() = lock(byInactivity = false)
+
+    private fun lock(byInactivity: Boolean) {
         timer?.cancel()
         timer = null
+        // Prima il motivo, così chi osserva il blocco lo trova già aggiornato
+        _lockedByInactivity.value = byInactivity
         _locked.value = true
     }
 
@@ -63,7 +73,7 @@ class AppLock(
         timer = null
         val since = backgroundSince
         backgroundSince = null
-        if (since != null && clock() - since > timeoutMs()) lock()
+        if (since != null && clock() - since > timeoutMs()) lock(byInactivity = true)
         // Se è ancora sbloccata, riparte il conto dell'inattività in primo piano
         if (!_locked.value) startTimer()
     }
@@ -72,7 +82,7 @@ class AppLock(
         timer?.cancel()
         timer = scope?.launch {
             delay(timeoutMs())
-            lock()
+            lock(byInactivity = true)
         }
     }
 }

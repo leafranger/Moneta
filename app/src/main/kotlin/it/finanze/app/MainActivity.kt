@@ -31,6 +31,7 @@ import it.finanze.app.sync.PullWorker
 import it.finanze.app.ui.lock.KeyInvalidatedScreen
 import it.finanze.app.ui.lock.LockScreen
 import it.finanze.app.ui.lock.NoSecureLockScreen
+import it.finanze.app.ui.lock.lockReason
 import it.finanze.app.ui.setup.SetupScreen
 import it.finanze.app.ui.setup.SetupViewModel
 import it.finanze.app.ui.shell.AppShell
@@ -88,12 +89,18 @@ class MainActivity : FragmentActivity() {
     @Composable
     private fun Root() {
         val locked by container.lock.locked.collectAsState()
+        val perInattivita by container.lock.lockedByInactivity.collectAsState()
         refresh.intValue // letto per ricomporre dopo sblocco, reset o nuovo token
         val db = container.database()
         when {
             keyInvalidated.value -> Safe { KeyInvalidatedScreen(onReset = ::reset) }
             !container.deviceIsSecure() -> Safe { NoSecureLockScreen(onRetry = { refresh.intValue++ }) }
-            locked || db == null -> Safe { LockScreen(onUnlock = { authenticate() }) }
+            locked || db == null -> Safe {
+                LockScreen(
+                    reason = lockReason(perInattivita, container.prefs.lockTimeoutSeconds),
+                    onUnlock = { authenticate() },
+                )
+            }
             !container.hasToken() || replacingToken.value -> Safe { Setup() }
             // La shell gestisce da sé le barre di sistema (barra di navigazione fino al bordo)
             else -> Home(db)

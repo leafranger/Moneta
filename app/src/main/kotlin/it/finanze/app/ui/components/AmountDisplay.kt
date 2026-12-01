@@ -87,9 +87,12 @@ fun AmountDisplay(text: String, isZero: Boolean, modifier: Modifier = Modifier) 
     }
 }
 
-/** Importo che scorre fino al nuovo valore quando [cents] cambia (es. il totale "Oggi" dopo un salvataggio). */
+/**
+ * Importo che scorre fino al nuovo valore quando [cents] cambia (es. il totale "Oggi" dopo un salvataggio).
+ * Con [signNegative] un valore sotto zero mostra il meno (es. un patrimonio negativo).
+ */
 @Composable
-fun AnimatedAmount(cents: Long, style: TextStyle, modifier: Modifier = Modifier) {
+fun AnimatedAmount(cents: Long, style: TextStyle, modifier: Modifier = Modifier, signNegative: Boolean = false) {
     val ridotte = LocalReducedMotion.current
     var da by remember { mutableLongStateOf(cents) }
     var a by remember { mutableLongStateOf(cents) }
@@ -107,10 +110,10 @@ fun AnimatedAmount(cents: Long, style: TextStyle, modifier: Modifier = Modifier)
         }
     }
     Text(
-        formatCents(mostrato),
+        formatCents(mostrato, signed = signNegative && mostrato < 0),
         style = style,
         maxLines = 1,
-        modifier = modifier.clearAndSetSemantics { contentDescription = formatCents(cents) },
+        modifier = modifier.clearAndSetSemantics { contentDescription = formatCents(cents, signed = signNegative && cents < 0) },
     )
 }
 
