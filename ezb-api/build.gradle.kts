@@ -1,5 +1,6 @@
 // Adapter API per ezBookkeeping 2.2.0: Kotlin puro, senza dipendenze Android
 plugins {
+    `java-library`
     alias(libs.plugins.kotlin.jvm)
     alias(libs.plugins.kotlin.serialization)
 }
@@ -10,9 +11,10 @@ kotlin {
 }
 
 dependencies {
-    implementation(libs.serialization.json)
+    // OkHttp (HttpUrl in EzbConfig) e kotlinx-serialization (DTO) fanno parte dell'API pubblica
+    api(libs.serialization.json)
     implementation(libs.coroutines.core)
-    implementation(libs.okhttp)
+    api(libs.okhttp)
     implementation(libs.okhttp.logging)
 
     testImplementation(platform(libs.junit.bom))

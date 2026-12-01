@@ -1,0 +1,81 @@
+package it.finanze.app
+
+import it.finanze.app.security.AppLock
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+// Dopo 5 minuti in background serve di nuovo lo sblocco
+@OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
+class AppLockTest {
+
+    private var ora = 0L
+    private val lock = AppLock(clock = { ora })
+
+    private fun minuti(m: Long) {
+        ora += m * 60_000
+    }
+
+    @Test
+    fun parteBloccato() = assertTrue(lock.locked.value)
+
+    @Test
+    fun sbloccoPoiBackgroundBreveResta() {
+        lock.unlocked()
+        lock.onBackground()
+        minuti(4)
+        lock.onForeground()
+        assertFalse(lock.locked.value)
+    }
+
+    @Test
+    fun backgroundLungoBlocca() {
+        lock.unlocked()
+        lock.onBackground()
+        minuti(6)
+        lock.onForeground()
+        assertTrue(lock.locked.value)
+    }
+
+    @Test
+    fun foregroundSenzaBackgroundNonBlocca() {
+        lock.unlocked()
+        minuti(60)
+        lock.onForeground()
+        assertFalse(lock.locked.value)
+    }
+
+    @Test
+    fun bloccoAnchePrimaDiTornare() = kotlinx.coroutines.test.runTest {
+        // In background il blocco scatta dopo 5 minuti anche senza che l'utente torni:
+        // così il database si chiude e il token esce dalla memoria
+        val l = AppLock(clock = { ora }, scope = backgroundScope)
+        l.unlocked()
+        l.onBackground()
+        testScheduler.advanceTimeBy(299_000)
+        testScheduler.runCurrent()
+        assertFalse(l.locked.value)
+        testScheduler.advanceTimeBy(2_000)
+        testScheduler.runCurrent()
+        assertTrue(l.locked.value)
+    }
+
+    @Test
+    fun ritornoAnnullaIlTimer() = kotlinx.coroutines.test.runTest {
+        val l = AppLock(clock = { ora }, scope = backgroundScope)
+        l.unlocked()
+        l.onBackground()
+        testScheduler.advanceTimeBy(60_000)
+        l.onForeground()
+        testScheduler.advanceTimeBy(600_000)
+        testScheduler.runCurrent()
+        assertFalse(l.locked.value)
+    }
+
+    @Test
+    fun lockManuale() {
+        lock.unlocked()
+        lock.lock()
+        assertTrue(lock.locked.value)
+    }
+}

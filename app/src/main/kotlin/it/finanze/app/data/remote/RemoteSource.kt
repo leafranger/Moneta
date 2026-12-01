@@ -1,0 +1,31 @@
+package it.finanze.app.data.remote
+
+import it.finanze.ezb.EzbClient
+import it.finanze.ezb.dto.AccountDto
+import it.finanze.ezb.dto.CategoryDto
+import it.finanze.ezb.dto.TagDto
+import it.finanze.ezb.dto.TagGroupDto
+import it.finanze.ezb.dto.TemplateDto
+import it.finanze.ezb.dto.TemplateType
+import it.finanze.ezb.dto.TransactionDto
+
+/** Quello che la sync legge dal server. Nei test si sostituisce con un server finto. */
+interface RemoteSource {
+    suspend fun version(): String
+    suspend fun accounts(): List<AccountDto>
+    suspend fun categories(): List<CategoryDto>
+    suspend fun tags(): List<TagDto>
+    suspend fun tagGroups(): List<TagGroupDto>
+    suspend fun templates(type: TemplateType): List<TemplateDto>
+    suspend fun transactionsBetween(start: Long, end: Long): List<TransactionDto>
+}
+
+class EzbRemoteSource(private val client: EzbClient) : RemoteSource {
+    override suspend fun version() = client.serverVersion()
+    override suspend fun accounts() = client.accounts()
+    override suspend fun categories() = client.categories()
+    override suspend fun tags() = client.tags()
+    override suspend fun tagGroups() = client.tagGroups()
+    override suspend fun templates(type: TemplateType) = client.templates(type)
+    override suspend fun transactionsBetween(start: Long, end: Long) = client.transactionsBetween(start, end)
+}

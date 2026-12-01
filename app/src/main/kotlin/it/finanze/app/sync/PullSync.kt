@@ -1,0 +1,97 @@
+package it.finanze.app.sync
+
+import androidx.room.withTransaction
+import it.finanze.app.data.local.FinanzeDatabase
+import it.finanze.app.data.remote.RemoteSource
+import it.finanze.app.data.remote.flatten
+import it.finanze.app.data.remote.toEntity
+import it.finanze.ezb.EzbException
+import it.finanze.ezb.dto.TemplateType
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import java.util.UUID
+import kotlin.coroutines.cancellation.CancellationException
+
+/**
+ * Scarica dal server e aggiorna la copia locale (design §8, regola 3).
+ * Prima scarica tutto in memoria, poi scrive in un'unica transazione: se qualcosa fallisce
+ * a metà, il database resta quello dell'ultimo pull completo.
+ *
+ * @param clock ora corrente in secondi Unix.
+ */
+class PullSync(
+    private val db: FinanzeDatabase,
+    private val remote: RemoteSource,
+    private val clock: () -> Long = { System.currentTimeMillis() / 1000 },
+    private val newId: () -> String = { UUID.randomUUID().toString() },
+) {
+    private val _state = MutableStateFlow<SyncState>(SyncState.Idle)
+    val state: StateFlow<SyncState> = _state.asStateFlow()
+
+    suspend fun pull(): SyncState {
+        _state.value = SyncState.Running
+        val result = try {
+            doPull()
+        } catch (e: EzbException.Network) {
+            SyncState.Offline
+        } catch (e: EzbException.Unauthorized) {
+            SyncState.TokenInvalid(e.errorCode?.let { "codice $it: ${e.errorMessage.orEmpty()}" } ?: "")
+        } catch (e: EzbException) {
+            SyncState.Error(e.message.orEmpty())
+        } catch (e: IllegalArgumentException) {
+            // Dato del server non interpretabile (es. saldo non numerico)
+            SyncState.Error(e.message.orEmpty())
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            // Rete di sicurezza: es. database chiuso dal blocco durante il download
+            SyncState.Error("Sincronizzazione interrotta (${e.javaClass.simpleName})")
+        }
+        _state.value = result
+        return result
+    }
+
+    private suspend fun doPull(): SyncState {
+        val version = remote.version()
+        if (!version.startsWith("2.2.")) return SyncState.Error("Versione server non supportata: $version")
+
+        val now = clock()
+        val lastFull = db.metadataDao().get(KEY_LAST_FULL)?.toLongOrNull()
+        val full = lastFull == null || now - lastFull > FULL_EVERY_SECONDS
+        val start = if (full) 0L else now - WINDOW_SECONDS
+        val end = now + DAY_SECONDS
+
+        // 1. Tutto in memoria
+        val accounts = remote.accounts().flatMap { it.flatten() }
+        val categories = remote.categories().map { it.toEntity() }
+        val tags = remote.tags().map { it.toEntity() }
+        val groups = remote.tagGroups().map { it.toEntity() }
+        val templates = (remote.templates(TemplateType.NORMAL) + remote.templates(TemplateType.SCHEDULE)).map { it.toEntity() }
+        val dtos = remote.transactionsBetween(start, end)
+        val transactions = dtos.map { it.toEntity(newId(), now) }
+        val downloaded = dtos.map { it.id }.toSet()
+
+        // 2. Una sola transazione
+        db.withTransaction {
+            db.accountDao().replaceAll(accounts)
+            db.categoryDao().replaceAll(categories)
+            db.tagDao().replaceAll(tags, groups)
+            db.templateDao().replaceAll(templates)
+            db.transactionDao().upsertFromServer(transactions)
+            val gone = db.transactionDao().syncedRemoteIdsBetween(start, end).filterNot { it in downloaded }
+            gone.chunked(500).forEach { db.transactionDao().deleteSyncedByRemoteIds(it) }
+            db.metadataDao().put(KEY_LAST_PULL, now.toString())
+            if (full) db.metadataDao().put(KEY_LAST_FULL, now.toString())
+        }
+        return SyncState.Done(now)
+    }
+
+    companion object {
+        const val KEY_LAST_PULL = "last_pull"
+        const val KEY_LAST_FULL = "last_full_pull"
+        private const val DAY_SECONDS = 86_400L
+        private const val WINDOW_SECONDS = 60 * DAY_SECONDS
+        private const val FULL_EVERY_SECONDS = DAY_SECONDS
+    }
+}

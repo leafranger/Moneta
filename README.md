@@ -6,16 +6,42 @@ Design: `docs/superpowers/specs/2026-12-01-finanze-android-design.md`.
 ## Moduli
 
 - `ezb-api`: adapter HTTP verso ezBookkeeping 2.2.0, Kotlin puro (test sul laptop).
+- `app`: app Android (Compose). Database locale cifrato (Room + SQLCipher), token e chiave nel Keystore,
+  sblocco con impronta o PIN, download dal server di casa e consultazione offline.
 
 ## Build e test
 
 Serve JDK 17 (quello installato di default; va bene anche il JDK di Android Studio).
+`local.properties` (non versionato) deve contenere `sdk.dir` dell'Android SDK.
 
-    ./gradlew :ezb-api:test
+    ./gradlew :ezb-api:test :app:testDebugUnitTest
+    ./gradlew :app:connectedDebugAndroidTest     # con emulatore o telefono collegato
+    ./gradlew :app:assembleDebug                 # APK in app/build/outputs/apk/debug/
 
 I test di contratto contro il server vero sono facoltativi e leggono il token solo da variabili d'ambiente:
 
     $env:EBK_TEST_TARGET='lan'; $env:EBK_TEST_TOKEN='<token>'; ./gradlew :ezb-api:contractTest
+
+## Installare sul telefono (Realme GT 2, debug wireless)
+
+Su Realme UI il debug wireless funziona solo se è attivo anche **Debug USB**, e l'accoppiamento va
+fatto dopo averlo acceso (altrimenti la porta mostrata risulta chiusa).
+
+1. Opzioni sviluppatore: attivare **Debug USB**, poi **Debug wireless**.
+2. Prima volta: "Associa dispositivo con codice" e `adb pair <ip>:<porta> <codice>`.
+3. Dopo: il telefono si annuncia da solo; `adb devices` lo mostra come `adb-…._adb-tls-connect._tcp`.
+4. `adb -s <nome> install -r app/build/outputs/apk/debug/app-debug.apk`
+
+Ogni dispositivo usa il **proprio** token API (Settings > Security): se lo perdi, revochi solo quello.
+La schermata Stato mostra l'impronta del token in uso (lunghezza e hash parziale) per confrontarli
+senza mostrarli.
+
+## Prova su dispositivo
+
+| Data | Dispositivo | Verificato |
+| --- | --- | --- |
+| 2026-12-01 | Emulatore Finanze_Test (Android 16) | Sblocco PIN; download reale (3 conti, server senza transazioni); token e database cifrati su disco; backup disattivato; modalità aereo → dati locali e "Fuori casa o server spento" in pochi secondi; ritorno rete → aggiornato |
+| 2026-12-01 | Realme GT 2 (Android 14) | Installazione via debug wireless; sblocco; download reale; token e database cifrati; backup disattivato |
 
 ## Segreti
 

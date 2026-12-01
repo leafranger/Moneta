@@ -1,0 +1,176 @@
+package it.finanze.app
+
+import androidx.test.core.app.ApplicationProvider
+import androidx.test.ext.junit.runners.AndroidJUnit4
+import it.finanze.app.data.local.FinanzeDatabase
+import it.finanze.app.data.local.SyncStatus
+import it.finanze.app.data.local.TransactionEntity
+import it.finanze.app.data.remote.EzbRemoteSource
+import it.finanze.app.data.remote.RemoteSource
+import it.finanze.app.sync.PullSync
+import it.finanze.app.sync.SyncState
+import it.finanze.ezb.EzbClient
+import it.finanze.ezb.EzbConfig
+import it.finanze.ezb.EzbException
+import it.finanze.ezb.dto.AccountDto
+import it.finanze.ezb.dto.CategoryDto
+import it.finanze.ezb.dto.TagDto
+import it.finanze.ezb.dto.TagGroupDto
+import it.finanze.ezb.dto.TemplateDto
+import it.finanze.ezb.dto.TemplateType
+import it.finanze.ezb.dto.TransactionDto
+import it.finanze.ezb.dto.TxType
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.runBlocking
+import okhttp3.HttpUrl.Companion.toHttpUrl
+import org.junit.After
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
+import org.junit.Before
+import org.junit.Test
+import org.junit.runner.RunWith
+import java.io.IOException
+
+// Il pull rispecchia il server senza mai lasciare il database a metà
+@RunWith(AndroidJUnit4::class)
+class PullSyncTest {
+
+    private lateinit var db: FinanzeDatabase
+    private val now = 1_796_047_500L
+    private var idSeq = 0
+
+    @Before
+    fun apri() {
+        db = FinanzeDatabase.create(ApplicationProvider.getApplicationContext(), passphrase = null)
+    }
+
+    @After
+    fun chiudi() = db.close()
+
+    private fun conto(id: String) = AccountDto(id = id, name = "c$id", category = 1, type = 1, currency = "EUR", balance = "100")
+    private fun tx(id: String, time: Long = now - 3600) =
+        TransactionDto(id = id, type = TxType.EXPENSE, categoryId = "1", time = time, sourceAccountId = "1", sourceAmount = 120)
+
+    /** Server finto: dati configurabili ed errori iniettabili su singole chiamate. */
+    private class FakeRemote(
+        var version: String = "2.2.0",
+        var accounts: List<AccountDto> = emptyList(),
+        var transactions: List<TransactionDto> = emptyList(),
+        var failOnTransactions: Exception? = null,
+        var failOnVersion: Exception? = null,
+    ) : RemoteSource {
+        val windows = mutableListOf<Pair<Long, Long>>()
+        override suspend fun version(): String = failOnVersion?.let { throw it } ?: version
+        override suspend fun accounts() = accounts
+        override suspend fun categories() = listOf(CategoryDto(id = "1", name = "Bar", type = 2))
+        override suspend fun tags() = listOf(TagDto(id = "31", name = "Coop", groupId = "5"))
+        override suspend fun tagGroups() = listOf(TagGroupDto(id = "5", name = "Luogo"))
+        override suspend fun templates(type: TemplateType) =
+            listOf(TemplateDto(id = "t${type.code}", type = TxType.EXPENSE, templateType = type, name = "x"))
+        override suspend fun transactionsBetween(start: Long, end: Long): List<TransactionDto> {
+            windows += start to end
+            failOnTransactions?.let { throw it }
+            return transactions
+        }
+    }
+
+    private fun sync(remote: RemoteSource) = PullSync(db, remote, clock = { now }, newId = { "L${idSeq++}" })
+
+    private suspend fun contiLocali() = db.accountDao().observeAll().first().map { it.id }
+    private suspend fun txLocali() = db.transactionDao().observeRecent(1000).first().mapNotNull { it.remoteId }.sorted()
+
+    @Test
+    fun primoPullScaricaTutto() = runBlocking {
+        val remote = FakeRemote(accounts = listOf(conto("1"), conto("2")), transactions = listOf(tx("7"), tx("8"), tx("9")))
+        val esito = sync(remote).pull()
+        assertEquals(SyncState.Done(now), esito)
+        assertEquals(listOf("1", "2"), contiLocali())
+        assertEquals(listOf("7", "8", "9"), txLocali())
+        assertEquals(0L, remote.windows.single().first)
+        assertEquals(now.toString(), db.metadataDao().get("last_full_pull"))
+        assertEquals(2, db.templateDao().observeAll().first().size)
+    }
+
+    @Test
+    fun pullSuccessivoUsaFinestra() = runBlocking {
+        db.metadataDao().put("last_full_pull", (now - 3600).toString())
+        val remote = FakeRemote()
+        sync(remote).pull()
+        assertEquals(now - 60 * 86_400, remote.windows.single().first)
+        assertEquals(now + 86_400, remote.windows.single().second)
+    }
+
+    @Test
+    fun cancellataSulServerSparisce() = runBlocking {
+        val remote = FakeRemote(transactions = listOf(tx("8"), tx("9")))
+        sync(remote).pull()
+        db.transactionDao().insertLocal(
+            TransactionEntity("P", null, 3, "1", now - 60, 60, "1", null, 50, null, false, "", "", SyncStatus.PENDING, null, now),
+        )
+        remote.transactions = listOf(tx("8"))
+        sync(remote).pull()
+        assertEquals(listOf("8"), txLocali())
+        assertEquals(2, db.transactionDao().count())
+    }
+
+    @Test
+    fun interruzioneNonLasciaMezzi() = runBlocking {
+        val remote = FakeRemote(accounts = listOf(conto("1")), transactions = listOf(tx("9")))
+        sync(remote).pull()
+        remote.accounts = listOf(conto("2"))
+        remote.transactions = emptyList()
+        remote.failOnTransactions = EzbException.Network(IOException("caduta"))
+        assertEquals(SyncState.Offline, sync(remote).pull())
+        assertEquals(listOf("1"), contiLocali())
+        assertEquals(listOf("9"), txLocali())
+    }
+
+    @Test
+    fun tokenRevocato() = runBlocking {
+        val remote = FakeRemote(accounts = listOf(conto("1")))
+        sync(remote).pull()
+        remote.failOnVersion = EzbException.Unauthorized()
+        val s = sync(remote)
+        assertEquals(SyncState.TokenInvalid(), s.pull())
+        assertEquals(SyncState.TokenInvalid(), s.state.value)
+        assertEquals(listOf("1"), contiLocali())
+    }
+
+    @Test
+    fun erroreImprevistoNonFaCrashare() = runBlocking {
+        // Es. database chiuso dal blocco mentre il download era in corso
+        val remote = FakeRemote(failOnTransactions = IllegalStateException("database chiuso"))
+        assertTrue(sync(remote).pull() is SyncState.Error)
+    }
+
+    @Test
+    fun motivoDelRifiutoConservato() = runBlocking {
+        val remote = FakeRemote(failOnVersion = EzbException.Unauthorized(202001, "token is invalid"))
+        assertEquals(SyncState.TokenInvalid("codice 202001: token is invalid"), sync(remote).pull())
+    }
+
+    @Test
+    fun versioneNonSupportata() = runBlocking {
+        val esito = sync(FakeRemote(version = "2.3.0", accounts = listOf(conto("1")))).pull()
+        assertTrue(esito is SyncState.Error)
+        assertTrue(contiLocali().isEmpty())
+    }
+
+    @Test
+    fun saldoIllegibileDiventaErrore() = runBlocking {
+        val conto = AccountDto(id = "1", name = "x", category = 1, type = 1, currency = "EUR", balance = "abc")
+        val esito = sync(FakeRemote(accounts = listOf(conto))).pull()
+        assertTrue(esito is SyncState.Error)
+    }
+
+    @Test
+    fun offlineRapido() = runBlocking {
+        // IP non instradabile: la connessione non risponde mai, conta il timeout di connessione (5 s)
+        val client = EzbClient(EzbConfig("http://10.255.255.1/".toHttpUrl(), "tok"))
+        val inizio = System.nanoTime()
+        val esito = sync(EzbRemoteSource(client)).pull()
+        val secondi = (System.nanoTime() - inizio) / 1e9
+        assertEquals(SyncState.Offline, esito)
+        assertTrue("troppo lento: $secondi s", secondi < 7)
+    }
+}
