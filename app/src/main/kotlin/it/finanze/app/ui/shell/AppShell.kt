@@ -1,5 +1,8 @@
 package it.finanze.app.ui.shell
 
+import android.app.Activity
+import android.content.Context
+import android.content.ContextWrapper
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.ContentTransform
@@ -45,15 +48,15 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
-import androidx.lifecycle.ViewModelStore
 import androidx.lifecycle.ViewModelStoreOwner
+import androidx.lifecycle.viewModelScope
 import androidx.lifecycle.viewmodel.compose.LocalViewModelStoreOwner
 import androidx.lifecycle.viewmodel.compose.viewModel
 import it.finanze.app.AppContainer
@@ -100,28 +103,48 @@ sealed interface Overlay {
  */
 @Composable
 fun AppShell(container: AppContainer, db: FinanzeDatabase, onReplaceToken: () -> Unit, onWipe: () -> Unit) {
+    // Nell'archivio dell'activity: sopravvive ai cambi di configurazione
+    val stato: ShellState = viewModel()
     // I ViewModel tengono il database, che cambia a ogni sblocco: un archivio per sessione
-    ViewModelScope(db) { Shell(container, db, onReplaceToken, onWipe) }
+    ViewModelScope(stato, ShellState.SESSIONE, db) { Shell(container, db, stato, onReplaceToken, onWipe) }
 }
 
-/** Fornisce ai figli un archivio di ViewModel nuovo per ogni [key], svuotato quando esce dalla composizione. */
+/**
+ * Fornisce ai figli l'archivio di ViewModel di [posto] per [key]. Resta valido durante una rotazione;
+ * si svuota quando il contenuto esce davvero dalla composizione (blocco, chiusura della pagina).
+ */
 @Composable
-private fun ViewModelScope(key: Any, content: @Composable () -> Unit) {
+private fun ViewModelScope(stato: ShellState, posto: String, key: Any, content: @Composable () -> Unit) {
+    val activity = LocalContext.current.findActivity()
     val owner = remember(key) {
+        val store = stato.storeFor(posto, key)
         object : ViewModelStoreOwner {
-            override val viewModelStore = ViewModelStore()
+            override val viewModelStore = store
         }
     }
-    DisposableEffect(owner) { onDispose { owner.viewModelStore.clear() } }
+    DisposableEffect(owner) {
+        onDispose { if (activity?.isChangingConfigurations != true) stato.release(posto, key) }
+    }
     CompositionLocalProvider(LocalViewModelStoreOwner provides owner, content = content)
 }
 
+private tailrec fun Context.findActivity(): Activity? = when (this) {
+    is Activity -> this
+    is ContextWrapper -> baseContext.findActivity()
+    else -> null
+}
+
 @Composable
-private fun Shell(container: AppContainer, db: FinanzeDatabase, onReplaceToken: () -> Unit, onWipe: () -> Unit) {
+private fun Shell(
+    container: AppContainer,
+    db: FinanzeDatabase,
+    stato: ShellState,
+    onReplaceToken: () -> Unit,
+    onWipe: () -> Unit,
+) {
     var tab by rememberSaveable { mutableStateOf(Tab.INSERT) }
-    var overlay by remember { mutableStateOf<Overlay?>(null) }
+    var overlay by stato::overlay
     val ridotte = LocalReducedMotion.current
-    val scope = rememberCoroutineScope()
 
     val syncFlow = remember(db) { container.pullSync()?.state ?: MutableStateFlow(SyncState.Idle) }
     val syncState by syncFlow.collectAsState()
@@ -136,7 +159,7 @@ private fun Shell(container: AppContainer, db: FinanzeDatabase, onReplaceToken: 
     // Un'unica conferma con "Annulla" per i salvataggi da Inserisci e da "+ Importo"
     val versionePrefs by container.prefs.changes.collectAsState()
     val secondiAnnulla = remember(versionePrefs) { container.prefs.undoSeconds }
-    val conferma = remember(secondiAnnulla) { SaveSnackbarState(secondiAnnulla) }
+    val conferma = remember(secondiAnnulla) { stato.snackbar(secondiAnnulla) }
 
     BackHandler(enabled = overlay != null || tab != Tab.INSERT) {
         if (overlay != null) overlay = null else tab = Tab.INSERT
@@ -222,14 +245,15 @@ private fun Shell(container: AppContainer, db: FinanzeDatabase, onReplaceToken: 
             when (pagina) {
                 is Overlay.Amount -> Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
                     // Ogni apertura di "+ Importo" parte da un ViewModel nuovo con il suo precompilato
-                    ViewModelScope(pagina) {
+                    ViewModelScope(stato, ShellState.PAGINA, pagina) {
                         AmountScreen(
                             vm = viewModel(factory = AmountViewModel.factory(db, container.writer, pagina.prefill, pagina.kind)),
                             onClose = { overlay = null },
                             onSaved = { localId, messaggio ->
                                 overlay = null
                                 tab = Tab.INSERT
-                                conferma.show(messaggio) { scope.launch { container.writer.undo(localId) } }
+                                // Nello scope della shell: l'annullamento non si perde con una rotazione
+                                conferma.show(messaggio) { stato.viewModelScope.launch { container.writer.undo(localId) } }
                             },
                             modifier = Modifier.safeDrawingPadding(),
                         )
