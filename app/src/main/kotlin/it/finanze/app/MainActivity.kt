@@ -1,6 +1,8 @@
 package it.finanze.app
 
 import android.os.Bundle
+import android.util.Log
+import android.view.WindowManager
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.biometric.BiometricManager.Authenticators.BIOMETRIC_STRONG
@@ -29,11 +31,11 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.painterResource
 import androidx.core.content.ContextCompat
 import androidx.fragment.app.FragmentActivity
+import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.viewmodel.compose.viewModel
 import it.finanze.app.data.local.FinanzeDatabase
 import it.finanze.app.security.SecretError
 import it.finanze.app.sync.PullWorker
-import it.finanze.app.sync.SyncState
 import it.finanze.app.ui.accounts.AccountsScreen
 import it.finanze.app.ui.lock.KeyInvalidatedScreen
 import it.finanze.app.ui.lock.LockScreen
@@ -50,7 +52,7 @@ class MainActivity : FragmentActivity() {
     private val app get() = application as FinanzeApp
     private val container get() = app.container
 
-    /** Impronte cambiate: la chiave non apre più i dati. */
+    /** Chiave non più valida o segreti illeggibili: si può solo reimpostare. */
     private val keyInvalidated = mutableStateOf(false)
 
     /** Mostra la schermata del token anche se ce n'è già uno (azione "Sostituisci token"). */
@@ -62,6 +64,8 @@ class MainActivity : FragmentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         enableEdgeToEdge()
         super.onCreate(savedInstanceState)
+        // Niente anteprima nelle app recenti e niente screenshot: i saldi non si vedono senza sblocco
+        window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
         setContent {
             MaterialTheme {
                 Surface(Modifier.fillMaxSize()) {
@@ -73,8 +77,14 @@ class MainActivity : FragmentActivity() {
 
     override fun onStart() {
         super.onStart()
-        // Ritorno in primo piano: aggiorna se i dati hanno più di 5 minuti
-        app.appScope.launch { container.pullIfStale() }
+        // Prima si controlla il blocco, poi (se ancora sbloccata) si aggiorna se i dati sono vecchi
+        container.lock.onForeground()
+        container.requestPull()
+    }
+
+    override fun onStop() {
+        super.onStop()
+        if (!isChangingConfigurations) container.lock.onBackground()
     }
 
     @Composable
@@ -85,7 +95,7 @@ class MainActivity : FragmentActivity() {
         when {
             keyInvalidated.value -> KeyInvalidatedScreen(onReset = ::reset)
             !container.deviceIsSecure() -> NoSecureLockScreen(onRetry = { refresh.intValue++ })
-            locked || db == null -> LockScreen(onUnlock = ::authenticate)
+            locked || db == null -> LockScreen(onUnlock = { authenticate() })
             !container.hasToken() || replacingToken.value -> Setup()
             else -> Home(db)
         }
@@ -93,17 +103,19 @@ class MainActivity : FragmentActivity() {
 
     @Composable
     private fun Setup() {
-        val vm = viewModel {
-            SetupViewModel(
-                saveToken = container::saveToken,
-                firstPull = { container.pullSync()?.pull() ?: SyncState.Error("App bloccata") },
-            )
-        }
-        SetupScreen(vm, onDone = {
-            replacingToken.value = false
-            PullWorker.schedule(this)
-            refresh.intValue++
-        })
+        val vm = viewModel { SetupViewModel(saveToken = container::saveToken, tryPull = container::tryToken) }
+        SetupScreen(
+            vm,
+            onDone = {
+                vm.consumeDone()
+                replacingToken.value = false
+                PullWorker.schedule(this)
+                refresh.intValue++
+            },
+            onNeedsAuth = { authenticate(onSuccess = vm::retryAfterAuth) },
+            onKeyInvalidated = { keyInvalidated.value = true },
+            onCancel = if (container.hasToken()) ({ replacingToken.value = false }) else null,
+        )
     }
 
     @Composable
@@ -112,7 +124,7 @@ class MainActivity : FragmentActivity() {
 
         LaunchedEffect(Unit) {
             PullWorker.schedule(this@MainActivity)
-            app.appScope.launch { container.pullIfStale() }
+            container.requestPull()
         }
 
         Scaffold(
@@ -137,7 +149,7 @@ class MainActivity : FragmentActivity() {
                         db = db,
                         syncState = container.pullSync()?.state,
                         tokenFingerprint = container.tokenFingerprint(),
-                        onSyncNow = { app.appScope.launch { container.pullIfStale(force = true) } },
+                        onSyncNow = { container.requestPull(force = true) },
                         onReplaceToken = { replacingToken.value = true },
                         onWipe = ::reset,
                     )
@@ -146,7 +158,8 @@ class MainActivity : FragmentActivity() {
         }
     }
 
-    private fun authenticate() {
+    /** Chiede impronta o PIN; al successo apre i dati e poi esegue [onSuccess]. */
+    private fun authenticate(onSuccess: () -> Unit = {}) {
         val prompt = BiometricPrompt(
             this,
             ContextCompat.getMainExecutor(this),
@@ -154,7 +167,12 @@ class MainActivity : FragmentActivity() {
                 override fun onAuthenticationSucceeded(result: BiometricPrompt.AuthenticationResult) {
                     try {
                         container.onUnlocked()
-                    } catch (e: SecretError.KeyInvalidated) {
+                        onSuccess()
+                    } catch (e: SecretError.NeedsUnlock) {
+                        Log.w("Finanze", "Sblocco riuscito ma chiave non ancora utilizzabile")
+                    } catch (e: Exception) {
+                        // Chiave invalidata, segreti illeggibili o errore di apertura: solo il reset rimedia
+                        Log.e("Finanze", "Apertura dati fallita: ${e.javaClass.simpleName}")
                         keyInvalidated.value = true
                     }
                     refresh.intValue++
@@ -170,10 +188,12 @@ class MainActivity : FragmentActivity() {
     }
 
     private fun reset() {
-        container.resetAll()
-        keyInvalidated.value = false
-        replacingToken.value = false
-        refresh.intValue++
+        lifecycleScope.launch {
+            container.resetAll()
+            keyInvalidated.value = false
+            replacingToken.value = false
+            refresh.intValue++
+        }
     }
 
     private companion object {

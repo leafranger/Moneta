@@ -11,6 +11,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import java.util.UUID
+import kotlin.coroutines.cancellation.CancellationException
 
 /**
  * Scarica dal server e aggiorna la copia locale (design §8, regola 3).
@@ -41,6 +42,11 @@ class PullSync(
         } catch (e: IllegalArgumentException) {
             // Dato del server non interpretabile (es. saldo non numerico)
             SyncState.Error(e.message.orEmpty())
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            // Rete di sicurezza: es. database chiuso dal blocco durante il download
+            SyncState.Error("Sincronizzazione interrotta (${e.javaClass.simpleName})")
         }
         _state.value = result
         return result

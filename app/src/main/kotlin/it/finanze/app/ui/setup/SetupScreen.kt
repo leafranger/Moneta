@@ -9,6 +9,7 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -27,11 +28,23 @@ import it.finanze.app.ui.status.statusUi
 
 /** Inserimento del token API generato in ezBookkeeping (Settings > Security). */
 @Composable
-fun SetupScreen(vm: SetupViewModel, onDone: () -> Unit) {
+fun SetupScreen(
+    vm: SetupViewModel,
+    onDone: () -> Unit,
+    onNeedsAuth: () -> Unit,
+    onKeyInvalidated: () -> Unit,
+    onCancel: (() -> Unit)?,
+) {
     val state by vm.state.collectAsState()
     var token by remember { mutableStateOf("") }
 
-    LaunchedEffect(state) { if (state == SetupState.Done) onDone() }
+    LaunchedEffect(state) {
+        when (state) {
+            SetupState.Done -> onDone()
+            SetupState.KeyInvalidated -> onKeyInvalidated()
+            else -> Unit
+        }
+    }
 
     Column(
         Modifier.fillMaxSize().padding(24.dp),
@@ -52,9 +65,14 @@ fun SetupScreen(vm: SetupViewModel, onDone: () -> Unit) {
             modifier = Modifier.fillMaxWidth(),
         )
         Button(onClick = { vm.submit(token) }, enabled = state != SetupState.Saving) { Text("Salva e scarica i dati") }
+        onCancel?.let { OutlinedButton(onClick = it) { Text("Annulla") } }
         when (val s = state) {
             SetupState.Saving -> CircularProgressIndicator()
             SetupState.Invalid -> Text("Token non valido: controlla di averlo copiato tutto, senza spazi.")
+            SetupState.NeedsAuth -> {
+                Text("Il server ha accettato il token. Per salvarlo in modo sicuro conferma con impronta o PIN.")
+                Button(onClick = onNeedsAuth) { Text("Conferma") }
+            }
             is SetupState.Failed -> Text(failureText(s.reason))
             else -> Unit
         }
@@ -64,5 +82,5 @@ fun SetupScreen(vm: SetupViewModel, onDone: () -> Unit) {
 private fun failureText(reason: SyncState) = when (reason) {
     is SyncState.TokenInvalid -> "Il server non accetta questo token: generane uno nuovo." +
         (if (reason.detail.isNotEmpty()) " (${reason.detail})" else "")
-    else -> "Token salvato, ma il download non è riuscito. " + statusUi(reason, null).message
+    else -> "Token non salvato: il download di prova non è riuscito. " + statusUi(reason, null).message
 }

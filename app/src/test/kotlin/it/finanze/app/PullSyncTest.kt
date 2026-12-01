@@ -137,6 +137,13 @@ class PullSyncTest {
     }
 
     @Test
+    fun erroreImprevistoNonFaCrashare() = runBlocking {
+        // Es. database chiuso dal blocco mentre il download era in corso
+        val remote = FakeRemote(failOnTransactions = IllegalStateException("database chiuso"))
+        assertTrue(sync(remote).pull() is SyncState.Error)
+    }
+
+    @Test
     fun motivoDelRifiutoConservato() = runBlocking {
         val remote = FakeRemote(failOnVersion = EzbException.Unauthorized(202001, "token is invalid"))
         assertEquals(SyncState.TokenInvalid("codice 202001: token is invalid"), sync(remote).pull())

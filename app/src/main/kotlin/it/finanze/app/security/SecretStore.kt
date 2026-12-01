@@ -13,6 +13,9 @@ sealed class SecretError(message: String, cause: Throwable?) : Exception(message
     /** Impronte o blocco schermo cambiati: la chiave non è più usabile, i dati locali vanno rifatti. */
     class KeyInvalidated(cause: Throwable?) :
         SecretError("La chiave di sicurezza non è più valida: impronte o blocco schermo cambiati", cause)
+
+    /** File dei segreti illeggibile (rovinato o troncato): l'unica via è reimpostare. */
+    class Corrupt(cause: Throwable?) : SecretError("I dati di sicurezza dell'app sono illeggibili", cause)
 }
 
 /**
@@ -60,5 +63,11 @@ class SecretStore(private val dir: File, private val cipher: SecretCipher) {
         throw SecretError.KeyInvalidated(e)
     } catch (e: UserNotAuthenticatedException) {
         throw SecretError.NeedsUnlock(e)
+    } catch (e: java.security.GeneralSecurityException) {
+        throw SecretError.Corrupt(e)
+    } catch (e: IllegalArgumentException) {
+        throw SecretError.Corrupt(e)
+    } catch (e: java.io.IOException) {
+        throw SecretError.Corrupt(e)
     }
 }

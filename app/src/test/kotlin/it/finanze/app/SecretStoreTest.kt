@@ -72,6 +72,13 @@ class SecretStoreTest {
     }
 
     @Test
+    fun fileRovinatoTradotto() {
+        val s = store(FailingCipher(javax.crypto.AEADBadTagException("tag")))
+        tmp.root.resolve("token.bin").writeBytes(byteArrayOf(1, 2, 3))
+        assertThrows(SecretError.Corrupt::class.java) { s.loadToken() }
+    }
+
+    @Test
     fun serveSbloccoTradotto() {
         val s = store(FailingCipher(UserNotAuthenticatedException()))
         assertThrows(SecretError.NeedsUnlock::class.java) { s.dbPassphrase() }
