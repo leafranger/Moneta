@@ -24,7 +24,8 @@ class KeystoreCipher(
     private val requireAuth: Boolean = true,
 ) : SecretCipher {
 
-    private val keyStore: KeyStore = KeyStore.getInstance(ANDROID_KEYSTORE).apply { load(null) }
+    // Aperto al primo uso: l'avvio dell'app (e dei test) non tocca il Keystore
+    private val keyStore: KeyStore by lazy { KeyStore.getInstance(ANDROID_KEYSTORE).apply { load(null) } }
 
     override fun encrypt(plain: ByteArray): ByteArray {
         val cipher = Cipher.getInstance(TRANSFORMATION)
