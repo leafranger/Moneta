@@ -1,13 +1,23 @@
 package it.finanze.ezb
 
+import it.finanze.ezb.dto.AccountCreateDto
 import it.finanze.ezb.dto.AccountDto
 import it.finanze.ezb.dto.CategoryDto
+import it.finanze.ezb.dto.EzbJson
+import it.finanze.ezb.dto.PictureDto
+import it.finanze.ezb.dto.TagCreateDto
 import it.finanze.ezb.dto.TagDto
 import it.finanze.ezb.dto.TagGroupDto
 import it.finanze.ezb.dto.TemplateDto
 import it.finanze.ezb.dto.TemplateType
+import it.finanze.ezb.dto.TransactionCreateDto
 import it.finanze.ezb.dto.TransactionDto
+import it.finanze.ezb.dto.TransactionModifyDto
+import kotlinx.serialization.KSerializer
 import kotlinx.serialization.builtins.ListSerializer
+import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.builtins.MapSerializer
 import kotlinx.serialization.builtins.serializer
 
@@ -68,4 +78,36 @@ class EzbClient(config: EzbConfig, logger: ((String) -> Unit)? = null) {
 
     suspend fun transaction(id: String): TransactionDto =
         http.get("transactions/get.json", mapOf("id" to id), TransactionDto.serializer())
+
+    // --- Scritture: mai ritentate qui. Dopo EzbException.Network l'esito sul server è sconosciuto. ---
+
+    /** Crea una transazione. Ritentare solo con lo stesso `clientSessionId` (vedi design §8). */
+    suspend fun addTransaction(req: TransactionCreateDto): TransactionDto =
+        http.postJson("transactions/add.json", encode(TransactionCreateDto.serializer(), req), TransactionDto.serializer())
+
+    suspend fun modifyTransaction(req: TransactionModifyDto): TransactionDto =
+        http.postJson("transactions/modify.json", encode(TransactionModifyDto.serializer(), req), TransactionDto.serializer())
+
+    suspend fun deleteTransaction(id: String) {
+        http.postJson("transactions/delete.json", idBody(id), Boolean.serializer())
+    }
+
+    /** Crea un tag; per un negozio nuovo [groupId] è il gruppo `Luogo`. */
+    suspend fun addTag(name: String, groupId: String): TagDto =
+        http.postJson("transaction/tags/add.json", encode(TagCreateDto.serializer(), TagCreateDto(groupId, name)), TagDto.serializer())
+
+    /** Crea un conto, es. il conto credito/debito di una persona. */
+    suspend fun addAccount(req: AccountCreateDto): AccountDto =
+        http.postJson("accounts/add.json", encode(AccountCreateDto.serializer(), req), AccountDto.serializer())
+
+    /**
+     * Carica la foto di uno scontrino (endpoint non documentato, v2.2.0: campo multipart `picture`).
+     * Il `pictureId` restituito va passato in `pictureIds` di add/modify.
+     */
+    suspend fun uploadPicture(bytes: ByteArray, fileName: String, mime: String): PictureDto =
+        http.postMultipart("transaction/pictures/upload.json", "picture", bytes, fileName, mime, PictureDto.serializer())
+
+    private fun <T> encode(ser: KSerializer<T>, value: T): JsonElement = EzbJson.encodeToJsonElement(ser, value)
+
+    private fun idBody(id: String): JsonElement = JsonObject(mapOf("id" to JsonPrimitive(id)))
 }
