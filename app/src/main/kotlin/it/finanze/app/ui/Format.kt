@@ -13,11 +13,19 @@ private val NUMERI = DecimalFormatSymbols(Locale.ITALY)
 private val DATA = DateTimeFormatter.ofPattern("d MMM yyyy, HH:mm", ITALIANO)
 private val ROMA: ZoneId = ZoneId.of("Europe/Rome")
 
-/** Importo in centesimi come lo legge una persona in Italia: `€ 1.234,56`, `-€ 0,05`. */
-fun formatCents(cents: Long, currency: String = "EUR"): String {
+/**
+ * Importo in centesimi come lo legge una persona in Italia, simbolo dopo: `1.234,56 €`.
+ * Senza `signed` è il valore assoluto; con `signed` aggiunge `+` o il meno tipografico (U+2212).
+ */
+fun formatCents(cents: Long, currency: String = "EUR", signed: Boolean = false): String {
     val simbolo = if (currency == "EUR") "€" else currency
     val numero = DecimalFormat("#,##0.00", NUMERI).format(Math.abs(cents) / 100.0)
-    return (if (cents < 0) "-" else "") + "$simbolo $numero"
+    val segno = when {
+        !signed || cents == 0L -> ""
+        cents < 0 -> "−"
+        else -> "+"
+    }
+    return "$segno$numero $simbolo"
 }
 
 /** Data e ora di una transazione, nel fuso in cui è stata registrata. */

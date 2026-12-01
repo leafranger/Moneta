@@ -66,7 +66,7 @@ fun TransactionsScreen(db: FinanzeDatabase) {
 }
 
 private fun amount(tx: TransactionEntity): Pair<String, Color> = when (tx.type) {
-    TxType.EXPENSE.code -> formatCents(-tx.sourceAmount) to Color(0xFFB3261E)
-    TxType.INCOME.code -> formatCents(tx.sourceAmount) to Color(0xFF1B7F3B)
+    TxType.EXPENSE.code -> formatCents(-tx.sourceAmount, signed = true) to Color(0xFFB3261E)
+    TxType.INCOME.code -> formatCents(tx.sourceAmount, signed = true) to Color(0xFF1B7F3B)
     else -> formatCents(tx.sourceAmount) to Color.Unspecified
 }

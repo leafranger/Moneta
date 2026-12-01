@@ -11,11 +11,13 @@ class FormatTest {
 
     @Test
     fun importi() {
-        assertEquals("€ 12,34", formatCents(1234))
-        assertEquals("-€ 0,05", formatCents(-5))
-        assertEquals("€ 1.234.567,89", formatCents(123456789))
-        assertEquals("€ 0,00", formatCents(0))
-        assertEquals("USD 1,00", formatCents(100, "USD"))
+        assertEquals("12,34 €", formatCents(1234))
+        assertEquals("0,05 €", formatCents(-5))
+        assertEquals("−0,05 €", formatCents(-5, signed = true))
+        assertEquals("+12,34 €", formatCents(1234, signed = true))
+        assertEquals("1.234.567,89 €", formatCents(123456789))
+        assertEquals("0,00 €", formatCents(0))
+        assertEquals("1,00 USD", formatCents(100, "USD"))
     }
 
     @Test
