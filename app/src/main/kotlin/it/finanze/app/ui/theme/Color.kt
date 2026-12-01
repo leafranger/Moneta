@@ -13,15 +13,27 @@ val MonetaColorScheme: ColorScheme = darkColorScheme(
     onPrimaryContainer = Color(0xFFE6DDFF),
     secondary = Color(0xFFC6F432),
     onSecondary = Color(0xFF0E0F0C),
+    secondaryContainer = Color(0xFF2F3A0C),
+    onSecondaryContainer = Color(0xFFDDF79A),
     tertiary = Color(0xFFF0905E),
+    onTertiary = Color(0xFF3A1608),
+    tertiaryContainer = Color(0xFF4A2414),
+    onTertiaryContainer = Color(0xFFFFD9C7),
     background = Color(0xFF0F0D14),
     onBackground = Color(0xFFF3F1F8),
     surface = Color(0xFF0F0D14),
     onSurface = Color(0xFFF3F1F8),
     onSurfaceVariant = Color(0xFF9C96AB),
+    // Tutti i ruoli di superficie sono fissati: lasciati ai valori di Material 3 darebbero
+    // a fogli, interruttori, selettori e chip un grigio-viola fuori palette.
+    surfaceVariant = Color(0xFF262131),
+    surfaceContainerLowest = Color(0xFF0B0A0F),
     surfaceContainerLow = Color(0xFF16131D),
     surfaceContainer = Color(0xFF1C1925),
     surfaceContainerHigh = Color(0xFF262131),
+    surfaceContainerHighest = Color(0xFF2F2A3B),
+    surfaceBright = Color(0xFF2F2A3B),
+    surfaceDim = Color(0xFF0F0D14),
     outline = Color(0xFF4A4458),
     outlineVariant = Color(0xFF262131),
     inverseSurface = Color(0xFFF3F1F8),
@@ -29,6 +41,7 @@ val MonetaColorScheme: ColorScheme = darkColorScheme(
     inversePrimary = Color(0xFF5B2FE0),
     error = Color(0xFFF2B8B5),
     onError = Color(0xFF601410),
+    scrim = Color(0xFF000000),
 )
 
 /** Colori fuori dai ruoli Material (spec §6.1). Le uscite non sono mai rosse. */
