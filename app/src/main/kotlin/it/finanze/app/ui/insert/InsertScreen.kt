@@ -69,6 +69,7 @@ private const val AGGIORNA_OROLOGIO_MS = 30_000L
  * Schermata iniziale (spec §8.1): totali di oggi e del mese, tipo, abituali a un tocco, "+ Importo".
  * [onOpenAmount] apre il tastierino (precompilato o no) per il tipo scelto; Scrivi, Foto e Voce
  * aprono il foglio "In arrivo" con [onOpenComingSoon]; [offline] lo decide la shell.
+ * [snackbar] è la conferma con "Annulla": la shell la condivide con i salvataggi da "+ Importo".
  */
 @Composable
 fun InsertScreen(
@@ -78,9 +79,10 @@ fun InsertScreen(
     onOpenSettings: () -> Unit,
     offline: Boolean,
     modifier: Modifier = Modifier,
+    snackbar: SaveSnackbarState = remember { SaveSnackbarState(vm.undoSeconds) },
 ) {
     val ui by vm.ui.collectAsStateWithLifecycle()
-    val conferma = remember { SaveSnackbarState(vm.undoSeconds) }
+    val conferma = snackbar
     // Salvataggi per tessera: il lampo parte solo per la tessera appena salvata
     val salvataggi = remember { mutableStateMapOf<String, Int>() }
     val tipo by rememberUpdatedState(ui.kind)

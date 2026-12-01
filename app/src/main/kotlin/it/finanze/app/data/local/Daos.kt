@@ -94,6 +94,10 @@ abstract class TransactionDao {
     @Query("SELECT COUNT(*) FROM transactions WHERE syncStatus = 'pending'")
     abstract fun observePendingCount(): Flow<Int>
 
+    /** Transazioni in uno degli stati indicati (es. errori o conflitti, per gli avvisi). */
+    @Query("SELECT COUNT(*) FROM transactions WHERE syncStatus IN (:statuses)")
+    abstract fun observeCountIn(statuses: List<String>): Flow<Int>
+
     /** Cancella una transazione creata sul telefono e non ancora inviata; restituisce le righe tolte. */
     @Query("DELETE FROM transactions WHERE localId = :localId AND syncStatus = 'pending' AND remoteId IS NULL")
     abstract suspend fun deletePending(localId: String): Int

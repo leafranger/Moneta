@@ -45,6 +45,9 @@ class UserPrefs(private val prefs: SharedPreferences) {
     companion object {
         /** Massimo 300 s: vincolo della chiave Keystore (AUTH_VALIDITY_SECONDS = 300, spec §8.9). */
         val LOCK_OPTIONS = listOf(30, 60, 120, 300)
+
+        /** Durate proposte per "Annulla", in secondi. */
+        val UNDO_OPTIONS = listOf(3, 5, 8)
         private const val DEFAULT_LOCK = 300
         private const val DEFAULT_UNDO = 5
         private const val KEY_LOCK = "lock_timeout_seconds"

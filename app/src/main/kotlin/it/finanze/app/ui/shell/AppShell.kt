@@ -1,0 +1,296 @@
+package it.finanze.app.ui.shell
+
+import androidx.activity.compose.BackHandler
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.ContentTransform
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.consumeWindowInsets
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawingPadding
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.ReceiptLong
+import androidx.compose.material.icons.rounded.AccountBalance
+import androidx.compose.material.icons.rounded.AddCircle
+import androidx.compose.material.icons.rounded.AutoAwesome
+import androidx.compose.material.icons.rounded.Insights
+import androidx.compose.material.icons.rounded.Settings
+import androidx.compose.material3.Button
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.NavigationBar
+import androidx.compose.material3.NavigationBarItem
+import androidx.compose.material3.NavigationBarItemDefaults
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.unit.dp
+import androidx.lifecycle.ViewModelStore
+import androidx.lifecycle.ViewModelStoreOwner
+import androidx.lifecycle.viewmodel.compose.LocalViewModelStoreOwner
+import androidx.lifecycle.viewmodel.compose.viewModel
+import it.finanze.app.AppContainer
+import it.finanze.app.data.local.FinanzeDatabase
+import it.finanze.app.data.local.SyncStatus
+import it.finanze.app.domain.QuickEntry
+import it.finanze.app.sync.SyncState
+import it.finanze.app.ui.accounts.AccountsScreen
+import it.finanze.app.ui.amount.AmountScreen
+import it.finanze.app.ui.amount.AmountViewModel
+import it.finanze.app.ui.components.EmptyState
+import it.finanze.app.ui.components.SaveSnackbarState
+import it.finanze.app.ui.components.TxKind
+import it.finanze.app.ui.insert.InsertScreen
+import it.finanze.app.ui.insert.InsertViewModel
+import it.finanze.app.ui.settings.SettingsScreen
+import it.finanze.app.ui.settings.SettingsViewModel
+import it.finanze.app.ui.theme.LocalReducedMotion
+import it.finanze.app.ui.theme.MonetaMotion
+import it.finanze.app.ui.transactions.TransactionsScreen
+import it.finanze.app.ui.transactions.TransactionsViewModel
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.catch
+import kotlinx.coroutines.launch
+
+/** Le quattro schede della barra in basso (spec §7). */
+enum class Tab(val label: String, val icon: ImageVector) {
+    INSERT("Inserisci", Icons.Rounded.AddCircle),
+    TRANSACTIONS("Movimenti", Icons.AutoMirrored.Rounded.ReceiptLong),
+    ANALYSIS("Analisi", Icons.Rounded.Insights),
+    ACCOUNTS("Conti", Icons.Rounded.AccountBalance),
+}
+
+/** Pagine aperte sopra le schede. */
+sealed interface Overlay {
+    data class Amount(val prefill: QuickEntry?, val kind: TxKind) : Overlay
+    data object Settings : Overlay
+    data object ComingSoon : Overlay
+}
+
+/**
+ * Guscio dell'app sbloccata: avviso globale, schede, barra di navigazione e pagine sopra le schede.
+ * Si apre sempre su Inserisci. Back chiude la pagina aperta, poi torna a Inserisci, poi esce.
+ */
+@Composable
+fun AppShell(container: AppContainer, db: FinanzeDatabase, onReplaceToken: () -> Unit, onWipe: () -> Unit) {
+    // I ViewModel tengono il database, che cambia a ogni sblocco: un archivio per sessione
+    ViewModelScope(db) { Shell(container, db, onReplaceToken, onWipe) }
+}
+
+/** Fornisce ai figli un archivio di ViewModel nuovo per ogni [key], svuotato quando esce dalla composizione. */
+@Composable
+private fun ViewModelScope(key: Any, content: @Composable () -> Unit) {
+    val owner = remember(key) {
+        object : ViewModelStoreOwner {
+            override val viewModelStore = ViewModelStore()
+        }
+    }
+    DisposableEffect(owner) { onDispose { owner.viewModelStore.clear() } }
+    CompositionLocalProvider(LocalViewModelStoreOwner provides owner, content = content)
+}
+
+@Composable
+private fun Shell(container: AppContainer, db: FinanzeDatabase, onReplaceToken: () -> Unit, onWipe: () -> Unit) {
+    var tab by rememberSaveable { mutableStateOf(Tab.INSERT) }
+    var overlay by remember { mutableStateOf<Overlay?>(null) }
+    val ridotte = LocalReducedMotion.current
+    val scope = rememberCoroutineScope()
+
+    val syncFlow = remember(db) { container.pullSync()?.state ?: MutableStateFlow(SyncState.Idle) }
+    val syncState by syncFlow.collectAsState()
+    val errori by remember(db) {
+        db.transactionDao().observeCountIn(ERROR_STATUSES).catch { emit(0) }
+    }.collectAsState(initial = 0)
+    val conflitti by remember(db) {
+        db.transactionDao().observeCountIn(listOf(SyncStatus.CONFLICT)).catch { emit(0) }
+    }.collectAsState(initial = 0)
+    val avviso = alertFor(syncState, errori, conflitti)
+
+    // Un'unica conferma con "Annulla" per i salvataggi da Inserisci e da "+ Importo"
+    val versionePrefs by container.prefs.changes.collectAsState()
+    val secondiAnnulla = remember(versionePrefs) { container.prefs.undoSeconds }
+    val conferma = remember(secondiAnnulla) { SaveSnackbarState(secondiAnnulla) }
+
+    BackHandler(enabled = overlay != null || tab != Tab.INSERT) {
+        if (overlay != null) overlay = null else tab = Tab.INSERT
+    }
+
+    val apriImpostazioni = { overlay = Overlay.Settings }
+
+    Box(Modifier.fillMaxSize()) {
+        Scaffold(
+            containerColor = MaterialTheme.colorScheme.background,
+            bottomBar = {
+                NavigationBar(containerColor = MaterialTheme.colorScheme.surfaceContainer) {
+                    Tab.entries.forEach { t ->
+                        NavigationBarItem(
+                            selected = tab == t,
+                            onClick = { tab = t },
+                            icon = { Icon(t.icon, contentDescription = null) },
+                            label = { Text(t.label) },
+                            colors = NavigationBarItemDefaults.colors(
+                                indicatorColor = MaterialTheme.colorScheme.primaryContainer,
+                                selectedIconColor = MaterialTheme.colorScheme.onPrimaryContainer,
+                            ),
+                        )
+                    }
+                }
+            },
+        ) { padding ->
+            Column(
+                Modifier
+                    .fillMaxSize()
+                    .padding(padding)
+                    .consumeWindowInsets(padding)
+                    .imePadding(),
+            ) {
+                avviso?.let {
+                    AlertBanner(
+                        it,
+                        onReplaceToken = onReplaceToken,
+                        onShowTransactions = { overlay = null; tab = Tab.TRANSACTIONS },
+                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
+                    )
+                }
+                AnimatedContent(
+                    targetState = tab,
+                    transitionSpec = { fadeThrough(ridotte) },
+                    label = "schede",
+                    modifier = Modifier.weight(1f),
+                ) { t ->
+                    when (t) {
+                        Tab.INSERT -> InsertScreen(
+                            vm = viewModel(factory = InsertViewModel.factory(db, container.writer, container.prefs)),
+                            onOpenAmount = { prefill, kind -> overlay = Overlay.Amount(prefill, kind) },
+                            onOpenComingSoon = { overlay = Overlay.ComingSoon },
+                            onOpenSettings = apriImpostazioni,
+                            offline = syncState == SyncState.Offline,
+                            snackbar = conferma,
+                        )
+                        Tab.TRANSACTIONS -> TransactionsScreen(
+                            viewModel(factory = TransactionsViewModel.factory(db, container.writer)),
+                        )
+                        // Segnaposto: lo sostituisce AnalysisPlaceholder (Task 12)
+                        Tab.ANALYSIS -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                            EmptyState(Icons.Rounded.Insights, "Analisi in arrivo", "Grafici e confronti arriveranno presto")
+                        }
+                        Tab.ACCOUNTS -> Column(Modifier.fillMaxSize()) {
+                            Row(Modifier.fillMaxWidth().padding(end = 4.dp), horizontalArrangement = Arrangement.End) {
+                                PulsanteImpostazioni(apriImpostazioni)
+                            }
+                            AccountsScreen(db)
+                        }
+                    }
+                }
+            }
+        }
+
+        // Pagine sopra le schede (e sopra la barra), con il loro spazio per le barre di sistema
+        AnimatedContent(
+            targetState = overlay.takeIf { it != Overlay.ComingSoon },
+            transitionSpec = { sharedAxisX(forward = targetState != null, ridotte = ridotte) },
+            label = "pagine",
+            modifier = Modifier.fillMaxSize(),
+        ) { pagina ->
+            when (pagina) {
+                is Overlay.Amount -> Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
+                    // Ogni apertura di "+ Importo" parte da un ViewModel nuovo con il suo precompilato
+                    ViewModelScope(pagina) {
+                        AmountScreen(
+                            vm = viewModel(factory = AmountViewModel.factory(db, container.writer, pagina.prefill, pagina.kind)),
+                            onClose = { overlay = null },
+                            onSaved = { localId, messaggio ->
+                                overlay = null
+                                tab = Tab.INSERT
+                                conferma.show(messaggio) { scope.launch { container.writer.undo(localId) } }
+                            },
+                            modifier = Modifier.safeDrawingPadding(),
+                        )
+                    }
+                }
+                Overlay.Settings -> Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
+                    SettingsScreen(
+                        vm = viewModel(factory = SettingsViewModel.factory(db, container.prefs)),
+                        syncState = syncState,
+                        tokenFingerprint = container.tokenFingerprint(),
+                        onBack = { overlay = null },
+                        onSyncNow = { container.requestPull(force = true) },
+                        onReplaceToken = { overlay = null; onReplaceToken() },
+                        onWipe = onWipe,
+                        modifier = Modifier.safeDrawingPadding(),
+                    )
+                }
+                else -> Unit
+            }
+        }
+
+        if (overlay == Overlay.ComingSoon) InArrivo(onDismiss = { overlay = null })
+    }
+}
+
+@Composable
+private fun PulsanteImpostazioni(onClick: () -> Unit) {
+    IconButton(onClick = onClick) {
+        Icon(Icons.Rounded.Settings, contentDescription = "Impostazioni", tint = MaterialTheme.colorScheme.onSurfaceVariant)
+    }
+}
+
+/** Foglio per Scrivi, Foto e Voce, non ancora disponibili in questa fase. */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun InArrivo(onDismiss: () -> Unit) {
+    ModalBottomSheet(onDismissRequest = onDismiss, containerColor = MaterialTheme.colorScheme.surfaceContainer) {
+        Column(Modifier.fillMaxWidth().padding(bottom = 24.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+            EmptyState(
+                Icons.Rounded.AutoAwesome,
+                "In arrivo",
+                "Scrivere, fotografare uno scontrino o dettare una spesa arriverà con un prossimo aggiornamento",
+            )
+            Button(onClick = onDismiss) { Text("Ho capito") }
+        }
+    }
+}
+
+/** Cambio scheda: dissolvenza incrociata (fade-through); con animazioni ridotte una dissolvenza breve. */
+private fun fadeThrough(ridotte: Boolean): ContentTransform =
+    if (ridotte) {
+        fadeIn(tween(MonetaMotion.Fast)) togetherWith fadeOut(tween(MonetaMotion.Fast))
+    } else {
+        fadeIn(tween(210, delayMillis = 90)) togetherWith fadeOut(tween(90))
+    }
+
+/** Ingresso nelle pagine: asse condiviso orizzontale; con animazioni ridotte una dissolvenza breve. */
+private fun sharedAxisX(forward: Boolean, ridotte: Boolean): ContentTransform {
+    if (ridotte) return fadeIn(tween(MonetaMotion.Fast)) togetherWith fadeOut(tween(MonetaMotion.Fast))
+    val verso = if (forward) 1 else -1
+    val durata = 300
+    return (slideInHorizontally(tween(durata)) { verso * it / 10 } + fadeIn(tween(durata / 2, delayMillis = durata / 4))) togetherWith
+        (slideOutHorizontally(tween(durata)) { -verso * it / 10 } + fadeOut(tween(durata / 4)))
+}

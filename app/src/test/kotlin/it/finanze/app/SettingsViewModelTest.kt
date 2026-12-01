@@ -1,0 +1,138 @@
+package it.finanze.app
+
+import android.content.Context
+import androidx.lifecycle.viewModelScope
+import androidx.test.core.app.ApplicationProvider
+import androidx.test.ext.junit.runners.AndroidJUnit4
+import it.finanze.app.data.local.AccountEntity
+import it.finanze.app.data.local.CategoryEntity
+import it.finanze.app.data.local.FinanzeDatabase
+import it.finanze.app.data.local.MetaKeys
+import it.finanze.app.data.local.SyncStatus
+import it.finanze.app.data.local.TemplateEntity
+import it.finanze.app.data.local.TransactionEntity
+import it.finanze.app.prefs.UserPrefs
+import it.finanze.app.ui.settings.SettingsUi
+import it.finanze.app.ui.settings.SettingsViewModel
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.test.UnconfinedTestDispatcher
+import kotlinx.coroutines.test.resetMain
+import kotlinx.coroutines.test.runTest
+import kotlinx.coroutines.test.setMain
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeout
+import org.junit.After
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Before
+import org.junit.Test
+import org.junit.runner.RunWith
+
+// Impostazioni: le scelte finiscono nelle preferenze o nei metadati cifrati
+@OptIn(ExperimentalCoroutinesApi::class)
+@RunWith(AndroidJUnit4::class)
+class SettingsViewModelTest {
+
+    private val adesso = 1_796_047_500L
+    private lateinit var db: FinanzeDatabase
+    private lateinit var prefs: UserPrefs
+    private lateinit var vm: SettingsViewModel
+
+    @Before
+    fun apri() {
+        Dispatchers.setMain(UnconfinedTestDispatcher())
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        db = FinanzeDatabase.create(context, passphrase = null)
+        val sp = context.getSharedPreferences("test_impostazioni", Context.MODE_PRIVATE)
+        sp.edit().clear().commit()
+        prefs = UserPrefs(sp)
+        vm = SettingsViewModel(db, prefs, clock = { adesso * 1000 })
+    }
+
+    @After
+    fun chiudi() {
+        vm.viewModelScope.cancel()
+        Dispatchers.resetMain()
+        db.close()
+    }
+
+    private suspend fun attendi(cond: (SettingsUi) -> Boolean): SettingsUi =
+        withContext(Dispatchers.Default) { withTimeout(5_000) { vm.ui.first(cond) } }
+
+    private suspend fun semina() {
+        db.accountDao().replaceAll(
+            listOf(
+                AccountEntity("c1", "0", "Cash", 1, "EUR", 0, true, false, false, 0),
+                AccountEntity("c2", "0", "PostePay", 1, "EUR", 0, true, false, false, 1),
+            ),
+        )
+        db.categoryDao().replaceAll(listOf(CategoryEntity("caffe", "1", "Caffè", 3, false, 0)))
+        db.templateDao().replaceAll(
+            listOf(TemplateEntity("1", 1, "Caffè", 3, "caffe", "c1", null, 120, "", "", null, null, null, false, 0)),
+        )
+    }
+
+    @Test
+    fun preferenzeDelTelefono() = runTest {
+        vm.setLockTimeout(60)
+        vm.setUndoSeconds(8)
+        vm.setReducedMotion(true)
+        assertEquals(60, prefs.lockTimeoutSeconds)
+        assertEquals(8, prefs.undoSeconds)
+        assertTrue(prefs.reducedMotion)
+        val ui = attendi { it.reducedMotion }
+        assertEquals(60, ui.lockSeconds)
+        assertEquals(8, ui.undoSeconds)
+    }
+
+    @Test
+    fun fissaESbloccaUnAbituale() = runTest {
+        semina()
+        val voce = attendi { it.entries.isNotEmpty() }.entries.single()
+        assertFalse(voce.pinned)
+        vm.togglePinned(voce.key)
+        assertTrue(attendi { it.entries.singleOrNull()?.pinned == true }.entries.single().pinned)
+        assertEquals("t:1", db.metadataDao().get(MetaKeys.PINNED_QUICK))
+        vm.togglePinned(voce.key)
+        attendi { it.entries.singleOrNull()?.pinned == false }
+        assertEquals("", db.metadataDao().get(MetaKeys.PINNED_QUICK))
+    }
+
+    @Test
+    fun salvataggioConUnTocco() = runTest {
+        semina()
+        val voce = attendi { it.entries.isNotEmpty() }.entries.single()
+        assertTrue(voce.directSave)
+        vm.setDirectSave(voce.key, false)
+        attendi { it.entries.singleOrNull()?.directSave == false }
+        assertEquals("t:1", db.metadataDao().get(MetaKeys.NO_DIRECT_SAVE))
+        vm.setDirectSave(voce.key, true)
+        attendi { it.entries.singleOrNull()?.directSave == true }
+    }
+
+    @Test
+    fun contoPredefinito() = runTest {
+        semina()
+        attendi { it.accounts.size == 2 }
+        vm.setDefaultAccount("c2")
+        assertEquals("c2", attendi { it.defaultAccountId != null }.defaultAccountId)
+        assertEquals("c2", db.metadataDao().get(MetaKeys.DEFAULT_ACCOUNT))
+    }
+
+    @Test
+    fun codaEMovimentiDaControllare() = runTest {
+        semina()
+        fun tx(id: String, stato: String) = TransactionEntity(
+            id, null, 3, "caffe", adesso - 60, 60, "c1", null, 120, null, false, "", "", stato, null, adesso,
+        )
+        db.transactionDao().insertLocal(tx("a", SyncStatus.PENDING))
+        db.transactionDao().insertLocal(tx("b", SyncStatus.FAILED))
+        db.transactionDao().insertLocal(tx("c", SyncStatus.CONFLICT))
+        val ui = attendi { it.pending == 1 && it.problems == 2 }
+        assertEquals(1, ui.pending)
+    }
+}

@@ -10,25 +10,17 @@ import androidx.biometric.BiometricManager.Authenticators.DEVICE_CREDENTIAL
 import androidx.biometric.BiometricPrompt
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawingPadding
-import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.NavigationBar
-import androidx.compose.material3.NavigationBarItem
-import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
-import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.saveable.rememberSaveable
-import androidx.compose.runtime.setValue
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.res.painterResource
 import androidx.core.content.ContextCompat
 import androidx.fragment.app.FragmentActivity
 import androidx.lifecycle.lifecycleScope
@@ -36,15 +28,13 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import it.finanze.app.data.local.FinanzeDatabase
 import it.finanze.app.security.SecretError
 import it.finanze.app.sync.PullWorker
-import it.finanze.app.ui.accounts.AccountsScreen
 import it.finanze.app.ui.lock.KeyInvalidatedScreen
 import it.finanze.app.ui.lock.LockScreen
 import it.finanze.app.ui.lock.NoSecureLockScreen
 import it.finanze.app.ui.setup.SetupScreen
 import it.finanze.app.ui.setup.SetupViewModel
-import it.finanze.app.ui.status.StatusScreen
-import it.finanze.app.ui.transactions.TransactionsScreen
-import it.finanze.app.ui.transactions.TransactionsViewModel
+import it.finanze.app.ui.shell.AppShell
+import it.finanze.app.ui.theme.MonetaTheme
 import kotlinx.coroutines.launch
 
 /** Unica activity. Estende FragmentActivity perché BiometricPrompt lo richiede. */
@@ -68,12 +58,19 @@ class MainActivity : FragmentActivity() {
         // Niente anteprima nelle app recenti e niente screenshot: i saldi non si vedono senza sblocco
         window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
         setContent {
-            MaterialTheme {
-                Surface(Modifier.fillMaxSize()) {
-                    Box(Modifier.safeDrawingPadding()) { Root() }
-                }
+            // Rilette a ogni modifica delle preferenze ("Animazioni ridotte" vale subito)
+            val versionePrefs by container.prefs.changes.collectAsState()
+            val ridotte = remember(versionePrefs) { container.prefs.reducedMotion }
+            MonetaTheme(reducedMotion = ridotte) {
+                Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) { Root() }
             }
         }
+    }
+
+    /** Ogni tocco fa ripartire il tempo di inattività prima del blocco. */
+    override fun onUserInteraction() {
+        super.onUserInteraction()
+        container.lock.onUserActivity()
     }
 
     override fun onStart() {
@@ -94,12 +91,19 @@ class MainActivity : FragmentActivity() {
         refresh.intValue // letto per ricomporre dopo sblocco, reset o nuovo token
         val db = container.database()
         when {
-            keyInvalidated.value -> KeyInvalidatedScreen(onReset = ::reset)
-            !container.deviceIsSecure() -> NoSecureLockScreen(onRetry = { refresh.intValue++ })
-            locked || db == null -> LockScreen(onUnlock = { authenticate() })
-            !container.hasToken() || replacingToken.value -> Setup()
+            keyInvalidated.value -> Safe { KeyInvalidatedScreen(onReset = ::reset) }
+            !container.deviceIsSecure() -> Safe { NoSecureLockScreen(onRetry = { refresh.intValue++ }) }
+            locked || db == null -> Safe { LockScreen(onUnlock = { authenticate() }) }
+            !container.hasToken() || replacingToken.value -> Safe { Setup() }
+            // La shell gestisce da sé le barre di sistema (barra di navigazione fino al bordo)
             else -> Home(db)
         }
+    }
+
+    /** Schermate di blocco e setup: tutto il contenuto fuori da barre di sistema, notch e tastiera. */
+    @Composable
+    private fun Safe(content: @Composable () -> Unit) {
+        Box(Modifier.safeDrawingPadding()) { content() }
     }
 
     @Composable
@@ -121,48 +125,16 @@ class MainActivity : FragmentActivity() {
 
     @Composable
     private fun Home(db: FinanzeDatabase) {
-        var tab by rememberSaveable { mutableIntStateOf(0) }
-
         LaunchedEffect(Unit) {
             PullWorker.schedule(this@MainActivity)
             container.requestPull()
         }
-
-        Scaffold(
-            bottomBar = {
-                NavigationBar {
-                    TABS.forEachIndexed { i, (label, icon) ->
-                        NavigationBarItem(
-                            selected = tab == i,
-                            onClick = { tab = i },
-                            icon = { Icon(painterResource(icon), contentDescription = null) },
-                            label = { Text(label) },
-                        )
-                    }
-                }
-            },
-        ) { padding ->
-            Box(Modifier.padding(padding)) {
-                when (tab) {
-                    0 -> TransactionsScreen(
-                        // Chiave sul database: dopo un nuovo sblocco il ViewModel riparte con quello aperto
-                        viewModel(
-                            key = "movimenti-${System.identityHashCode(db)}",
-                            factory = TransactionsViewModel.factory(db, container.writer),
-                        ),
-                    )
-                    1 -> AccountsScreen(db)
-                    else -> StatusScreen(
-                        db = db,
-                        syncState = container.pullSync()?.state,
-                        tokenFingerprint = container.tokenFingerprint(),
-                        onSyncNow = { container.requestPull(force = true) },
-                        onReplaceToken = { replacingToken.value = true },
-                        onWipe = ::reset,
-                    )
-                }
-            }
-        }
+        AppShell(
+            container = container,
+            db = db,
+            onReplaceToken = { replacingToken.value = true },
+            onWipe = ::reset,
+        )
     }
 
     /** Chiede impronta o PIN; al successo apre i dati e poi esegue [onSuccess]. */
@@ -201,13 +173,5 @@ class MainActivity : FragmentActivity() {
             replacingToken.value = false
             refresh.intValue++
         }
-    }
-
-    private companion object {
-        val TABS = listOf(
-            "Movimenti" to android.R.drawable.ic_menu_agenda,
-            "Conti" to android.R.drawable.ic_menu_myplaces,
-            "Stato" to android.R.drawable.ic_menu_info_details,
-        )
     }
 }
