@@ -41,7 +41,9 @@ class ContractTest {
     fun letturaCompleta() = runBlocking {
         val c = client()
         val nomiConti = c.accounts().flatMap { listOf(it) + it.subAccounts }.map { it.name }
-        assertTrue(nomiConti.containsAll(listOf("Cash", "PostePay", "PayPal")), nomiConti.toString())
+        // I nomi reali possono avere prefissi (es. "Mirko's Cash"): si cerca la parola, non il nome esatto
+        val attesi = listOf("Cash", "PostePay", "PayPal")
+        assertTrue(attesi.all { parola -> nomiConti.any { it.contains(parola) } }, nomiConti.toString())
         assertTrue(c.tagGroups().any { it.name == "Luogo" })
         assertTrue(c.templates(TemplateType.SCHEDULE).size >= 2)
         val ora = Instant.now().epochSecond
@@ -58,7 +60,7 @@ class ContractTest {
     fun duplicatoStessoClientSessionId() = runBlocking {
         val c = client()
         assumeTrue(System.getenv("EBK_TEST_ALLOW_WRITE") == "1", "EBK_TEST_ALLOW_WRITE non impostato: scrittura saltata")
-        val cash = c.accounts().first { it.name == "Cash" }
+        val cash = c.accounts().first { it.name.contains("Cash") }
         val categoria = c.categories().first { it.type == 2 && it.parentId != "0" }
         val ora = Instant.now()
         val offsetMinuti = ZoneId.of("Europe/Rome").rules.getOffset(ora).totalSeconds / 60
