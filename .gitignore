@@ -1,0 +1,17 @@
+# Build e IDE
+build/
+.gradle/
+.idea/
+.kotlin/
+*.iml
+out/
+
+# Segreti: mai nel repository
+local.properties
+*.env
+.env*
+secrets/
+*.token
+
+# Spazio di lavoro degli agenti
+.superpowers/
