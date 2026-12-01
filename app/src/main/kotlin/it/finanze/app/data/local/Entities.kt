@@ -1,0 +1,109 @@
+package it.finanze.app.data.local
+
+import androidx.room.Entity
+import androidx.room.Index
+import androidx.room.PrimaryKey
+
+// Copia locale dei dati di ezBookkeeping. Gli ID sono stringhe (64 bit sul server), gli importi
+// Long in centesimi. I tag sono salvati come elenco CSV ordinato.
+
+@Entity(tableName = "accounts")
+data class AccountEntity(
+    @PrimaryKey val id: String,
+    val parentId: String,
+    val name: String,
+    val category: Int,
+    val currency: String,
+    val balanceCents: Long,
+    val isAsset: Boolean,
+    val isLiability: Boolean,
+    val hidden: Boolean,
+    val displayOrder: Int,
+)
+
+@Entity(tableName = "categories")
+data class CategoryEntity(
+    @PrimaryKey val id: String,
+    val parentId: String,
+    val name: String,
+    val type: Int,
+    val hidden: Boolean,
+    val displayOrder: Int,
+)
+
+@Entity(tableName = "tags")
+data class TagEntity(
+    @PrimaryKey val id: String,
+    val name: String,
+    val groupId: String,
+    val hidden: Boolean,
+    val displayOrder: Int,
+)
+
+@Entity(tableName = "tag_groups")
+data class TagGroupEntity(
+    @PrimaryKey val id: String,
+    val name: String,
+    val displayOrder: Int,
+)
+
+/** Template del server: templateType 1 = spesa rapida, 2 = ricorrenza (sola lettura). */
+@Entity(tableName = "templates")
+data class TemplateEntity(
+    @PrimaryKey val id: String,
+    val templateType: Int,
+    val name: String,
+    val type: Int,
+    val categoryId: String,
+    val sourceAccountId: String,
+    val destinationAccountId: String?,
+    val amountCents: Long,
+    val tagIds: String,
+    val comment: String,
+    val frequencyType: Int?,
+    val frequency: String?,
+    val nextScheduledTime: Long?,
+    val hidden: Boolean,
+    val displayOrder: Int,
+)
+
+/**
+ * Transazione locale. [localId] è l'identità sul telefono (UUID, sarà anche il clientSessionId);
+ * [remoteId] è l'ID sul server, null finché non è stata inviata.
+ * [baseHash] è l'impronta dell'ultima versione vista sul server: serve a riconoscere i conflitti.
+ */
+@Entity(tableName = "transactions", indices = [Index(value = ["remoteId"], unique = true), Index("time")])
+data class TransactionEntity(
+    @PrimaryKey val localId: String,
+    val remoteId: String?,
+    val type: Int,
+    val categoryId: String,
+    val time: Long,
+    val utcOffset: Int,
+    val sourceAccountId: String,
+    val destinationAccountId: String?,
+    val sourceAmount: Long,
+    val destinationAmount: Long?,
+    val hideAmount: Boolean,
+    val tagIds: String,
+    val comment: String,
+    val syncStatus: String,
+    val baseHash: String?,
+    val localUpdatedAt: Long,
+)
+
+@Entity(tableName = "metadata")
+data class MetadataEntity(
+    @PrimaryKey val key: String,
+    val value: String,
+)
+
+/** Stati di sincronizzazione di una transazione (design §7). */
+object SyncStatus {
+    const val SYNCED = "synced"
+    const val PENDING = "pending"
+    const val PROCESSING = "processing"
+    const val FAILED = "failed"
+    const val NEEDS_REVIEW = "needs_review"
+    const val CONFLICT = "conflict"
+}
