@@ -94,6 +94,29 @@ class DaosTest {
     }
 
     @Test
+    fun sommaUsciteTraDate() = runBlocking {
+        val dao = db.transactionDao()
+        dao.insertLocal(tx("A", "1", time = 10).copy(sourceAmount = 120))
+        dao.insertLocal(tx("B", "2", time = 11).copy(type = 2, sourceAmount = 1000))
+        dao.insertLocal(tx("C", "3", time = 99).copy(sourceAmount = 500))
+        assertEquals(120L, dao.observeExpenseSum(0, 20).first())
+        assertEquals(0L, dao.observeExpenseSum(200, 300).first())
+        assertEquals(listOf(11L, 10L), dao.observeBetween(0, 20).first().map { it.time })
+        assertEquals(listOf("C", "B", "A"), dao.since(5).map { it.localId })
+    }
+
+    @Test
+    fun contaPending() = runBlocking {
+        val dao = db.transactionDao()
+        dao.insertLocal(tx("A", null, status = SyncStatus.PENDING))
+        dao.insertLocal(tx("B", "2"))
+        assertEquals(1, dao.observePendingCount().first())
+        assertEquals(1, dao.deletePending("A"))
+        assertEquals(0, dao.deletePending("B"))
+        assertEquals(0, dao.observePendingCount().first())
+    }
+
+    @Test
     fun metadata() = runBlocking {
         db.metadataDao().put("last_pull", "123")
         assertEquals("123", db.metadataDao().get("last_pull"))

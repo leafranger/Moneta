@@ -5,6 +5,7 @@ import android.content.Context
 import android.os.SystemClock
 import androidx.work.WorkManager
 import it.finanze.app.data.local.FinanzeDatabase
+import it.finanze.app.data.local.LocalWriter
 import it.finanze.app.data.remote.EzbRemoteSource
 import it.finanze.app.prefs.UserPrefs
 import it.finanze.app.security.AppLock
@@ -36,6 +37,7 @@ class AppContainer(private val context: Context, scope: CoroutineScope) {
     private val syncJobs = SyncJobs(scope)
 
     private var db: FinanzeDatabase? = null
+    val writer = LocalWriter(db = ::database, clock = { System.currentTimeMillis() / 1000 })
     private var token: String? = null
     private var pull: PullSync? = null
 

@@ -84,6 +84,23 @@ abstract class TransactionDao {
     @Query("SELECT * FROM transactions ORDER BY time DESC LIMIT :limit")
     abstract fun observeRecent(limit: Int): Flow<List<TransactionEntity>>
 
+    @Query("SELECT * FROM transactions WHERE time BETWEEN :from AND :to ORDER BY time DESC")
+    abstract fun observeBetween(from: Long, to: Long): Flow<List<TransactionEntity>>
+
+    /** Somma delle uscite (tipo 3) nell'intervallo, in centesimi. */
+    @Query("SELECT COALESCE(SUM(sourceAmount), 0) FROM transactions WHERE type = 3 AND time BETWEEN :from AND :to")
+    abstract fun observeExpenseSum(from: Long, to: Long): Flow<Long>
+
+    @Query("SELECT COUNT(*) FROM transactions WHERE syncStatus = 'pending'")
+    abstract fun observePendingCount(): Flow<Int>
+
+    /** Cancella una transazione creata sul telefono e non ancora inviata; restituisce le righe tolte. */
+    @Query("DELETE FROM transactions WHERE localId = :localId AND syncStatus = 'pending' AND remoteId IS NULL")
+    abstract suspend fun deletePending(localId: String): Int
+
+    @Query("SELECT * FROM transactions WHERE time >= :from ORDER BY time DESC")
+    abstract suspend fun since(from: Long): List<TransactionEntity>
+
     @Query("SELECT COUNT(*) FROM transactions")
     abstract suspend fun count(): Int
 
