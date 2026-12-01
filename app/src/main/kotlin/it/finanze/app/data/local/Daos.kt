@@ -1,0 +1,135 @@
+package it.finanze.app.data.local
+
+import androidx.room.Dao
+import androidx.room.Insert
+import androidx.room.OnConflictStrategy
+import androidx.room.Query
+import androidx.room.Transaction
+import androidx.room.Update
+import kotlinx.coroutines.flow.Flow
+
+// I dati di riferimento (conti, categorie, tag, template) arrivano sempre interi dal server:
+// si sostituiscono in blocco dentro una transazione.
+
+@Dao
+abstract class AccountDao {
+    @Query("DELETE FROM accounts") protected abstract suspend fun deleteAll()
+    @Insert protected abstract suspend fun insertAll(items: List<AccountEntity>)
+
+    @Transaction
+    open suspend fun replaceAll(items: List<AccountEntity>) {
+        deleteAll()
+        insertAll(items)
+    }
+
+    @Query("SELECT * FROM accounts ORDER BY category, displayOrder")
+    abstract fun observeAll(): Flow<List<AccountEntity>>
+}
+
+@Dao
+abstract class CategoryDao {
+    @Query("DELETE FROM categories") protected abstract suspend fun deleteAll()
+    @Insert protected abstract suspend fun insertAll(items: List<CategoryEntity>)
+
+    @Transaction
+    open suspend fun replaceAll(items: List<CategoryEntity>) {
+        deleteAll()
+        insertAll(items)
+    }
+
+    @Query("SELECT * FROM categories ORDER BY type, displayOrder")
+    abstract fun observeAll(): Flow<List<CategoryEntity>>
+}
+
+@Dao
+abstract class TagDao {
+    @Query("DELETE FROM tags") protected abstract suspend fun deleteTags()
+    @Query("DELETE FROM tag_groups") protected abstract suspend fun deleteGroups()
+    @Insert protected abstract suspend fun insertTags(items: List<TagEntity>)
+    @Insert protected abstract suspend fun insertGroups(items: List<TagGroupEntity>)
+
+    @Transaction
+    open suspend fun replaceAll(tags: List<TagEntity>, groups: List<TagGroupEntity>) {
+        deleteTags()
+        deleteGroups()
+        insertGroups(groups)
+        insertTags(tags)
+    }
+
+    @Query("SELECT * FROM tags ORDER BY displayOrder")
+    abstract fun observeAll(): Flow<List<TagEntity>>
+
+    @Query("SELECT * FROM tag_groups ORDER BY displayOrder")
+    abstract fun observeGroups(): Flow<List<TagGroupEntity>>
+}
+
+@Dao
+abstract class TemplateDao {
+    @Query("DELETE FROM templates") protected abstract suspend fun deleteAll()
+    @Insert protected abstract suspend fun insertAll(items: List<TemplateEntity>)
+
+    @Transaction
+    open suspend fun replaceAll(items: List<TemplateEntity>) {
+        deleteAll()
+        insertAll(items)
+    }
+
+    @Query("SELECT * FROM templates ORDER BY templateType, displayOrder")
+    abstract fun observeAll(): Flow<List<TemplateEntity>>
+}
+
+@Dao
+abstract class TransactionDao {
+
+    @Query("SELECT * FROM transactions ORDER BY time DESC LIMIT :limit")
+    abstract fun observeRecent(limit: Int): Flow<List<TransactionEntity>>
+
+    @Query("SELECT COUNT(*) FROM transactions")
+    abstract suspend fun count(): Int
+
+    @Query("SELECT remoteId FROM transactions WHERE syncStatus = 'synced' AND remoteId IS NOT NULL AND time BETWEEN :from AND :to")
+    abstract suspend fun syncedRemoteIdsBetween(from: Long, to: Long): List<String>
+
+    @Query("DELETE FROM transactions WHERE syncStatus = 'synced' AND remoteId IN (:ids)")
+    abstract suspend fun deleteSyncedByRemoteIds(ids: List<String>)
+
+    /** Inserisce una transazione creata sul telefono (o una riga già pronta, nei test). */
+    @Insert(onConflict = OnConflictStrategy.ABORT)
+    abstract suspend fun insertLocal(item: TransactionEntity)
+
+    @Query("SELECT * FROM transactions WHERE remoteId = :remoteId")
+    protected abstract suspend fun byRemoteId(remoteId: String): TransactionEntity?
+
+    @Update protected abstract suspend fun update(item: TransactionEntity)
+
+    /**
+     * Applica le transazioni scaricate dal server: nuove → inserite; già presenti e `synced` →
+     * aggiornate mantenendo il localId; presenti con modifiche locali non inviate → lasciate stare
+     * (i conflitti li gestisce la sync in scrittura, fase 2).
+     */
+    @Transaction
+    open suspend fun upsertFromServer(items: List<TransactionEntity>) {
+        for (item in items) {
+            val existing = byRemoteId(requireNotNull(item.remoteId) { "Transazione dal server senza remoteId" })
+            when {
+                existing == null -> insertLocal(item)
+                existing.syncStatus == SyncStatus.SYNCED -> update(item.copy(localId = existing.localId))
+                else -> Unit
+            }
+        }
+    }
+}
+
+@Dao
+abstract class MetadataDao {
+    @Query("SELECT value FROM metadata WHERE `key` = :key")
+    abstract suspend fun get(key: String): String?
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    protected abstract suspend fun insert(item: MetadataEntity)
+
+    suspend fun put(key: String, value: String) = insert(MetadataEntity(key, value))
+
+    @Query("SELECT value FROM metadata WHERE `key` = :key")
+    abstract fun observe(key: String): Flow<String?>
+}
