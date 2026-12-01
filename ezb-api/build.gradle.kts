@@ -5,7 +5,8 @@ plugins {
 }
 
 kotlin {
-    jvmToolchain(21)
+    // JDK 17: quello installato di default sul laptop e richiesto dal plugin Android (fase 1)
+    jvmToolchain(17)
 }
 
 dependencies {

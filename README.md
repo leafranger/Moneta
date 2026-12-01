@@ -9,7 +9,7 @@ Design: `docs/superpowers/specs/2026-12-01-finanze-android-design.md`.
 
 ## Build e test
 
-Serve JDK 21 (va bene quello di Android Studio: `C:\Program Files\Android\Android Studio\jbr`).
+Serve JDK 17 (quello installato di default; va bene anche il JDK di Android Studio).
 
     ./gradlew :ezb-api:test
 
