@@ -28,3 +28,14 @@ tasks.test {
         excludeTags("contract")
     }
 }
+
+// Test contro ezBookkeeping vero; senza EBK_TEST_TOKEN vengono saltati
+val contractTest by tasks.registering(Test::class) {
+    description = "Test di contratto contro ezBookkeeping 2.2.0 (variabili EBK_TEST_*)"
+    group = "verification"
+    testClassesDirs = sourceSets.test.get().output.classesDirs
+    classpath = sourceSets.test.get().runtimeClasspath
+    useJUnitPlatform { includeTags("contract") }
+    outputs.upToDateWhen { false }
+    testLogging { events("passed", "skipped", "failed") }
+}
