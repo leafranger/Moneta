@@ -71,9 +71,26 @@ class AppLockTest {
         l.onBackground()
         testScheduler.advanceTimeBy(60_000)
         l.onForeground()
-        testScheduler.advanceTimeBy(600_000)
+        testScheduler.advanceTimeBy(200_000)
+        // Il timer di background (scadenza a 300 s) è annullato; quello di inattività riparte da qui
+        l.onUserActivity()
+        testScheduler.advanceTimeBy(200_000)
         testScheduler.runCurrent()
         assertFalse(l.locked.value)
+    }
+
+    @Test
+    fun dopoIlRitornoSenzaAttivitaBloccaAllaScadenza() = kotlinx.coroutines.test.runTest {
+        val l = AppLock(clock = { ora }, timeoutMs = { 60_000 }, scope = backgroundScope)
+        l.unlocked()
+        l.onBackground()
+        l.onForeground()
+        testScheduler.advanceTimeBy(59_000)
+        testScheduler.runCurrent()
+        assertFalse(l.locked.value)
+        testScheduler.advanceTimeBy(2_000)
+        testScheduler.runCurrent()
+        assertTrue(l.locked.value)
     }
 
     @Test

@@ -61,9 +61,11 @@ class AppLock(
         inForeground = true
         timer?.cancel()
         timer = null
-        val since = backgroundSince ?: return
+        val since = backgroundSince
         backgroundSince = null
-        if (clock() - since > timeoutMs()) lock()
+        if (since != null && clock() - since > timeoutMs()) lock()
+        // Se è ancora sbloccata, riparte il conto dell'inattività in primo piano
+        if (!_locked.value) startTimer()
     }
 
     private fun startTimer() {
