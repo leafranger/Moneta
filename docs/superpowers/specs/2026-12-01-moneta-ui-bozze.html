@@ -1,0 +1,328 @@
+<!DOCTYPE html><html lang="it"><head><meta charset="utf-8"><title>Moneta — bozze UI</title>
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<style>
+@import url('https://fonts.googleapis.com/css2?family=Sora:wght@400;500;600;700;800&display=swap');
+@import url('https://fonts.googleapis.com/css2?family=Material+Symbols+Rounded:opsz,wght,FILL,GRAD@20..48,400,0..1,0&display=block');
+.ms{font-family:'Material Symbols Rounded';font-size:22px;line-height:1;font-variation-settings:'FILL' 0,'wght' 400;display:inline-block}
+.phones{display:flex;gap:32px;flex-wrap:wrap;justify-content:center;margin-top:18px}
+.col{display:flex;flex-direction:column;align-items:center;gap:12px;max-width:320px}
+.ph{position:relative;width:312px;height:660px;border-radius:40px;padding:14px 16px 0;box-sizing:border-box;overflow:hidden;display:flex;flex-direction:column;gap:12px;font-family:Sora,sans-serif;font-variant-numeric:tabular-nums;box-shadow:0 24px 60px rgba(0,0,0,.4);background:var(--bg);color:var(--on)}
+:where(.ph button){all:unset;cursor:pointer;box-sizing:border-box}
+.sb{display:flex;justify-content:space-between;font-size:11px;color:var(--mut)}
+.sb .dot{display:flex;align-items:center;gap:4px}.sb .ms{font-size:14px}
+.hd .k{font-size:12px;color:var(--mut)}
+.hd .big{font-size:42px;font-weight:700;letter-spacing:-.03em;line-height:1.1}
+.hd .sub{font-size:11.5px;color:var(--mut)}.hd em{font-style:normal;color:var(--sec)}
+.seg{position:relative;display:flex;padding:4px;border-radius:999px;font-size:12.5px;background:var(--s1)}
+.seg .ind{position:absolute;top:4px;bottom:4px;left:4px;width:calc((100% - 8px)/3);border-radius:999px;background:var(--pri);transition:transform .38s cubic-bezier(.3,1.3,.5,1)}
+.seg span{position:relative;flex:1;text-align:center;padding:8px 0;cursor:pointer;color:var(--mut);transition:color .25s}
+.seg span.on{color:var(--onpri);font-weight:600}
+.grid{display:none;grid-template-columns:1fr 1fr;gap:10px}
+.grid.show{display:grid;animation:gin .35s cubic-bezier(.2,.8,.2,1)}
+@keyframes gin{from{opacity:0;transform:translateY(8px)}to{opacity:1;transform:none}}
+.t{display:flex!important;flex-direction:column;gap:2px;padding:12px 12px 14px;border-radius:16px;background:var(--s1);transition:transform .2s cubic-bezier(.2,.8,.2,1),background .2s}
+.t:active{transform:scale(.95);background:var(--s2)}
+.t .ms{color:var(--pril);margin-bottom:6px}
+.t .n{font-weight:600;font-size:14px}.t .s{font-size:11px;color:var(--mut)}
+.t .v{font-size:19px;font-weight:700;letter-spacing:-.02em;margin-top:8px}
+.t.hit{animation:hit .6s cubic-bezier(.2,.8,.2,1)}
+@keyframes hit{0%{box-shadow:0 0 0 0 var(--sec)}30%{box-shadow:0 0 0 3px var(--sec)}100%{box-shadow:0 0 0 0 transparent}}
+.ph[data-k=e] .t .v{color:var(--sec)}
+.bar{margin-top:auto;display:flex;gap:8px;align-items:center}
+.bar .main{flex:1;height:56px;border-radius:18px;display:flex!important;align-items:center;justify-content:center;gap:6px;font-weight:600;font-size:15px;background:var(--pri);color:var(--onpri);transition:transform .15s}
+.bar .main:active{transform:scale(.97)}
+.bar .r{width:48px;height:48px;border-radius:16px;display:flex!important;align-items:center;justify-content:center;background:var(--s1);color:var(--on)}
+.nav{display:flex;justify-content:space-around;margin:4px -16px 0;padding:8px 0 14px;background:var(--s0)}
+.nav span{display:flex;flex-direction:column;align-items:center;gap:3px;font-size:10.5px;color:var(--mut)}
+.nav span .ms{padding:3px 18px;border-radius:999px}
+.nav span.on{color:var(--on)}.nav span.on .ms{background:var(--pric);color:var(--onpric);font-variation-settings:'FILL' 1}
+.nav small{font-size:10.5px}
+.toast{position:absolute;left:14px;right:14px;bottom:150px;padding:12px 14px;border-radius:14px;display:flex;gap:10px;align-items:center;font-size:13px;opacity:0;transform:translateY(16px) scale(.96);pointer-events:none;background:var(--inv);color:var(--oninv);box-shadow:0 10px 30px rgba(0,0,0,.35)}
+.toast b{flex:1;font-weight:600}.toast u{text-decoration:none;font-weight:700;color:var(--inva)}
+.toast .ck{width:24px;height:24px;border-radius:50%;display:flex;align-items:center;justify-content:center;background:var(--sec);color:var(--onsec)}.toast .ck .ms{font-size:16px;font-variation-settings:'wght' 700}
+.toast.go{animation:tin 2.8s cubic-bezier(.16,1,.3,1) forwards}
+.toast.go .ck{animation:pop .5s .12s cubic-bezier(.3,1.6,.5,1) both}
+@keyframes tin{0%{opacity:0;transform:translateY(16px) scale(.96)}10%,86%{opacity:1;transform:none}100%{opacity:0;transform:translateY(6px)}}
+@keyframes pop{from{transform:scale(0) rotate(-30deg)}to{transform:none}}
+.v1{--bg:#0F0D14;--s0:#16131D;--s1:#1C1925;--s2:#262131;--on:#F3F1F8;--mut:#9C96AB;--pri:#7C4DFF;--onpri:#FFFFFF;--pril:#A98BFF;--pric:#3A2780;--onpric:#E6DDFF;--sec:#C6F432;--onsec:#0E0F0C;--inv:#F3F1F8;--oninv:#15121C;--inva:#5B2FE0}
+.v2{--bg:#0E0D12;--s0:#15141A;--s1:#1C1B22;--s2:#27252F;--on:#F2F1F5;--mut:#99969F;--pri:#B9A4FF;--onpri:#1A0F3D;--pril:#B9A4FF;--pric:#2E2650;--onpric:#DCD2FF;--sec:#C6F432;--onsec:#0E0F0C;--inv:#C6F432;--oninv:#0E0F0C;--inva:#3B1F99}
+.pal{display:flex;gap:6px;flex-wrap:wrap;justify-content:center}
+.sw{width:56px;font-size:10px;text-align:center;line-height:1.3;opacity:.85}.sw i{display:block;height:34px;border-radius:8px;margin-bottom:4px;border:1px solid rgba(128,128,128,.25)}
+
+.entry{gap:10px;padding-bottom:16px}
+.top{display:flex;align-items:center;gap:12px;color:var(--mut)}.top .seg{flex:1}
+.seg.sm span{padding:6px 0;font-size:12px}
+.amt{display:flex;align-items:baseline;justify-content:center;gap:6px;margin:14px 0 4px}
+.amt b{font-size:64px;font-weight:700;letter-spacing:-.04em;line-height:1}.amt span{font-size:26px;color:var(--mut)}
+.amt.z b{color:var(--mut)}
+.amt b.bump{animation:bump .22s cubic-bezier(.3,1.5,.5,1)}
+@keyframes bump{from{transform:translateY(4px) scale(.97);opacity:.6}to{transform:none;opacity:1}}
+.lbl{font-size:11px;color:var(--mut);margin-top:6px}
+.chips{display:flex;gap:6px;overflow:hidden;flex-wrap:nowrap}
+.chip{display:flex!important;align-items:center;gap:4px;white-space:nowrap;padding:7px 11px 7px 8px;border-radius:10px;font-size:12px;border:1px solid var(--s2);color:var(--on);transition:background .2s,border-color .2s}
+.chip .ms{font-size:16px}
+.chip.on{background:var(--pric);border-color:var(--pri);color:var(--onpric)}
+.ctx{display:flex;gap:6px;justify-content:center;font-size:11.5px;color:var(--mut)}
+.ctx span{display:flex;align-items:center;gap:4px;padding:5px 9px;border-radius:8px;background:var(--s1)}.ctx .ms{font-size:15px}
+.kp{display:grid;grid-template-columns:repeat(3,1fr);gap:6px;margin-top:auto}
+.kp button{height:50px;display:flex!important;align-items:center;justify-content:center;font-size:22px;font-weight:500;border-radius:14px;transition:background .15s,transform .12s}
+.kp button:active{background:var(--s2);transform:scale(.94)}
+.save{height:56px;border-radius:18px;display:flex!important;align-items:center;justify-content:center;gap:6px;font-weight:600;font-size:15px;background:var(--pri);color:var(--onpri)}
+.save:active{transform:scale(.97)}
+.entry .toast{bottom:84px}
+.b .s1{display:flex;flex-direction:column;gap:12px;margin-top:10px}
+.b .q{font-size:24px;font-weight:700;letter-spacing:-.02em}
+.pks{display:grid;grid-template-columns:repeat(3,1fr);gap:8px}
+.pk{display:flex!important;flex-direction:column;align-items:center;gap:6px;padding:14px 4px;border-radius:16px;background:var(--s1);font-size:11.5px;text-align:center}
+.pk .ms{color:var(--pril)}
+.b .s2{display:none;flex-direction:column;gap:10px;flex:1}
+.b.step2 .s1{display:none}.b.step2 .s2{display:flex;animation:gin .35s cubic-bezier(.2,.8,.2,1)}
+.who{align-self:center;margin-top:10px;padding:6px 12px;border-radius:999px;background:var(--pric);color:var(--onpric);font-size:13px;font-weight:600}
+
+.an{padding:0;gap:0}.an .scroll{flex:1;overflow-y:auto;padding:14px 16px 20px;display:flex;flex-direction:column;gap:12px;scrollbar-width:none}
+.an .nav{margin:0}
+.per{display:flex;gap:6px}.per span{padding:6px 12px;border-radius:10px;font-size:12px;background:var(--s1);color:var(--mut);cursor:pointer}.per span.on{background:var(--pri);color:var(--onpri);font-weight:600}
+.hd em.good{color:var(--sec)}
+.chart{position:relative;touch-action:none}.chart svg{display:block;overflow:visible;cursor:crosshair}
+.ax{stroke:var(--s2);stroke-width:1}.ar{fill:rgba(124,77,255,.16)}
+.pv{fill:none;stroke:#6b6680;stroke-width:2;stroke-dasharray:1 4;stroke-linecap:round}
+.cu{fill:none;stroke:#A98BFF;stroke-width:2.5;stroke-linejoin:round}
+.pj{fill:none;stroke:#A98BFF;stroke-width:2;stroke-dasharray:5 4;opacity:.7}
+.pjd{fill:var(--bg);stroke:#A98BFF;stroke-width:2}
+.xh{stroke:var(--on);stroke-width:1;opacity:0}.xd{fill:#A98BFF;stroke:var(--bg);stroke-width:2;opacity:0}
+.chart.on .xh{opacity:.35}.chart.on .xd{opacity:1}
+.tip{position:absolute;top:-6px;font-size:11px;padding:6px 9px;border-radius:10px;background:var(--inv);color:var(--oninv);white-space:nowrap;opacity:0;transform:translateY(4px);transition:opacity .15s,transform .15s;pointer-events:none}
+.tip span{color:#5B2FE0;font-weight:600}.chart.on .tip{opacity:1;transform:none}
+.lg,.incl{display:flex;gap:12px;font-size:10.5px;color:var(--mut);flex-wrap:wrap}.lg i,.incl i,.dl2 i{display:inline-block;width:12px;height:3px;border-radius:2px;margin-right:5px;vertical-align:middle}
+.l1{background:#A98BFF}.l2{background:#6b6680}.l3{background:repeating-linear-gradient(90deg,#A98BFF 0 4px,transparent 4px 7px)}.l4{background:var(--sec)}.l5{background:#00a888}
+.sec{display:flex;justify-content:space-between;align-items:baseline;margin-top:14px}.sec h4{margin:0;font-size:15px;font-weight:700}.sec span{font-size:11px;color:var(--mut)}
+.cb{display:flex;flex-direction:column;gap:4px}
+.row{display:grid!important;grid-template-columns:22px 1fr auto auto;grid-template-rows:auto auto;column-gap:8px;row-gap:5px;align-items:center;padding:8px 6px;border-radius:12px;font-size:12.5px}
+.row:hover{background:var(--s1)}.row .ms{font-size:18px;color:var(--pril);grid-row:1/3}
+.row .bt{grid-column:2/3;grid-row:2;position:relative;height:6px;background:var(--s1);border-radius:3px}
+.row .bt i{position:absolute;left:0;top:0;bottom:0;background:#A98BFF;border-radius:3px;transition:width .6s cubic-bezier(.16,1,.3,1)}
+.row .bt u{position:absolute;top:-3px;bottom:-3px;width:2px;background:var(--on);opacity:.5;border-radius:1px}
+.row .vl{font-weight:700;grid-row:1/3}.row .dl{font-size:11px;color:var(--mut);grid-row:1/3;min-width:26px;text-align:right}.row .dl.dn{color:var(--sec)}
+.row .sub{display:none;grid-column:2/5;font-size:11px;color:var(--mut)}.row.open .sub{display:block}
+.inc{display:flex;gap:2px;height:12px}.inc i{background:var(--sec);border-radius:4px 0 0 4px}.inc b{background:#00a888;border-radius:0 4px 4px 0}
+.pp{display:flex;flex-direction:column;gap:10px}
+.pr{display:grid;grid-template-columns:52px 1fr;grid-template-rows:auto auto;column-gap:10px;row-gap:2px;font-size:12.5px;align-items:center}
+.pr .nm{grid-row:1/3;font-weight:600}
+.pr .dv{position:relative;height:8px;background:var(--s1);border-radius:4px}.pr .dv::after{content:'';position:absolute;left:50%;top:-3px;bottom:-3px;width:1px;background:var(--mut)}
+.pr .dv i{position:absolute;top:0;bottom:0;border-radius:4px}.pr .dv i.neg{right:50%;background:#e76624}.pr .dv i.pos{left:50%;background:var(--sec)}
+.pr .vl{font-size:11.5px;font-weight:600}.pr .vl.pos{color:var(--sec)}.pr .vl.neg{color:#f0905e}
+.pr .fq{grid-column:2;font-size:10.5px;color:var(--mut);margin-top:-2px}
+.pr{grid-template-areas:"nm dv" "nm vl"}.pr .fq{display:block}
+.hab{display:grid;grid-template-columns:1fr 1fr;gap:8px}.hab div{padding:12px;border-radius:14px;background:var(--s1);font-size:12.5px}.hab b{font-size:24px;letter-spacing:-.02em}.hab small{color:var(--mut);font-size:10.5px}
+.tabs{display:flex;gap:16px;border-bottom:1px solid var(--s2);font-size:13px;color:var(--mut)}.tabs span{padding:6px 0 10px}.tabs span.on{color:var(--on);font-weight:600;box-shadow:inset 0 -3px 0 var(--pri)}
+.donut{display:flex;flex-direction:column;align-items:center;gap:10px}.dl2{display:grid;grid-template-columns:1fr 1fr;gap:4px 12px;font-size:11px;color:var(--mut);width:100%}.dl2 b{color:var(--on)}.dl2 i{width:8px;height:8px;border-radius:2px}
+
+.rcpt{gap:10px;padding-bottom:16px}
+.rcpt .top{display:flex;align-items:center;gap:12px;color:var(--mut)}.rcpt .rt{flex:1;display:flex;flex-direction:column;color:var(--on)}.rcpt .rt small{font-size:11px;color:var(--mut)}
+.hint,.q2{font-size:11.5px;color:var(--mut)}.q2{margin-top:2px}
+.say{display:flex;gap:8px;align-items:center;padding:10px 12px;border-radius:14px;background:var(--s1);font-size:12px;color:var(--mut);font-style:italic}.say .ms{font-size:18px;color:var(--pril);font-style:normal}
+.rl{display:flex;flex-direction:column;gap:2px}
+.rr,.rb{display:grid!important;align-items:center;gap:8px;padding:9px 8px;border-radius:12px;font-size:13px}
+.rr{grid-template-columns:1fr auto;grid-template-rows:auto auto}.rr .rc{grid-column:1/3;justify-self:start}
+.rv{font-weight:600}
+.rc{font-size:11px;padding:4px 10px;border-radius:999px;border:1px solid var(--s2);font-weight:600}
+.rc.mia{background:var(--pric);color:var(--onpric);border-color:transparent}
+.rc.di{color:var(--sec);border-color:rgba(198,244,50,.4)}
+.rc.pagata{color:#f0905e;border-color:rgba(231,102,36,.5)}
+.rc.offerta{color:var(--on)}
+.rc.ign{color:var(--mut);text-decoration:line-through}
+.rr[data-k=ign] .rn,.rr[data-k=ign] .rv{opacity:.4;text-decoration:line-through}
+.rb{grid-template-columns:62px 1fr auto}
+.ow{font-size:11px;padding:3px 0;border-radius:8px;text-align:center;font-weight:600;transition:background .2s}
+.ow.io,.br.io.on{background:var(--pri);color:#fff}.ow.nic,.br.nic.on{background:#E76624;color:#fff}.ow.giu,.br.giu.on{background:#00a888;color:#fff}.ow.off,.br.off.on{background:var(--s2);color:var(--on)}.ow.ign{background:transparent;color:var(--mut)}.br.ign.on{background:var(--s2);color:var(--mut)}
+.rb[data-o=ign] .rn,.rb[data-o=ign] .rv{opacity:.4;text-decoration:line-through}
+.pys,.brs{display:flex;gap:6px;flex-wrap:wrap}
+.py,.br{padding:7px 12px;border-radius:10px;font-size:12px;border:1px solid var(--s2);font-weight:600;transition:background .2s,transform .15s}
+.py.on{background:var(--pric);border-color:var(--pri);color:var(--onpric)}.br.on{border-color:transparent;transform:translateY(-2px)}
+.res{margin-top:auto;display:flex;flex-direction:column;gap:6px;padding:12px;border-radius:14px;background:var(--s0);border:1px solid var(--s2);font-size:12.5px}
+.res div{display:flex;align-items:center;gap:6px}.res b{margin-left:auto}.res .ms{font-size:16px}
+.res .pos{color:var(--sec)}.res .neg{color:#f0905e}.res .mut{color:var(--mut)}
+.save{height:52px;border-radius:18px;display:flex!important;align-items:center;justify-content:center;gap:6px;font-weight:600;font-size:15px;background:var(--pri);color:var(--onpri)}
+
+.ai{gap:12px;padding-bottom:16px}.ai .top{display:flex;gap:12px;align-items:center;color:var(--mut)}
+.big2{font-size:14px;line-height:1.45;color:var(--on);font-style:normal}
+.draft{display:flex;flex-direction:column;border-radius:16px;background:var(--s1);padding:6px 14px 10px}
+.dh{display:flex;align-items:center;gap:6px;font-size:11.5px;color:var(--pril);padding:8px 0}.dh .ms{font-size:16px}
+.dr{display:flex;justify-content:space-between;padding:8px 0;border-top:1px solid var(--s2);font-size:12.5px}.dr span{color:var(--mut)}
+.cf{font-style:normal;display:inline-flex;width:16px;height:16px;border-radius:50%;background:#E76624;color:#fff;font-size:10px;align-items:center;justify-content:center;margin-left:4px}
+.hl{color:var(--sec)}.lk{color:var(--pril)}
+.mov .scroll{gap:6px}
+.fl{display:flex;gap:6px;margin-bottom:6px}.fl span{padding:6px 11px;border-radius:10px;font-size:12px;background:var(--s1);color:var(--mut);display:flex;align-items:center}.fl .on{background:var(--pri);color:#fff}.fl .ms{font-size:16px}
+.dg{font-size:11px;color:var(--mut);margin-top:8px}
+.tx{display:grid;grid-template-columns:36px 1fr auto;gap:10px;align-items:center;padding:7px 0}
+.ti,.av{width:36px;height:36px;border-radius:12px;background:var(--s1);display:flex;align-items:center;justify-content:center;color:var(--pril)}.ti .ms{font-size:19px}
+.av{border-radius:50%;background:var(--pric);color:var(--onpric);font-weight:700;font-size:14px}
+.tn{display:flex;flex-direction:column;font-size:13.5px;font-weight:600}.tn small{font-weight:400;font-size:11px;color:var(--mut)}
+.tv{font-weight:700;font-size:14px;text-align:right;display:flex;flex-direction:column}.tv.pos{color:var(--sec)}.tv.neg{color:#f0905e}
+.tv .q{font-size:10px;font-weight:500;color:#F5B83D;display:flex;align-items:center;gap:2px;justify-content:flex-end}.tv .q .ms{font-size:12px}
+.banner{display:flex;gap:8px;align-items:center;padding:10px 12px;border-radius:14px;background:#3a1f12;color:#ffd9c7;font-size:11.5px}.banner b{color:#fff;white-space:nowrap}.banner .ms{font-size:18px}
+.acs{display:flex;flex-direction:column;gap:6px;margin-top:4px}
+.ac{display:grid;grid-template-columns:24px 1fr auto;gap:10px;align-items:center;padding:12px;border-radius:14px;background:var(--s1);font-size:13.5px}.ac .ms{color:var(--pril);font-size:19px}
+
+.ax{stroke:var(--s2);stroke-width:1}.axl{fill:#9C96AB;font-size:9px;font-family:Sora}
+.stk{display:flex;gap:2px;height:14px;margin-top:6px}.stk i:first-child{border-radius:4px 0 0 4px}.stk i:last-child{border-radius:0 4px 4px 0}
+.ac2{display:grid;grid-template-columns:10px 1fr auto auto;gap:10px;align-items:center;padding:11px 12px;border-radius:14px;background:var(--s1);font-size:13.5px}.ac2 i{width:10px;height:10px;border-radius:3px}.ac2 small{color:var(--mut);font-size:11px}
+.dsum{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin:6px 0}.dsum div{padding:12px;border-radius:14px;background:var(--s1);display:flex;flex-direction:column}.dsum small{font-size:11px;color:var(--mut)}.dsum b{font-size:22px;letter-spacing:-.02em}.dsum .pos b{color:var(--sec)}.dsum .neg b{color:#f0905e}
+.pc{padding:12px;border-radius:16px;background:var(--s1);display:flex;flex-direction:column;gap:8px;margin-bottom:4px}
+.pch{display:grid;grid-template-columns:36px 1fr auto;gap:10px;align-items:center}.pch .tv{font-size:11px;font-weight:500}.pch .tv b{font-size:16px}
+.dv2{position:relative;height:6px;background:var(--s0);border-radius:3px}.dv2::after{content:'';position:absolute;left:50%;top:-3px;bottom:-3px;width:1px;background:var(--mut)}.dv2 i{position:absolute;top:0;bottom:0;border-radius:3px}.dv2 i.neg{right:50%;background:#E76624}.dv2 i.pos{left:50%;background:var(--sec)}
+.pcl{font-size:11px;color:var(--mut);display:flex;align-items:center;gap:4px}.pcl .ms{font-size:14px}
+.pca{display:flex;gap:6px}.pca button{flex:1;display:flex!important;align-items:center;justify-content:center;gap:5px;padding:9px 0;border-radius:12px;font-size:12px;font-weight:600;background:var(--s2)}.pca button:first-child{background:var(--pric);color:var(--onpric)}.pca .ms{font-size:16px}
+.sg{font-size:11px;color:var(--pril);font-weight:600;margin-top:14px}
+.si{display:flex;justify-content:space-between;align-items:center;padding:9px 0;font-size:13.5px;color:var(--on)}.si span{display:flex;flex-direction:column}.si small{font-size:11px;color:var(--mut)}.si .ms{color:var(--mut)}.si.danger{color:#F2B8B5;margin-top:10px}
+.opt{display:flex;gap:6px}.opt span{flex:1;text-align:center;padding:8px 0;border-radius:10px;background:var(--s1);font-size:12px;color:var(--mut);cursor:pointer}.opt span.on{background:var(--pri);color:#fff;font-weight:600}
+.tg{width:44px;height:26px;border-radius:13px;background:var(--s2);position:relative;flex:none}.tg i{position:absolute;top:4px;left:4px;width:18px;height:18px;border-radius:50%;background:var(--mut)}.tg.on{background:var(--pri)}.tg.on i{left:22px;background:#fff}
+.lock{align-items:center;justify-content:center;gap:10px;text-align:center}.lk2{font-size:20px;font-weight:700;margin-top:14px}.lk3{font-size:12px;color:var(--mut)}
+.ph .fp{width:72px;height:72px;border-radius:50%;display:flex!important;align-items:center;justify-content:center;background:var(--pric);color:var(--onpric);margin-top:40px}.fp .ms{font-size:36px}
+.lk1 svg{border-radius:20px;animation:gin .6s cubic-bezier(.16,1,.3,1)}
+</style>
+<style>
+body{margin:0;background:#08070B;color:#E9E6F0;font-family:Sora,system-ui,sans-serif;padding:32px 24px 80px}
+h1{font-size:28px;margin:0 0 6px;letter-spacing:-.02em}h2{font-size:20px;margin:48px 0 4px}.d{color:#9C96AB;font-size:14px;margin:0 0 8px;max-width:70ch}
+.lead{color:#9C96AB;max-width:75ch;font-size:14px;line-height:1.5}
+.col p{font-size:12.5px;color:#B8B2C6;line-height:1.45;margin:0}
+.icons{display:flex;gap:28px;flex-wrap:wrap;margin-top:16px}.icons figure{margin:0;display:flex;flex-direction:column;gap:10px;align-items:flex-start;font-size:12px;color:#9C96AB;max-width:180px}
+</style></head><body>
+<h1>Moneta — bozze dell'interfaccia</h1>
+<p class="lead">Allegato a <code>2026-12-01-moneta-ui-design.md</code>. Dati inventati. Le bozze sono interattive: toccare le tessere, il selettore del tipo, il tastierino, i ruoli dello scontrino, il grafico. Servono a fissare struttura, gerarchia, colori e movimento; i dettagli al pixel si decidono in Compose.</p>
+<section><h2>1 · Inserisci (schermata iniziale)</h2><p class="d">Tipo con tap o swipe; abituali a un tocco con Annulla; + Importo, testo, foto, voce.</p><div class="phones"><div class="col"><div class="ph v1" data-k="u">
+  <div class="sb"><span>9:41</span><span class="dot"><span class="ms">cloud_off</span> offline · 1 in coda</span></div>
+  <div class="hd"><div class="k">Oggi</div><div class="big">8,40 €</div><div class="sub">ottobre 412 € · <em>−6%</em> sul mese scorso</div></div>
+  <div class="seg"><i class="ind"></i><span class="on" onclick="var p=this.closest('.ph');p.querySelectorAll('.seg span').forEach(s=>s.classList.remove('on'));this.classList.add('on');p.querySelector('.ind').style.transform='translateX('+(0*100)+'%)';p.querySelectorAll('.grid').forEach(g=>g.classList.remove('show'));p.querySelector('.g-u').classList.add('show');p.dataset.k='u'">Uscita</span><span class="" onclick="var p=this.closest('.ph');p.querySelectorAll('.seg span').forEach(s=>s.classList.remove('on'));this.classList.add('on');p.querySelector('.ind').style.transform='translateX('+(1*100)+'%)';p.querySelectorAll('.grid').forEach(g=>g.classList.remove('show'));p.querySelector('.g-e').classList.add('show');p.dataset.k='e'">Entrata</span><span class="" onclick="var p=this.closest('.ph');p.querySelectorAll('.seg span').forEach(s=>s.classList.remove('on'));this.classList.add('on');p.querySelector('.ind').style.transform='translateX('+(2*100)+'%)';p.querySelectorAll('.grid').forEach(g=>g.classList.remove('show'));p.querySelector('.g-t').classList.add('show');p.dataset.k='t'">Trasferim.</span></div>
+  <div class="grid g-u show"><button class="t" onclick="var p=this.closest('.ph');var q=p.querySelector('.toast');q.querySelector('b').textContent='Caffè · −1,20 €';q.classList.remove('go');void q.offsetWidth;q.classList.add('go');this.classList.remove('hit');void this.offsetWidth;this.classList.add('hit')"><span class="ms">local_cafe</span><span class="n">Caffè</span><span class="s">Bar Centrale</span><span class="v">−1,20 €</span></button><button class="t" onclick="var p=this.closest('.ph');var q=p.querySelector('.toast');q.querySelector('b').textContent='Giocata · −5,00 €';q.classList.remove('go');void q.offsetWidth;q.classList.add('go');this.classList.remove('hit');void this.offsetWidth;this.classList.add('hit')"><span class="ms">casino</span><span class="n">Giocata</span><span class="s">Associazione</span><span class="v">−5,00 €</span></button><button class="t" onclick="var p=this.closest('.ph');var q=p.querySelector('.toast');q.querySelector('b').textContent='Spesa · ~25 €';q.classList.remove('go');void q.offsetWidth;q.classList.add('go');this.classList.remove('hit');void this.offsetWidth;this.classList.add('hit')"><span class="ms">shopping_cart</span><span class="n">Spesa</span><span class="s">Conad</span><span class="v">~25 €</span></button><button class="t" onclick="var p=this.closest('.ph');var q=p.querySelector('.toast');q.querySelector('b').textContent='Benzina · −40,00 €';q.classList.remove('go');void q.offsetWidth;q.classList.add('go');this.classList.remove('hit');void this.offsetWidth;this.classList.add('hit')"><span class="ms">local_gas_station</span><span class="n">Benzina</span><span class="s">Eni Via Roma</span><span class="v">−40,00 €</span></button></div><div class="grid g-e"><button class="t" onclick="var p=this.closest('.ph');var q=p.querySelector('.toast');q.querySelector('b').textContent='Stipendio · +1.350 €';q.classList.remove('go');void q.offsetWidth;q.classList.add('go');this.classList.remove('hit');void this.offsetWidth;this.classList.add('hit')"><span class="ms">payments</span><span class="n">Stipendio</span><span class="s">PostePay</span><span class="v">+1.350 €</span></button><button class="t" onclick="var p=this.closest('.ph');var q=p.querySelector('.toast');q.querySelector('b').textContent='Rimborso · +— €';q.classList.remove('go');void q.offsetWidth;q.classList.add('go');this.classList.remove('hit');void this.offsetWidth;this.classList.add('hit')"><span class="ms">undo</span><span class="n">Rimborso</span><span class="s">da Nicola</span><span class="v">importo…</span></button><button class="t" onclick="var p=this.closest('.ph');var q=p.querySelector('.toast');q.querySelector('b').textContent='Vendita · +— €';q.classList.remove('go');void q.offsetWidth;q.classList.add('go');this.classList.remove('hit');void this.offsetWidth;this.classList.add('hit')"><span class="ms">sell</span><span class="n">Vendita</span><span class="s">Vinted</span><span class="v">importo…</span></button><button class="t" onclick="var p=this.closest('.ph');var q=p.querySelector('.toast');q.querySelector('b').textContent='Regalo · +— €';q.classList.remove('go');void q.offsetWidth;q.classList.add('go');this.classList.remove('hit');void this.offsetWidth;this.classList.add('hit')"><span class="ms">redeem</span><span class="n">Regalo</span><span class="s">Contanti</span><span class="v">importo…</span></button></div><div class="grid g-t"><button class="t" onclick="var p=this.closest('.ph');var q=p.querySelector('.toast');q.querySelector('b').textContent='Prelievo · 50,00 €';q.classList.remove('go');void q.offsetWidth;q.classList.add('go');this.classList.remove('hit');void this.offsetWidth;this.classList.add('hit')"><span class="ms">local_atm</span><span class="n">Prelievo</span><span class="s">PostePay → Cash</span><span class="v">50,00 €</span></button><button class="t" onclick="var p=this.closest('.ph');var q=p.querySelector('.toast');q.querySelector('b').textContent='Ricarica · — €';q.classList.remove('go');void q.offsetWidth;q.classList.add('go');this.classList.remove('hit');void this.offsetWidth;this.classList.add('hit')"><span class="ms">account_balance_wallet</span><span class="n">Ricarica</span><span class="s">PostePay → PayPal</span><span class="v">importo…</span></button><button class="t" onclick="var p=this.closest('.ph');var q=p.querySelector('.toast');q.querySelector('b').textContent='Restituisco · — €';q.classList.remove('go');void q.offsetWidth;q.classList.add('go');this.classList.remove('hit');void this.offsetWidth;this.classList.add('hit')"><span class="ms">handshake</span><span class="n">Restituisco</span><span class="s">a Nicola</span><span class="v">importo…</span></button><button class="t" onclick="var p=this.closest('.ph');var q=p.querySelector('.toast');q.querySelector('b').textContent='Altro · — €';q.classList.remove('go');void q.offsetWidth;q.classList.add('go');this.classList.remove('hit');void this.offsetWidth;this.classList.add('hit')"><span class="ms">swap_horiz</span><span class="n">Altro</span><span class="s">scegli conti</span><span class="v">importo…</span></button></div>
+  <div class="bar"><button class="main"><span class="ms">add</span> Importo</button><button class="r"><span class="ms">edit</span></button><button class="r"><span class="ms">photo_camera</span></button><button class="r"><span class="ms">mic</span></button></div>
+  <div class="toast"><span class="ck"><span class="ms">check</span></span><b></b><u>Annulla</u></div>
+  <div class="nav"><span class="on"><span class="ms">add_circle</span><small>Inserisci</small></span><span><span class="ms">receipt_long</span><small>Movimenti</small></span><span><span class="ms">insights</span><small>Analisi</small></span><span><span class="ms">group</span><small>Conti</small></span></div>
+</div><p>Le abituali cambiano con il tipo. Un tocco salva e mostra la conferma con Annulla.</p></div></div></section>
+<section><h2>2 · Spesa nuova e bozze</h2><p class="d">Prima l'importo (scelta A). Testo e voce producono una bozza da confermare.</p><div class="phones"><div class="col"><div class="ph v1 entry">
+ <div class="top"><span class="ms">close</span><div class="seg sm"><i class="ind"></i><span class="on">Uscita</span><span>Entrata</span><span>Trasf.</span></div></div>
+ <div class="amt z"><b>0</b><span>€</span></div>
+ <div class="lbl">Dove? suggeriti per le 9:41</div>
+ <div class="chips"><button class="chip on" onclick="this.parentNode.querySelectorAll('.chip').forEach(c=>c.classList.remove('on'));this.classList.add('on')"><span class="ms">local_cafe</span>Bar Centrale</button><button class="chip" onclick="this.parentNode.querySelectorAll('.chip').forEach(c=>c.classList.remove('on'));this.classList.add('on')"><span class="ms">bakery_dining</span>Forno Rossi</button><button class="chip" onclick="this.parentNode.querySelectorAll('.chip').forEach(c=>c.classList.remove('on'));this.classList.add('on')"><span class="ms">shopping_cart</span>Conad</button><button class="chip" onclick="this.parentNode.querySelectorAll('.chip').forEach(c=>c.classList.remove('on'));this.classList.add('on')"><span class="ms">search</span>Altro…</button></div>
+ <div class="ctx"><span><span class="ms">schedule</span>Adesso</span><span><span class="ms">wallet</span>Cash</span><span><span class="ms">more_horiz</span>Dettagli</span></div>
+ <div class="kp"><button onclick="var p=this.closest('.ph');var a=p.querySelector('.amt b');var s=a.dataset.v||'';var k='1';if(k==='⌫')s=s.slice(0,-1);else if(!(k===','&&s.includes(','))&&!(s.includes(',')&&s.split(',')[1].length>=2))s+=k;a.dataset.v=s;a.textContent=s||'0';a.parentNode.classList.toggle('z',!s);a.classList.remove('bump');void a.offsetWidth;a.classList.add('bump')">1</button><button onclick="var p=this.closest('.ph');var a=p.querySelector('.amt b');var s=a.dataset.v||'';var k='2';if(k==='⌫')s=s.slice(0,-1);else if(!(k===','&&s.includes(','))&&!(s.includes(',')&&s.split(',')[1].length>=2))s+=k;a.dataset.v=s;a.textContent=s||'0';a.parentNode.classList.toggle('z',!s);a.classList.remove('bump');void a.offsetWidth;a.classList.add('bump')">2</button><button onclick="var p=this.closest('.ph');var a=p.querySelector('.amt b');var s=a.dataset.v||'';var k='3';if(k==='⌫')s=s.slice(0,-1);else if(!(k===','&&s.includes(','))&&!(s.includes(',')&&s.split(',')[1].length>=2))s+=k;a.dataset.v=s;a.textContent=s||'0';a.parentNode.classList.toggle('z',!s);a.classList.remove('bump');void a.offsetWidth;a.classList.add('bump')">3</button><button onclick="var p=this.closest('.ph');var a=p.querySelector('.amt b');var s=a.dataset.v||'';var k='4';if(k==='⌫')s=s.slice(0,-1);else if(!(k===','&&s.includes(','))&&!(s.includes(',')&&s.split(',')[1].length>=2))s+=k;a.dataset.v=s;a.textContent=s||'0';a.parentNode.classList.toggle('z',!s);a.classList.remove('bump');void a.offsetWidth;a.classList.add('bump')">4</button><button onclick="var p=this.closest('.ph');var a=p.querySelector('.amt b');var s=a.dataset.v||'';var k='5';if(k==='⌫')s=s.slice(0,-1);else if(!(k===','&&s.includes(','))&&!(s.includes(',')&&s.split(',')[1].length>=2))s+=k;a.dataset.v=s;a.textContent=s||'0';a.parentNode.classList.toggle('z',!s);a.classList.remove('bump');void a.offsetWidth;a.classList.add('bump')">5</button><button onclick="var p=this.closest('.ph');var a=p.querySelector('.amt b');var s=a.dataset.v||'';var k='6';if(k==='⌫')s=s.slice(0,-1);else if(!(k===','&&s.includes(','))&&!(s.includes(',')&&s.split(',')[1].length>=2))s+=k;a.dataset.v=s;a.textContent=s||'0';a.parentNode.classList.toggle('z',!s);a.classList.remove('bump');void a.offsetWidth;a.classList.add('bump')">6</button><button onclick="var p=this.closest('.ph');var a=p.querySelector('.amt b');var s=a.dataset.v||'';var k='7';if(k==='⌫')s=s.slice(0,-1);else if(!(k===','&&s.includes(','))&&!(s.includes(',')&&s.split(',')[1].length>=2))s+=k;a.dataset.v=s;a.textContent=s||'0';a.parentNode.classList.toggle('z',!s);a.classList.remove('bump');void a.offsetWidth;a.classList.add('bump')">7</button><button onclick="var p=this.closest('.ph');var a=p.querySelector('.amt b');var s=a.dataset.v||'';var k='8';if(k==='⌫')s=s.slice(0,-1);else if(!(k===','&&s.includes(','))&&!(s.includes(',')&&s.split(',')[1].length>=2))s+=k;a.dataset.v=s;a.textContent=s||'0';a.parentNode.classList.toggle('z',!s);a.classList.remove('bump');void a.offsetWidth;a.classList.add('bump')">8</button><button onclick="var p=this.closest('.ph');var a=p.querySelector('.amt b');var s=a.dataset.v||'';var k='9';if(k==='⌫')s=s.slice(0,-1);else if(!(k===','&&s.includes(','))&&!(s.includes(',')&&s.split(',')[1].length>=2))s+=k;a.dataset.v=s;a.textContent=s||'0';a.parentNode.classList.toggle('z',!s);a.classList.remove('bump');void a.offsetWidth;a.classList.add('bump')">9</button><button onclick="var p=this.closest('.ph');var a=p.querySelector('.amt b');var s=a.dataset.v||'';var k=',';if(k==='⌫')s=s.slice(0,-1);else if(!(k===','&&s.includes(','))&&!(s.includes(',')&&s.split(',')[1].length>=2))s+=k;a.dataset.v=s;a.textContent=s||'0';a.parentNode.classList.toggle('z',!s);a.classList.remove('bump');void a.offsetWidth;a.classList.add('bump')">,</button><button onclick="var p=this.closest('.ph');var a=p.querySelector('.amt b');var s=a.dataset.v||'';var k='0';if(k==='⌫')s=s.slice(0,-1);else if(!(k===','&&s.includes(','))&&!(s.includes(',')&&s.split(',')[1].length>=2))s+=k;a.dataset.v=s;a.textContent=s||'0';a.parentNode.classList.toggle('z',!s);a.classList.remove('bump');void a.offsetWidth;a.classList.add('bump')">0</button><button onclick="var p=this.closest('.ph');var a=p.querySelector('.amt b');var s=a.dataset.v||'';var k='⌫';if(k==='⌫')s=s.slice(0,-1);else if(!(k===','&&s.includes(','))&&!(s.includes(',')&&s.split(',')[1].length>=2))s+=k;a.dataset.v=s;a.textContent=s||'0';a.parentNode.classList.toggle('z',!s);a.classList.remove('bump');void a.offsetWidth;a.classList.add('bump')"><span class="ms">backspace</span></button></div>
+ <button class="save" onclick="var p=this.closest('.ph');var q=p.querySelector('.toast');q.querySelector('b').textContent='Salvato · '+(p.querySelector('.amt b').textContent)+' €';q.classList.remove('go');void q.offsetWidth;q.classList.add('go')"><span class="ms">check</span> Salva</button>
+ <div class="toast"><span class="ck"><span class="ms">check</span></span><b></b><u>Annulla</u></div>
+</div><p>Tastierino, negozi suggeriti per ora e posto, Adesso · Cash · Dettagli.</p></div><div class="col"><div class="ph v1 ai">
+ <div class="top"><span class="ms">close</span><b style="flex:1;color:var(--on)">Scrivi</b></div>
+ <div class="say big2">"pizza con Giulia 18 euro ieri sera, ho pagato io con la PostePay"</div>
+ <div class="draft"><div class="dh"><span class="ms">auto_awesome</span>Bozza — controlla</div>
+  <div class="dr"><span>Importo</span><b>18,00 €</b></div>
+  <div class="dr"><span>Dove</span><b>Pizzeria Da Gino <i class="cf">?</i></b></div>
+  <div class="dr"><span>Categoria</span><b>Ristoranti</b></div>
+  <div class="dr"><span>Quando</span><b class="hl">ieri, 21:00</b></div>
+  <div class="dr"><span>Conto</span><b>PostePay</b></div>
+  <div class="dr"><span>Con chi</span><b>Giulia</b></div>
+  <div class="dr"><span>Diviso?</span><b class="lk">Giulia ti deve metà? ›</b></div>
+ </div>
+ <div class="bar"><button class="r"><span class="ms">edit</span></button><button class="main"><span class="ms">check</span> Conferma</button></div></div><p>Bozza da testo: '?' arancio = incerto, lime = diverso dal solito.</p></div></div></section>
+<section><h2>3 · Scontrino diviso</h2><p class="d">Ruolo per riga (scelta A) con riepilogo sempre visibile.</p><div class="phones"><div class="col"><div class="ph v1 rA rcpt"><div class="top"><span class="ms">arrow_back</span><div class="rt"><b>Bar Centrale</b><small>oggi 21:14 · totale 19,00 €</small></div><span class="ms">image</span></div>
+ <div class="hint">Tocca il ruolo per cambiarlo, oppure scrivilo:</div>
+ <div class="say"><span class="ms">mic</span><span>"lo spritz me l'ha offerto Nicola…"</span></div>
+ <div class="rl"><div class="rr" data-v="5" data-n="Spritz" data-k="mia"><span class="rn">Spritz</span><span class="rv">5,00 €</span><button class="rc mia" onclick="cycA(this)">Mia</button></div><div class="rr" data-v="5" data-n="Spritz" data-k="di"><span class="rn">Spritz</span><span class="rv">5,00 €</span><button class="rc di" onclick="cycA(this)">di Nicola</button></div><div class="rr" data-v="4.5" data-n="Panino" data-k="mia"><span class="rn">Panino</span><span class="rv">4,50 €</span><button class="rc mia" onclick="cycA(this)">Mia</button></div><div class="rr" data-v="3" data-n="Patatine" data-k="pagata"><span class="rn">Patatine</span><span class="rv">3,00 €</span><button class="rc pagata" onclick="cycA(this)">pagata da Nicola</button></div><div class="rr" data-v="1.5" data-n="Acqua nat." data-k="offerta"><span class="rn">Acqua nat.</span><span class="rv">1,50 €</span><button class="rc offerta" onclick="cycA(this)">offerta da Nicola</button></div></div>
+ <div class="res"></div>
+ <button class="save"><span class="ms">check</span> Registra</button></div><p>Tocca il ruolo per cambiarlo; oppure dillo a voce.</p></div></div></section>
+<section><h2>4 · Movimenti</h2><p class="d">Elenco per giorno; lo stato di sync compare solo se non è a posto.</p><div class="phones"><div class="col"><div class="ph v1 an mov"><div class="scroll">
+ <div class="sb"><span>9:41</span><span><span class="ms">search</span></span></div>
+ <div class="fl"><span class="on">Tutti</span><span>Uscite</span><span>Entrate</span><span><span class="ms">filter_list</span></span></div>
+ <div class="dg"><span>Oggi</span></div><div class="tx"><span class="ti"><span class="ms">local_cafe</span></span><span class="tn">Caffè<small>Bar Centrale</small></span><span class="tv ">−1,20 €</span></div><div class="tx"><span class="ti"><span class="ms">casino</span></span><span class="tn">Giocata<small>Associazione</small></span><span class="tv ">−5,00 €<small class="q"><span class="ms">schedule</span>in coda</small></span></div><div class="dg"><span>Ieri</span></div><div class="tx"><span class="ti"><span class="ms">restaurant</span></span><span class="tn">Pizza<small>Da Gino · con Giulia</small></span><span class="tv ">−18,00 €</span></div><div class="tx"><span class="ti"><span class="ms">payments</span></span><span class="tn">Stipendio<small>PostePay</small></span><span class="tv pos">+1.350,00 €</span></div><div class="dg"><span>Lun 18</span></div><div class="tx"><span class="ti"><span class="ms">shopping_cart</span></span><span class="tn">Spesa<small>Conad</small></span><span class="tv ">−27,40 €</span></div><div class="tx"><span class="ti"><span class="ms">local_atm</span></span><span class="tn">Prelievo<small>PostePay → Cash</small></span><span class="tv ">50,00 €</span></div>
+</div><div class="nav"><span><span class="ms">add_circle</span><small>Inserisci</small></span><span class="on"><span class="ms">receipt_long</span><small>Movimenti</small></span><span><span class="ms">insights</span><small>Analisi</small></span><span><span class="ms">group</span><small>Conti</small></span></div></div><p></p></div></div></section>
+<section><h2>5 · Analisi</h2><p class="d">Schede separate (scelta B): Uscite, Entrate, Persone, Abitudini.</p><div class="phones"><div class="col"><div class="ph v1 an"><div class="scroll">
+ <div class="sb"><span>9:41</span><span><span class="ms">tune</span></span></div>
+ <div class="tabs"><span class="on">Uscite</span><span>Entrate</span><span>Persone</span><span>Abitudini</span></div>
+ <div class="per"><span class="" onclick="this.parentNode.querySelectorAll('span').forEach(s=>s.classList.remove('on'));this.classList.add('on')">Oggi</span><span class="" onclick="this.parentNode.querySelectorAll('span').forEach(s=>s.classList.remove('on'));this.classList.add('on')">Sett.</span><span class="on" onclick="this.parentNode.querySelectorAll('span').forEach(s=>s.classList.remove('on'));this.classList.add('on')">Mese</span><span class="" onclick="this.parentNode.querySelectorAll('span').forEach(s=>s.classList.remove('on'));this.classList.add('on')">Anno</span><span class="" onclick="this.parentNode.querySelectorAll('span').forEach(s=>s.classList.remove('on'));this.classList.add('on')">…</span></div>
+ <div class="hd"><div class="big">443 €</div><div class="sub">novembre fino al 21</div></div>
+ <div class="donut"><svg viewBox="0 0 120 120" width="150"><circle cx="60" cy="60" r="46" fill="none" stroke="#9887ef" stroke-width="16" stroke-dasharray="85.9 400" stroke-dashoffset="0.0" transform="rotate(-90 60 60)"/><circle cx="60" cy="60" r="46" fill="none" stroke="#338ced" stroke-width="16" stroke-dasharray="69.5 400" stroke-dashoffset="-87.9" transform="rotate(-90 60 60)"/><circle cx="60" cy="60" r="46" fill="none" stroke="#00a888" stroke-width="16" stroke-dasharray="45.7 400" stroke-dashoffset="-159.4" transform="rotate(-90 60 60)"/><circle cx="60" cy="60" r="46" fill="none" stroke="#d28e05" stroke-width="16" stroke-dasharray="36.7 400" stroke-dashoffset="-207.1" transform="rotate(-90 60 60)"/><circle cx="60" cy="60" r="46" fill="none" stroke="#e24d8b" stroke-width="16" stroke-dasharray="18.1 400" stroke-dashoffset="-245.8" transform="rotate(-90 60 60)"/><circle cx="60" cy="60" r="46" fill="none" stroke="#6b6680" stroke-width="16" stroke-dasharray="21.1 400" stroke-dashoffset="-265.9" transform="rotate(-90 60 60)"/></svg>
+ <div class="dl2"><span><i style="background:#9887ef"></i>Bar e ristoranti <b>118 €</b></span><span><i style="background:#338ced"></i>Spesa <b>96 €</b></span><span><i style="background:#00a888"></i>Trasporti <b>64 €</b></span><span><i style="background:#d28e05"></i>Svago <b>52 €</b></span><span><i style="background:#e24d8b"></i>Abbonamenti <b>27 €</b></span><span><i style="background:#6b6680"></i>Altro <b>31 €</b></span></div></div>
+ <div class="sec"><h4>Andamento</h4><span>vs ottobre</span></div><div class="chart" id="c2"><svg viewBox="0 0 280 150" width="100%">
+ <line x1="6" x2="274" y1="144" y2="144" class="ax"/>
+ <path d="M6.0,141.1 L15.2,139.0 L24.5,126.7 L33.7,123.8 L43.0,121.8 L52.2,112.1 L61.4,109.4 L70.7,107.4 L79.9,105.1 L89.2,101.2 L98.4,97.2 L107.7,95.8 L116.9,88.4 L126.1,85.7 L135.4,83.0 L144.6,81.8 L153.9,77.3 L163.1,73.4 L172.3,69.6 L181.6,61.6 L190.8,59.5 L190.8,144 L6,144 Z" class="ar"/>
+ <path d="M6.0,142.5 L15.2,137.9 L24.5,134.8 L33.7,129.1 L43.0,113.9 L52.2,107.2 L61.4,101.9 L70.7,99.3 L79.9,97.0 L89.2,95.0 L98.4,91.3 L107.7,86.6 L116.9,78.1 L126.1,72.9 L135.4,69.4 L144.6,66.9 L153.9,65.3 L163.1,59.9 L172.3,56.0 L181.6,47.1 L190.8,44.0 L200.1,41.0 L209.3,36.8 L218.6,33.7 L227.8,32.0 L237.0,28.2 L246.3,21.2 L255.5,17.8 L264.8,14.9 L274.0,12.6" class="pv"/><path d="M6.0,141.1 L15.2,139.0 L24.5,126.7 L33.7,123.8 L43.0,121.8 L52.2,112.1 L61.4,109.4 L70.7,107.4 L79.9,105.1 L89.2,101.2 L98.4,97.2 L107.7,95.8 L116.9,88.4 L126.1,85.7 L135.4,83.0 L144.6,81.8 L153.9,77.3 L163.1,73.4 L172.3,69.6 L181.6,61.6 L190.8,59.5" class="cu"/><path d="M190.8,59.5 L274.0,23.3" class="pj"/>
+ <circle cx="274" cy="23.299317851060422" r="4" class="pjd"/>
+ <line class="xh" x1="0" x2="0" y1="6" y2="144"/><circle class="xd" r="5"/>
+</svg><div class="tip"></div></div>
+</div><div class="nav"><span><span class="ms">add_circle</span><small>Inserisci</small></span><span><span class="ms">receipt_long</span><small>Movimenti</small></span><span class="on"><span class="ms">insights</span><small>Analisi</small></span><span><span class="ms">group</span><small>Conti</small></span></div></div><p>Scheda Uscite: ripartizione per categoria e andamento contro il periodo precedente.</p></div></div></section>
+<section><h2>6 · Conti, Debiti, Impostazioni, Blocco</h2><p class="d">Patrimonio con andamento e composizione; debiti in sezione propria; blocco configurabile.</p><div class="phones"><div class="col"><div class="ph v1 an mov"><div class="scroll">
+ <div class="sb"><span>9:41</span><span><span class="ms">settings</span></span></div>
+ <div class="seg sm"><i class="ind"></i><span class="on">Conti</span><span>Debiti</span><span>Ricorrenze</span></div>
+ <div class="hd" style="margin-top:6px"><div class="k">Patrimonio</div><div class="big">1.873,50 €</div><div class="sub">da ottobre <em class="good">+61,50 €</em> · debiti esclusi</div></div>
+ <svg viewBox="0 0 280 104" width="100%"><line x1="8" x2="272" y1="82" y2="82" class="ax"/>
+<path d="M8,63.9 L60.8,48.8 L113.6,56.5 L166.4,34.3 L219.2,30.7 L272,20.6" class="cu"/>
+<circle cx="8" cy="63.9" r="3" fill="#0F0D14" stroke="#A98BFF" stroke-width="2"/><text x="8" y="100" text-anchor="middle" class="axl">giu</text><circle cx="60.8" cy="48.8" r="3" fill="#0F0D14" stroke="#A98BFF" stroke-width="2"/><text x="60.8" y="100" text-anchor="middle" class="axl">lug</text><circle cx="113.6" cy="56.5" r="3" fill="#0F0D14" stroke="#A98BFF" stroke-width="2"/><text x="113.6" y="100" text-anchor="middle" class="axl">ago</text><circle cx="166.4" cy="34.3" r="3" fill="#0F0D14" stroke="#A98BFF" stroke-width="2"/><text x="166.4" y="100" text-anchor="middle" class="axl">set</text><circle cx="219.2" cy="30.7" r="3" fill="#0F0D14" stroke="#A98BFF" stroke-width="2"/><text x="219.2" y="100" text-anchor="middle" class="axl">ott</text><circle cx="272" cy="20.6" r="4.5" fill="#A98BFF" stroke="#A98BFF" stroke-width="2"/><text x="272" y="100" text-anchor="middle" class="axl">nov</text></svg>
+ <div class="stk"><i style="flex:86.2;background:#9887ef"></i><i style="flex:1512.3;background:#00a888"></i><i style="flex:275;background:#338ced"></i></div>
+ <div class="acs"><div class="ac2"><i style="background:#9887ef"></i><span>Cash</span><small>5%</small><b>86,20 €</b></div><div class="ac2"><i style="background:#00a888"></i><span>PostePay</span><small>81%</small><b>1.512,30 €</b></div><div class="ac2"><i style="background:#338ced"></i><span>PayPal</span><small>15%</small><b>275,00 €</b></div></div>
+</div><div class="nav"><span class=""><span class="ms">add_circle</span><small>Inserisci</small></span><span class=""><span class="ms">receipt_long</span><small>Movimenti</small></span><span class=""><span class="ms">insights</span><small>Analisi</small></span><span class="on"><span class="ms">account_balance</span><small>Conti</small></span></div></div><p>Conti</p></div><div class="col"><div class="ph v1 an mov"><div class="scroll">
+ <div class="sb"><span>9:41</span><span><span class="ms">settings</span></span></div>
+ <div class="seg sm"><i class="ind" style="transform:translateX(100%)"></i><span>Conti</span><span class="on">Debiti</span><span>Ricorrenze</span></div>
+ <div class="dsum"><div class="pos"><small>Ti devono</small><b>35,50 €</b></div><div class="neg"><small>Devi</small><b>23,50 €</b></div></div>
+ <div class="pc"><div class="pch"><span class="av">G</span><span class="tn">Giulia<small>3 volte in 3 mesi</small></span><span class="tv pos">ti deve<b>35,50 €</b></span></div>
+ <div class="dv2"><i class="pos" style="width:35.5%"></i></div>
+ <div class="pcl"><span class="ms">history</span>ultimo: pizza ieri · 9,00 €</div>
+ <div class="pca"><button><span class="ms">check_circle</span>Mi ha restituito</button><button><span class="ms">list</span>Storico</button></div></div><div class="pc"><div class="pch"><span class="av">N</span><span class="tn">Nicola<small>6 volte in 3 mesi</small></span><span class="tv neg">devi<b>23,50 €</b></span></div>
+ <div class="dv2"><i class="neg" style="width:23.5%"></i></div>
+ <div class="pcl"><span class="ms">history</span>ultimo: spritz sab · 5,00 €</div>
+ <div class="pca"><button><span class="ms">check_circle</span>Ho restituito</button><button><span class="ms">list</span>Storico</button></div></div>
+ <div class="tx" style="opacity:.6"><span class="av">P</span><span class="tn">Papà<small>in pari da ottobre</small></span><span class="tv">0,00 €</span></div>
+</div><div class="nav"><span class=""><span class="ms">add_circle</span><small>Inserisci</small></span><span class=""><span class="ms">receipt_long</span><small>Movimenti</small></span><span class=""><span class="ms">insights</span><small>Analisi</small></span><span class="on"><span class="ms">account_balance</span><small>Conti</small></span></div></div><p>Debiti</p></div><div class="col"><div class="ph v1 an mov"><div class="scroll">
+ <div class="top" style="display:flex;gap:12px;align-items:center;color:var(--mut)"><span class="ms">arrow_back</span><b style="color:var(--on);font-size:17px">Impostazioni</b></div>
+ <div class="sg">Sicurezza</div>
+ <div class="si"><span>Blocca dopo<small>senza usare l'app</small></span></div>
+ <div class="opt"><span class="" onclick="this.parentNode.querySelectorAll('span').forEach(s=>s.classList.remove('on'));this.classList.add('on')">1 min</span><span class="" onclick="this.parentNode.querySelectorAll('span').forEach(s=>s.classList.remove('on'));this.classList.add('on')">2 min</span><span class="on" onclick="this.parentNode.querySelectorAll('span').forEach(s=>s.classList.remove('on'));this.classList.add('on')">5 min</span><span class="" onclick="this.parentNode.querySelectorAll('span').forEach(s=>s.classList.remove('on'));this.classList.add('on')">5 min</span></div>
+  <div class="sg">Inserimento</div>
+ <div class="si"><span>Spese abituali<small>ordine, salvataggio con un tocco</small></span><span class="ms">chevron_right</span></div>
+ <div class="si"><span>Conto predefinito<small>Cash</small></span><span class="ms">chevron_right</span></div>
+ <div class="si"><span>Annulla disponibile per<small>5 secondi</small></span><span class="ms">chevron_right</span></div>
+ <div class="sg">Sincronizzazione</div>
+ <div class="si"><span>Stato<small>a casa · aggiornato 2 min fa · 1 in coda</small></span><span class="ms">chevron_right</span></div>
+ <div class="si"><span>Token del telefono<small>impronta 64·a3f9…</small></span><span class="ms">chevron_right</span></div>
+ <div class="sg">Intelligenza</div>
+ <div class="si"><span>Modello per testo e scontrini<small>Gemma · 1,1 GB · pronto</small></span><span class="ms">chevron_right</span></div>
+ <div class="sg">Aspetto</div>
+ <div class="si"><span>Animazioni<small>segue le impostazioni di Android</small></span><span class="tg on"><i></i></span></div>
+ <div class="si danger"><span>Cancella tutti i dati dal telefono</span></div>
+</div></div><p>Impostazioni</p></div><div class="col"><div class="ph v1 lock"><div class="lk1"><svg viewBox="0 0 100 100" width="84" height="84"><rect width="100" height="100" rx="23" fill="#0F0D14"/>
+<path d="M 72.6 22.6 A 34 34 0 1 0 50 84" fill="none" stroke="#7C4DFF" stroke-width="6" stroke-linecap="round"/>
+<path d="M33 64V36.5c0-1.5 1.8-2.2 2.8-1.1L50 51l14.2-15.6c1-1.1 2.8-.4 2.8 1.1V64" fill="none" stroke="#FFFFFF" stroke-width="8.5" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M56,83 v6 a17,6 0 0 0 34,0 v-6" fill="#7FA11A"/><ellipse cx="73" cy="83" rx="17" ry="6" fill="#C6F432" stroke="#7FA11A" stroke-width="1"/><path d="M56,74 v6 a17,6 0 0 0 34,0 v-6" fill="#7FA11A"/><ellipse cx="73" cy="74" rx="17" ry="6" fill="#C6F432" stroke="#7FA11A" stroke-width="1"/><path d="M56,65 v6 a17,6 0 0 0 34,0 v-6" fill="#7FA11A"/><ellipse cx="73" cy="65" rx="17" ry="6" fill="#C6F432" stroke="#7FA11A" stroke-width="1"/><path d="M56,56 v6 a17,6 0 0 0 34,0 v-6" fill="#7FA11A"/><ellipse cx="73" cy="56" rx="17" ry="6" fill="#C6F432" stroke="#7FA11A" stroke-width="1"/></svg></div><div class="lk2">Moneta è bloccata</div><div class="lk3">Bloccata dopo 5 minuti senza uso</div><button class="fp"><span class="ms">fingerprint</span></button><div class="lk3">Tocca o usa il sensore</div></div><p>Blocco</p></div></div></section>
+<section><h2>7 · Icona</h2><p class="d">Scelta: sfondo notte, arco viola, M bianca (margine sinistro +3), pila di monete lime.</p><div class="icons"><figure><svg viewBox="0 0 100 100" width="160" height="160"><rect width="100" height="100" rx="23" fill="#0F0D14"/>
+<path d="M 72.6 22.6 A 34 34 0 1 0 50 84" fill="none" stroke="#7C4DFF" stroke-width="6" stroke-linecap="round"/>
+<g transform="translate(3 0)"><path d="M33 64V36.5c0-1.5 1.8-2.2 2.8-1.1L50 51l14.2-15.6c1-1.1 2.8-.4 2.8 1.1V64" fill="none" stroke="#FFFFFF" stroke-width="8.5" stroke-linecap="round" stroke-linejoin="round"/></g>
+<path d="M56,83 v6 a17,6 0 0 0 34,0 v-6" fill="#7FA11A"/><ellipse cx="73" cy="83" rx="17" ry="6" fill="#C6F432" stroke="#7FA11A" stroke-width="1"/><path d="M56,74 v6 a17,6 0 0 0 34,0 v-6" fill="#7FA11A"/><ellipse cx="73" cy="74" rx="17" ry="6" fill="#C6F432" stroke="#7FA11A" stroke-width="1"/><path d="M56,65 v6 a17,6 0 0 0 34,0 v-6" fill="#7FA11A"/><ellipse cx="73" cy="65" rx="17" ry="6" fill="#C6F432" stroke="#7FA11A" stroke-width="1"/><path d="M56,56 v6 a17,6 0 0 0 34,0 v-6" fill="#7FA11A"/><ellipse cx="73" cy="56" rx="17" ry="6" fill="#C6F432" stroke="#7FA11A" stroke-width="1"/></svg><div style="display:flex;gap:10px;align-items:center"><svg viewBox="0 0 100 100" width="48" height="48"><rect width="100" height="100" rx="23" fill="#0F0D14"/>
+<path d="M 72.6 22.6 A 34 34 0 1 0 50 84" fill="none" stroke="#7C4DFF" stroke-width="6" stroke-linecap="round"/>
+<g transform="translate(3 0)"><path d="M33 64V36.5c0-1.5 1.8-2.2 2.8-1.1L50 51l14.2-15.6c1-1.1 2.8-.4 2.8 1.1V64" fill="none" stroke="#FFFFFF" stroke-width="8.5" stroke-linecap="round" stroke-linejoin="round"/></g>
+<path d="M56,83 v6 a17,6 0 0 0 34,0 v-6" fill="#7FA11A"/><ellipse cx="73" cy="83" rx="17" ry="6" fill="#C6F432" stroke="#7FA11A" stroke-width="1"/><path d="M56,74 v6 a17,6 0 0 0 34,0 v-6" fill="#7FA11A"/><ellipse cx="73" cy="74" rx="17" ry="6" fill="#C6F432" stroke="#7FA11A" stroke-width="1"/><path d="M56,65 v6 a17,6 0 0 0 34,0 v-6" fill="#7FA11A"/><ellipse cx="73" cy="65" rx="17" ry="6" fill="#C6F432" stroke="#7FA11A" stroke-width="1"/><path d="M56,56 v6 a17,6 0 0 0 34,0 v-6" fill="#7FA11A"/><ellipse cx="73" cy="56" rx="17" ry="6" fill="#C6F432" stroke="#7FA11A" stroke-width="1"/></svg><svg viewBox="0 0 100 100" width="32" height="32"><rect width="100" height="100" rx="23" fill="#0F0D14"/>
+<path d="M 72.6 22.6 A 34 34 0 1 0 50 84" fill="none" stroke="#7C4DFF" stroke-width="6" stroke-linecap="round"/>
+<g transform="translate(3 0)"><path d="M33 64V36.5c0-1.5 1.8-2.2 2.8-1.1L50 51l14.2-15.6c1-1.1 2.8-.4 2.8 1.1V64" fill="none" stroke="#FFFFFF" stroke-width="8.5" stroke-linecap="round" stroke-linejoin="round"/></g>
+<path d="M56,83 v6 a17,6 0 0 0 34,0 v-6" fill="#7FA11A"/><ellipse cx="73" cy="83" rx="17" ry="6" fill="#C6F432" stroke="#7FA11A" stroke-width="1"/><path d="M56,74 v6 a17,6 0 0 0 34,0 v-6" fill="#7FA11A"/><ellipse cx="73" cy="74" rx="17" ry="6" fill="#C6F432" stroke="#7FA11A" stroke-width="1"/><path d="M56,65 v6 a17,6 0 0 0 34,0 v-6" fill="#7FA11A"/><ellipse cx="73" cy="65" rx="17" ry="6" fill="#C6F432" stroke="#7FA11A" stroke-width="1"/><path d="M56,56 v6 a17,6 0 0 0 34,0 v-6" fill="#7FA11A"/><ellipse cx="73" cy="56" rx="17" ry="6" fill="#C6F432" stroke="#7FA11A" stroke-width="1"/></svg></div></figure></div></section>
+<script>
+(function(){
+function eur(v){return v.toFixed(2).replace('.',',')+' €'}
+var ROLES=[['mia','Mia'],['di','di Nicola'],['pagata','pagata da Nicola'],['offerta','offerta da Nicola'],['ign','ignorata']];
+function sumA(ph){var me=0,cr=0,db=0,off=[];ph.querySelectorAll('.rr').forEach(function(r){var v=+r.dataset.v,k=r.dataset.k;if(k=='mia')me+=v;if(k=='di')cr+=v;if(k=='pagata')db+=v;if(k=='offerta')off.push(r.dataset.n)});
+ var o='';if(me)o+='<div><span class="ms">north_east</span>Uscita da Cash <b>'+eur(me)+'</b></div>';if(cr)o+='<div class="pos"><span class="ms">south_west</span>Nicola ti deve <b>'+eur(cr)+'</b></div>';if(db)o+='<div class="neg"><span class="ms">north_east</span>Devi a Nicola <b>'+eur(db)+'</b></div>';if(off.length)o+='<div class="mut"><span class="ms">redeem</span>Offerto da Nicola: '+off.join(', ')+'</div>';
+ ph.querySelector('.res').innerHTML=o||'<div class="mut">Nessun movimento</div>';}
+window.cycA=function(el){var r=el.closest('.rr');var i=ROLES.findIndex(function(x){return x[0]==r.dataset.k});var n=ROLES[(i+1)%ROLES.length];r.dataset.k=n[0];el.textContent=n[1];el.className='rc '+n[0];el.animate([{transform:'scale(.85)'},{transform:'scale(1)'}],{duration:220,easing:'cubic-bezier(.3,1.5,.5,1)'});sumA(el.closest('.ph'))};
+window.brush=function(el){var ph=el.closest('.ph');ph.querySelectorAll('.br').forEach(function(b){b.classList.remove('on')});el.classList.add('on');ph.dataset.b=el.dataset.b};
+window.payer=function(el){var ph=el.closest('.ph');ph.querySelectorAll('.py').forEach(function(b){b.classList.remove('on')});el.classList.add('on');ph.dataset.p=el.dataset.p;sumB(ph)};
+window.paint=function(r){var ph=r.closest('.ph');r.dataset.o=ph.dataset.b||'io';r.querySelector('.ow').className='ow '+r.dataset.o;r.querySelector('.ow').textContent={io:'Io',nic:'Nicola',giu:'Giulia',off:'Offerto',ign:'—'}[r.dataset.o];r.animate([{background:'rgba(124,77,255,.25)'},{background:'transparent'}],{duration:450});sumB(ph)};
+function sumB(ph){var p=ph.dataset.p||'io',t={io:0,nic:0,giu:0};ph.querySelectorAll('.rb').forEach(function(r){var o=r.dataset.o;if(t[o]!=null)t[o]+=+r.dataset.v});var h='';
+ if(p=='io'){if(t.io)h+='<div><span class="ms">north_east</span>Uscita da Cash <b>'+eur(t.io)+'</b></div>';if(t.nic)h+='<div class="pos"><span class="ms">south_west</span>Nicola ti deve <b>'+eur(t.nic)+'</b></div>';if(t.giu)h+='<div class="pos"><span class="ms">south_west</span>Giulia ti deve <b>'+eur(t.giu)+'</b></div>';}
+ else{if(t.io)h+='<div class="neg"><span class="ms">north_east</span>Devi a Nicola <b>'+eur(t.io)+'</b></div>';if(t.giu)h+='<div class="mut">Giulia deve a Nicola '+eur(t.giu)+' (non ti riguarda)</div>';}
+ ph.querySelector('.res').innerHTML=h||'<div class="mut">Nessun movimento</div>';}
+document.querySelectorAll('.ph.rA').forEach(sumA);document.querySelectorAll('.ph.rB').forEach(sumB);
+})();</script><script>
+(function(){var cur=[15.44,26.18,90.72,105.94,116.56,167.24,181.38,191.83,203.65,224.19,245.39,252.8,291.15,305.52,319.62,325.84,349.72,369.87,389.71,431.91,442.72],prev=[8.01,32.19,48.46,77.93,157.6,192.96,220.77,234.17,246.31,256.59,276.34,300.56,345.42,372.39,390.78,403.91,412.42,440.56,461.12,507.84,524.1,539.84,561.94,577.94,587.1,606.73,643.2,661.19,676.43,688.67],W=280,H=150,pad=6,maxY=723.1034999999999,days=30;
+function X(d){return pad+(d-1)/(days-1)*(W-2*pad)}function Y(v){return H-pad-v/maxY*(H-2*pad)}
+function f(v){return v.toFixed(0)}
+document.querySelectorAll('.chart').forEach(function(ch){var svg=ch.querySelector('svg'),xh=ch.querySelector('.xh'),xd=ch.querySelector('.xd'),tip=ch.querySelector('.tip');
+function mv(e){var r=svg.getBoundingClientRect();var x=(e.clientX-r.left)/r.width*W;var d=Math.max(1,Math.min(cur.length,Math.round((x-pad)/(W-2*pad)*(days-1)+1)));
+xh.setAttribute('x1',X(d));xh.setAttribute('x2',X(d));xd.setAttribute('cx',X(d));xd.setAttribute('cy',Y(cur[d-1]));ch.classList.add('on');
+var diff=cur[d-1]-prev[d-1];tip.innerHTML='<b>'+d+' nov</b> '+f(cur[d-1])+' € <span>'+(diff<0?'−':'+')+f(Math.abs(diff))+' € vs ott</span>';tip.style.left=Math.min(70,Math.max(0,(X(d)/W*100-25)))+'%';}
+svg.addEventListener('pointermove',mv);svg.addEventListener('pointerdown',mv);svg.addEventListener('pointerleave',function(){ch.classList.remove('on')});});
+})();</script>
+</body></html>
