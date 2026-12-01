@@ -91,7 +91,11 @@ private val ORA_MINUTI = DateTimeFormatter.ofPattern("H:mm")
 
 private fun idCoppia(da: String, a: String) = "$da$SEPARATORE_COPPIA$a"
 
-/** Scelte dell'utente. [luogo] vale solo per le uscite; [altriTag] sono i tag non-luogo di un'abituale. */
+/**
+ * Scelte dell'utente. [luogo] vale solo per le uscite; [altriTag] sono i tag non-luogo di un'abituale.
+ * [categoriaScelta] è vero se la categoria l'ha scelta l'utente (Dettagli) o viene da un'abituale:
+ * allora resta quando cambia il negozio; altrimenti segue il negozio (o la coppia di conti).
+ */
 private data class Scelte(
     val kind: TxKind,
     val input: AmountInput = AmountInput(),
@@ -102,6 +106,7 @@ private data class Scelte(
     val time: Long? = null,
     val comment: String = "",
     val altriTag: List<String> = emptyList(),
+    val categoriaScelta: Boolean = false,
 )
 
 /** Dati letti una volta all'apertura. [storico] sono gli ultimi 90 giorni, dal più recente. */
@@ -229,6 +234,7 @@ private class Dati(
         accountId = q.sourceAccountId.takeIf { it in nomeConto } ?: contoPredefinito(),
         destinationId = q.destinationAccountId.takeIf { kind == TxKind.TRANSFER },
         altriTag = q.tagIds.filterNot { it in idLuoghi },
+        categoriaScelta = categoria(q.categoryId, kind) != null,
     )
 }
 
@@ -337,17 +343,18 @@ class AmountViewModel(
     /**
      * Tocco su un chip. Uscita: sceglie il negozio e la sua ultima categoria (un secondo tocco lo toglie);
      * Entrata: sceglie la categoria; Trasferimento: sceglie i due conti e la categoria della coppia.
+     * Senza storico (o togliendo il negozio) la categoria si azzera, salvo quella scelta dall'utente.
      */
     fun selectPlace(id: String) {
         val d = dati.value ?: return
         scelte.update { s ->
             when (s.kind) {
                 TxKind.EXPENSE ->
-                    if (s.luogo == id) s.copy(luogo = null)
-                    else s.copy(luogo = id, categoryId = d.categoriaDelLuogo(id) ?: s.categoryId)
-                TxKind.INCOME -> s.copy(categoryId = id)
+                    if (s.luogo == id) s.copy(luogo = null).conCategoria(null)
+                    else s.copy(luogo = id).conCategoria(d.categoriaDelLuogo(id))
+                TxKind.INCOME -> s.copy(categoryId = id, categoriaScelta = false)
                 TxKind.TRANSFER -> d.coppia(id)?.let { (da, a) ->
-                    s.copy(accountId = da, destinationId = a, categoryId = d.categoriaDellaCoppia(da, a) ?: s.categoryId)
+                    s.copy(accountId = da, destinationId = a).conCategoria(d.categoriaDellaCoppia(da, a))
                 } ?: s
             }
         }
@@ -356,7 +363,14 @@ class AmountViewModel(
     /** Solo categorie figlie del tipo scelto; le altre sono ignorate. */
     fun setCategory(id: String) {
         val d = dati.value ?: return
-        scelte.update { s -> if (d.categoria(id, s.kind) != null) s.copy(categoryId = id) else s }
+        scelte.update { s -> if (d.categoria(id, s.kind) != null) s.copy(categoryId = id, categoriaScelta = true) else s }
+    }
+
+    /** Categoria dallo storico (negozio o coppia); senza, resta solo quella scelta dall'utente. */
+    private fun Scelte.conCategoria(dalloStorico: String?): Scelte = when {
+        dalloStorico != null -> copy(categoryId = dalloStorico, categoriaScelta = false)
+        categoriaScelta -> this
+        else -> copy(categoryId = null)
     }
 
     fun setAccount(id: String) = scelte.update { it.copy(accountId = id) }

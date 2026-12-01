@@ -143,8 +143,54 @@ class AmountViewModelTest {
         vm.selectPlace("conad")
         assertEquals("spesa", vm.ui.value.categoryId)
         assertEquals("conad", vm.ui.value.selectedPlaceId)
-        // Un secondo tocco sul negozio scelto lo toglie; la categoria resta
-        vm.selectPlace("conad")
+    }
+
+    @Test
+    fun negozioSenzaStoricoAzzeraCategoria() = runTest {
+        semina()
+        storicoUscite()
+        db.tagDao().replaceAll(
+            tags = listOf(
+                TagEntity("bar", "Bar Centrale", "g1", false, 0),
+                TagEntity("conad", "Conad", "g1", false, 1),
+                TagEntity("forno", "Forno Rossi", "g1", false, 2),
+            ),
+            groups = listOf(TagGroupEntity("g1", "Luogo", 0)),
+        )
+        val vm = vm()
+        vm.attendi { it.categoryId == "caffe" }
+        vm.digita("3")
+        // Forno Rossi non ha storico: nessuna categoria, non si salva finché non la si sceglie
+        vm.selectPlace("forno")
+        assertEquals("forno", vm.ui.value.selectedPlaceId)
+        assertNull(vm.ui.value.categoryId)
+        assertFalse(vm.ui.value.canSave)
+        // Una categoria scelta nei Dettagli resta passando a un altro negozio senza storico...
+        vm.setCategory("spesa")
+        vm.selectPlace("bar")
+        assertEquals("caffe", vm.ui.value.categoryId) // ...ma il negozio con storico decide la sua
+        vm.setCategory("spesa")
+        vm.selectPlace("forno")
+        assertEquals("spesa", vm.ui.value.categoryId)
+        assertTrue(vm.ui.value.canSave)
+    }
+
+    @Test
+    fun deselezioneNegozioAzzeraCategoria() = runTest {
+        semina()
+        storicoUscite()
+        val vm = vm()
+        vm.attendi { it.categoryId == "caffe" }
+        vm.digita("3")
+        // Un secondo tocco sul negozio scelto lo toglie, e con lui la categoria che veniva da lì
+        vm.selectPlace("bar")
+        assertNull(vm.ui.value.selectedPlaceId)
+        assertNull(vm.ui.value.categoryId)
+        assertFalse(vm.ui.value.canSave)
+        // Scelta a mano nei Dettagli, invece, resta
+        vm.selectPlace("bar")
+        vm.setCategory("spesa")
+        vm.selectPlace("bar")
         assertNull(vm.ui.value.selectedPlaceId)
         assertEquals("spesa", vm.ui.value.categoryId)
     }
