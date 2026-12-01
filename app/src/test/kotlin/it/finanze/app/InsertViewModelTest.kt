@@ -213,12 +213,21 @@ class InsertViewModelTest {
 
     @Test
     fun senzaDati() = runTest {
-        assertFalse(vm().attendi { !it.hasData }.hasData)
+        assertFalse(vm().attendi { it.loaded && !it.hasData }.hasData)
         // Solo categorie, nessun conto: ancora niente
         db.categoryDao().replaceAll(listOf(CategoryEntity("caffe", "1", "Caffè", 3, false, 0)))
-        assertFalse(vm().attendi { !it.hasData }.hasData)
+        assertFalse(vm().attendi { it.loaded && !it.hasData }.hasData)
         semina()
-        assertTrue(vm().attendi { it.hasData }.hasData)
+        assertTrue(vm().attendi { it.loaded && it.hasData }.hasData)
+    }
+
+    @Test
+    fun primaDelDatabaseNonSiAnnunciaNulla() {
+        // Il database non ha ancora risposto: niente "Ancora nessun dato" né "Nessuna abituale"
+        val ui = InsertViewModel(db, LocalWriter(db = { db }, clock = { adesso / 1000 }), prefs, clock = { adesso }, zone = roma)
+            .also { vms += it }.ui.value
+        assertFalse(ui.loaded)
+        assertTrue(ui.hasData)
     }
 
     @Test

@@ -23,6 +23,7 @@ import androidx.compose.material.icons.rounded.Inbox
 import androidx.compose.material.icons.rounded.Schedule
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.SearchOff
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
@@ -31,6 +32,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -69,6 +71,7 @@ fun TransactionsScreen(vm: TransactionsViewModel, modifier: Modifier = Modifier)
     val ui by vm.ui.collectAsState()
     var searching by rememberSaveable { mutableStateOf(false) }
     var selected by remember { mutableStateOf<TxRow?>(null) }
+    var daEliminare by remember { mutableStateOf<TxRow?>(null) }
 
     // "Oggi" e "Ieri" cambiano a mezzanotte
     LaunchedEffect(Unit) {
@@ -131,10 +134,24 @@ fun TransactionsScreen(vm: TransactionsViewModel, modifier: Modifier = Modifier)
     }
 
     selected?.let { row ->
-        DetailSheet(row, onDismiss = { selected = null }, onDelete = {
-            vm.delete(row.tx.localId)
-            selected = null
-        })
+        DetailSheet(row, onDismiss = { selected = null }, onDelete = { daEliminare = row })
+    }
+
+    // La spesa in coda è l'unica copia: prima di eliminarla si chiede conferma
+    daEliminare?.let { row ->
+        AlertDialog(
+            onDismissRequest = { daEliminare = null },
+            title = { Text("Eliminare questa spesa?") },
+            text = { Text("Non è ancora stata inviata al server: non si potrà recuperare.") },
+            confirmButton = {
+                TextButton(onClick = {
+                    vm.delete(row.tx.localId)
+                    daEliminare = null
+                    selected = null
+                }) { Text("Elimina") }
+            },
+            dismissButton = { TextButton(onClick = { daEliminare = null }) { Text("Annulla") } },
+        )
     }
 }
 

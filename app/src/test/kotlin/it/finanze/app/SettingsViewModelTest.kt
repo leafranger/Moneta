@@ -14,6 +14,7 @@ import it.finanze.app.data.local.TransactionEntity
 import it.finanze.app.prefs.UserPrefs
 import it.finanze.app.ui.settings.SettingsUi
 import it.finanze.app.ui.settings.SettingsViewModel
+import it.finanze.app.ui.settings.wipeWarning
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.cancel
@@ -134,5 +135,13 @@ class SettingsViewModelTest {
         db.transactionDao().insertLocal(tx("c", SyncStatus.CONFLICT))
         val ui = attendi { it.pending == 1 && it.problems == 2 }
         assertEquals(1, ui.pending)
+    }
+
+    @Test
+    fun cancellaAvvisaDelleSpeseInCoda() {
+        val base = "Token e copia dei dati su questo telefono verranno cancellati. I dati sul server restano."
+        assertEquals(base, wipeWarning(0))
+        assertEquals("$base 1 spesa non ancora inviata al server andrà persa.", wipeWarning(1))
+        assertEquals("$base 3 spese non ancora inviate al server andranno perse.", wipeWarning(3))
     }
 }

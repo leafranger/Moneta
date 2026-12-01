@@ -120,6 +120,8 @@ fun InsertScreen(
                 TypeSelector(ui.kind, vm::selectKind)
                 Box(Modifier.weight(1f).fillMaxWidth()) {
                     when {
+                        // Il database non ha ancora risposto: niente messaggi che sparirebbero subito
+                        !ui.loaded -> Unit
                         !ui.hasData -> EmptyState(
                             Icons.Rounded.CloudDownload,
                             "Ancora nessun dato",

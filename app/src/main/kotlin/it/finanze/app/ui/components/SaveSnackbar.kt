@@ -38,6 +38,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
@@ -52,12 +53,23 @@ import kotlinx.coroutines.delay
 /**
  * Stato della conferma di salvataggio con "Annulla". [undoSeconds] arriva da `UserPrefs.undoSeconds`.
  * Un nuovo [show] sostituisce la conferma precedente e fa ripartire il tempo.
+ *
+ * Ogni conferma ha una scadenza assoluta su [clock] (millisecondi, monotono): se la conferma torna
+ * a vedersi dopo un cambio di scheda o una rotazione, resta solo il tempo rimasto, non uno nuovo.
  */
 @Stable
-class SaveSnackbarState(val undoSeconds: Int = 5) {
+class SaveSnackbarState(
+    val undoSeconds: Int = 5,
+    private val clock: () -> Long = { System.nanoTime() / 1_000_000 },
+) {
 
-    /** Conferma mostrata; [id] distingue due conferme con lo stesso testo. */
-    class Item internal constructor(val id: Long, val message: String, internal val onUndo: () -> Unit)
+    /** Conferma mostrata; [id] distingue due conferme con lo stesso testo; [deadline] è la scadenza su clock. */
+    class Item internal constructor(
+        val id: Long,
+        val message: String,
+        internal val deadline: Long,
+        internal val onUndo: () -> Unit,
+    )
 
     private var prossimoId = 0L
 
@@ -65,14 +77,17 @@ class SaveSnackbarState(val undoSeconds: Int = 5) {
         private set
 
     fun show(message: String, onUndo: () -> Unit) {
-        current = Item(++prossimoId, message, onUndo)
+        current = Item(++prossimoId, message, clock() + undoSeconds * 1000L, onUndo)
     }
 
-    /** Annulla il salvataggio mostrato (una volta sola) e chiude la conferma. */
+    /** Millisecondi che restano per annullare [item]; 0 se è scaduta. */
+    fun remainingMs(item: Item): Long = (item.deadline - clock()).coerceAtLeast(0)
+
+    /** Annulla il salvataggio mostrato (una volta sola, e solo entro la scadenza) e chiude la conferma. */
     fun undo() {
         val item = current ?: return
         current = null
-        item.onUndo()
+        if (remainingMs(item) > 0) item.onUndo()
     }
 
     fun dismiss() {
@@ -84,6 +99,9 @@ class SaveSnackbarState(val undoSeconds: Int = 5) {
         if (current?.id == item.id) current = null
     }
 }
+
+/** Annuncio per TalkBack di un salvataggio: il testo della conferma seguito da "salvato". */
+fun savedAnnouncement(message: String): String = "$message salvato"
 
 private val UscitaMorbida = CubicBezierEasing(0.16f, 1f, 0.3f, 1f)
 private const val INGRESSO_MS = 450
@@ -98,14 +116,17 @@ fun SaveSnackbar(state: SaveSnackbarState, modifier: Modifier = Modifier) {
     if (item != null) ultima[0] = item
 
     if (item != null) {
+        // Solo il tempo rimasto: tornando sulla scheda una conferma vecchia non riparte da capo
         LaunchedEffect(item.id) {
-            delay(state.undoSeconds * 1000L)
+            val resto = state.remainingMs(item)
+            if (resto > 0) delay(resto)
             state.expire(item)
         }
     }
 
     AnimatedVisibility(
-        visible = item != null,
+        // Già scaduta (es. dopo una rotazione): non si rimostra nemmeno per un attimo
+        visible = item != null && state.remainingMs(item) > 0,
         modifier = modifier,
         enter = if (ridotte) {
             fadeIn(tween(MonetaMotion.Fast))
@@ -142,7 +163,10 @@ fun SaveSnackbar(state: SaveSnackbarState, modifier: Modifier = Modifier) {
                     fontWeight = FontWeight.SemiBold,
                     maxLines = 2,
                     overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.weight(1f),
+                    // TalkBack annuncia "Caffè · 1,20 € salvato"; a vista resta il testo breve
+                    modifier = Modifier
+                        .weight(1f)
+                        .semantics { contentDescription = savedAnnouncement(voce.message) },
                 )
                 TextButton(
                     onClick = state::undo,

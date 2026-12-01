@@ -3,6 +3,7 @@ package it.finanze.app
 import it.finanze.app.domain.IconKey
 import it.finanze.app.domain.QuickEntry
 import it.finanze.app.ui.components.SaveSnackbarState
+import it.finanze.app.ui.components.savedAnnouncement
 import it.finanze.app.ui.components.tileAmountText
 import it.finanze.app.ui.components.TxKind
 import it.finanze.app.ui.components.nextKind
@@ -83,5 +84,29 @@ class ComponentsTest {
         stato.undo()
         assertEquals(0, primo)
         assertEquals(1, secondo)
+    }
+
+    @Test
+    fun laConfermaScadeAllOraStabilita() {
+        var ora = 1_000L
+        val stato = SaveSnackbarState(undoSeconds = 5, clock = { ora })
+        var annullati = 0
+        stato.show("Caffè · −1,20 €") { annullati++ }
+        val voce = stato.current!!
+        assertEquals(5_000L, stato.remainingMs(voce))
+        // Cambio scheda o rotazione dopo 3 s: resta il tempo rimasto, non un conto nuovo
+        ora += 3_000
+        assertEquals(2_000L, stato.remainingMs(voce))
+        ora += 3_000
+        assertEquals(0L, stato.remainingMs(voce))
+        // Scaduta: "Annulla" non annulla più
+        stato.undo()
+        assertEquals(0, annullati)
+        assertNull(stato.current)
+    }
+
+    @Test
+    fun annuncioDelSalvataggio() {
+        assertEquals("Caffè · 1,20 € salvato", savedAnnouncement("Caffè · 1,20 €"))
     }
 }

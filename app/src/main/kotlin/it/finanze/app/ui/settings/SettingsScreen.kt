@@ -138,7 +138,7 @@ fun SettingsScreen(
         AlertDialog(
             onDismissRequest = { confermaCancella = false },
             title = { Text("Cancellare i dati locali?") },
-            text = { Text("Token e copia dei dati su questo telefono verranno cancellati. I dati sul server restano.") },
+            text = { Text(wipeWarning(ui.pending)) },
             confirmButton = { TextButton(onClick = { confermaCancella = false; onWipe() }) { Text("Cancella") } },
             dismissButton = { TextButton(onClick = { confermaCancella = false }) { Text("Annulla") } },
         )
@@ -226,5 +226,18 @@ private fun RigaInterruttore(titolo: String, dettaglio: String, checked: Boolean
             Text(dettaglio, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
         Switch(checked = checked, onCheckedChange = null)
+    }
+}
+
+/**
+ * Testo della conferma "Cancella tutti i dati dal telefono". In questa fase le spese inserite sul
+ * telefono restano solo qui finché non vengono inviate: se ce ne sono in coda, si dice che si perdono.
+ */
+fun wipeWarning(pending: Int): String {
+    val base = "Token e copia dei dati su questo telefono verranno cancellati. I dati sul server restano."
+    return when {
+        pending <= 0 -> base
+        pending == 1 -> "$base 1 spesa non ancora inviata al server andrà persa."
+        else -> "$base $pending spese non ancora inviate al server andranno perse."
     }
 }

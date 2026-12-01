@@ -32,6 +32,7 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.flatMapLatest
@@ -44,6 +45,7 @@ import kotlinx.coroutines.launch
  * Stato della schermata Inserisci. Importi in centesimi: [todayCents] sono le uscite di oggi,
  * [monthCents] quelle dal primo del mese a oggi, [prevMonthSameSpanCents] lo stesso tratto del mese prima.
  * [hasData] è falso finché nel database non ci sono almeno un conto e una categoria.
+ * [loaded] è falso finché il database non ha risposto: fino ad allora la schermata non annuncia nulla.
  */
 data class InsertUi(
     val kind: TxKind,
@@ -53,6 +55,7 @@ data class InsertUi(
     val prevMonthSameSpanCents: Long,
     val pending: Int,
     val hasData: Boolean,
+    val loaded: Boolean = true,
 )
 
 sealed interface InsertEvent {
@@ -192,11 +195,13 @@ class InsertViewModel(
 
     val ui: StateFlow<InsertUi> = combine(abituali, totali, tx.observePendingCount()) { (k, voci, dati), t, inCoda ->
         InsertUi(k, voci, t.oggi, t.mese, t.mesePrima, inCoda, dati)
+    }.catch {
+        // Database chiuso dal blocco: resta l'ultimo stato, la schermata se ne sta andando
     }.stateIn(
         viewModelScope,
         SharingStarted.Eagerly,
-        // Prima dei dati veri non si annuncia "database vuoto"
-        InsertUi(TxKind.EXPENSE, emptyList(), 0, 0, 0, 0, hasData = true),
+        // Prima dei dati veri non si annuncia né "database vuoto" né "nessuna abituale"
+        InsertUi(TxKind.EXPENSE, emptyList(), 0, 0, 0, 0, hasData = true, loaded = false),
     )
 
     fun selectKind(k: TxKind) {
