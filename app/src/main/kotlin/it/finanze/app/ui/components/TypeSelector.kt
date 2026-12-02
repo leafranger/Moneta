@@ -29,6 +29,8 @@ import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.composed
@@ -119,18 +121,30 @@ fun Modifier.noKindSwipe(): Modifier = pointerInput(Unit) {
     }
 }
 
-/** Selettore a pillola Uscita / Entrata / Trasferimento; l'indicatore scivola con una molla. */
+/**
+ * Selettore a pillola Uscita / Entrata / Trasferimento; l'indicatore scivola con una molla.
+ * Con [compact] non riempie la larghezza: segmenti uguali, larghi quanto il testo più lungo (+16 dp
+ * per lato) e almeno 96 dp.
+ */
 @Composable
-fun TypeSelector(selected: TxKind, onSelect: (TxKind) -> Unit, modifier: Modifier = Modifier) {
+fun TypeSelector(selected: TxKind, onSelect: (TxKind) -> Unit, modifier: Modifier = Modifier, compact: Boolean = false) {
     val ridotte = LocalReducedMotion.current
+    val misura = rememberTextMeasurer()
+    val densita = LocalDensity.current
+    val stileTesto = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.SemiBold)
+    val segmento: Dp = if (compact) {
+        val piuLungo = TxKind.entries.maxOf { misura.measure(it.label, stileTesto).size.width }
+        maxOf(96.dp, with(densita) { piuLungo.toDp() } + 32.dp)
+    } else {
+        Dp.Unspecified
+    }
     BoxWithConstraints(
-        modifier
-            .fillMaxWidth()
+        (if (compact) modifier else modifier.fillMaxWidth())
             .clip(CircleShape)
             .background(MaterialTheme.colorScheme.surfaceContainer)
             .padding(4.dp),
     ) {
-        val larghezza = maxWidth / TxKind.entries.size
+        val larghezza = if (compact) segmento else maxWidth / TxKind.entries.size
         val x by animateDpAsState(
             targetValue = larghezza * selected.ordinal,
             animationSpec = if (ridotte) snap() else MonetaMotion.spring(),
@@ -151,7 +165,7 @@ fun TypeSelector(selected: TxKind, onSelect: (TxKind) -> Unit, modifier: Modifie
                     .background(riempimento),
             )
         }
-        Row(Modifier.fillMaxWidth().selectableGroup()) {
+        Row((if (compact) Modifier else Modifier.fillMaxWidth()).selectableGroup()) {
             TxKind.entries.forEach { tipo ->
                 val scelto = tipo == selected
                 val colore by animateColorAsState(
@@ -160,8 +174,7 @@ fun TypeSelector(selected: TxKind, onSelect: (TxKind) -> Unit, modifier: Modifie
                     label = "testo tipo",
                 )
                 Box(
-                    Modifier
-                        .weight(1f)
+                    (if (compact) Modifier.width(segmento) else Modifier.weight(1f))
                         .heightIn(min = 48.dp)
                         .clip(CircleShape)
                         .selectable(selected = scelto, role = Role.Tab, onClick = { onSelect(tipo) }),

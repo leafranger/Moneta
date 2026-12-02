@@ -3,6 +3,7 @@ package it.finanze.app
 import it.finanze.app.domain.IconKey
 import it.finanze.app.domain.QuickEntry
 import it.finanze.app.ui.components.SaveSnackbarState
+import it.finanze.app.ui.components.TopBarNav
 import it.finanze.app.ui.components.savedAnnouncement
 import it.finanze.app.ui.components.tileAmountText
 import it.finanze.app.ui.components.TxKind
@@ -40,6 +41,13 @@ class ComponentsTest {
     fun codiciEtichetteDeiTipi() {
         assertEquals(listOf(3, 2, 4), TxKind.entries.map { it.code })
         assertEquals(listOf("Uscita", "Entrata", "Trasferim."), TxKind.entries.map { it.label })
+    }
+
+    @Test
+    fun descrizioniDellaNavigazioneInAlto() {
+        assertEquals("Menu", TopBarNav.MENU.description)
+        assertEquals("Indietro", TopBarNav.BACK.description)
+        assertEquals("Chiudi", TopBarNav.CLOSE.description)
     }
 
     @Test

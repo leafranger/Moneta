@@ -19,9 +19,6 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.AccountBalance
-import androidx.compose.material.icons.rounded.Menu
-import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -40,6 +37,8 @@ import it.finanze.app.domain.AccountsSummary
 import it.finanze.app.domain.summarize
 import it.finanze.app.ui.components.AnimatedAmount
 import it.finanze.app.ui.components.EmptyState
+import it.finanze.app.ui.components.MonetaTopBar
+import it.finanze.app.ui.components.TopBarNav
 import it.finanze.app.ui.components.PillTab
 import it.finanze.app.ui.components.PillTabs
 import it.finanze.app.ui.formatCents
@@ -64,15 +63,11 @@ fun AccountsScreen(db: FinanzeDatabase, onOpenMenu: () -> Unit, modifier: Modifi
         db.accountDao().observeAll().map { summarize(it) }.catch { emit(summarize(emptyList())) }
     }.collectAsState(initial = summarize(emptyList()))
 
-    Column(modifier.fillMaxSize().padding(horizontal = 16.dp)) {
-        Row(Modifier.fillMaxWidth().padding(top = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-            IconButton(onClick = onOpenMenu) {
-                Icon(Icons.Rounded.Menu, contentDescription = "Menu", tint = MaterialTheme.colorScheme.onSurfaceVariant)
-            }
-            PillTabs(SCHEDE, selected = 0, modifier = Modifier.weight(1f))
-        }
+    Column(modifier.fillMaxSize()) {
+        MonetaTopBar("Conti", TopBarNav.MENU, onOpenMenu)
+        PillTabs(SCHEDE, selected = 0, modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp))
         if (riepilogo.accounts.isEmpty()) {
-            Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
+            Box(Modifier.weight(1f).fillMaxWidth().padding(horizontal = 16.dp), contentAlignment = Alignment.Center) {
                 EmptyState(
                     Icons.Rounded.AccountBalance,
                     "Nessun conto",
@@ -80,15 +75,15 @@ fun AccountsScreen(db: FinanzeDatabase, onOpenMenu: () -> Unit, modifier: Modifi
                 )
             }
         } else {
-            Conti(riepilogo)
+            Conti(riepilogo, Modifier.padding(horizontal = 16.dp))
         }
     }
 }
 
 @Composable
-private fun Conti(riepilogo: AccountsSummary) {
+private fun Conti(riepilogo: AccountsSummary, modifier: Modifier = Modifier) {
     LazyColumn(
-        Modifier.fillMaxSize(),
+        modifier.fillMaxSize(),
         verticalArrangement = Arrangement.spacedBy(6.dp),
     ) {
         item(key = "patrimonio") {

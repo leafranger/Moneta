@@ -20,7 +20,6 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material.icons.rounded.Inbox
-import androidx.compose.material.icons.rounded.Menu
 import androidx.compose.material.icons.rounded.Schedule
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.SearchOff
@@ -54,6 +53,8 @@ import it.finanze.app.domain.TxFilter
 import it.finanze.app.domain.TxRow
 import it.finanze.app.ui.components.EmptyState
 import it.finanze.app.ui.components.MonetaChip
+import it.finanze.app.ui.components.MonetaTopBar
+import it.finanze.app.ui.components.TopBarNav
 import it.finanze.app.ui.components.TxKind
 import it.finanze.app.ui.components.vector
 import it.finanze.app.ui.formatTime
@@ -86,14 +87,7 @@ fun TransactionsScreen(vm: TransactionsViewModel, onOpenMenu: () -> Unit, modifi
     }
 
     Column(modifier.fillMaxSize()) {
-        Row(
-            Modifier.fillMaxWidth().padding(start = 4.dp, end = 4.dp, top = 8.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            IconButton(onClick = onOpenMenu) {
-                Icon(Icons.Rounded.Menu, contentDescription = "Menu", tint = MaterialTheme.colorScheme.onSurfaceVariant)
-            }
-            Text("Movimenti", style = MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f))
+        MonetaTopBar("Movimenti", TopBarNav.MENU, onOpenMenu) {
             IconButton(onClick = {
                 searching = !searching
                 if (!searching) vm.setQuery("")

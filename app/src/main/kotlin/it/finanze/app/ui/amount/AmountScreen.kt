@@ -80,6 +80,8 @@ import it.finanze.app.ui.category.CategoryPicker
 import it.finanze.app.ui.components.AmountDisplay
 import it.finanze.app.ui.components.CategoryIcon
 import it.finanze.app.ui.components.Keypad
+import it.finanze.app.ui.components.MonetaTopBar
+import it.finanze.app.ui.components.TopBarNav
 import it.finanze.app.ui.components.TxKind
 import it.finanze.app.ui.components.TypeSelector
 import it.finanze.app.ui.components.badge
@@ -160,52 +162,45 @@ fun AmountScreen(
                         )
                     },
             )
-            Column(
-                Modifier
-                    .fillMaxSize()
-                    .swipeToChangeKind(ui.kind, vm::selectKind)
-                    .padding(horizontal = 16.dp)
-                    .navigationBarsPadding(),
-                verticalArrangement = Arrangement.spacedBy(10.dp),
-            ) {
-                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    IconButton(onClick = onClose) {
-                        Icon(Icons.Rounded.Close, contentDescription = "Chiudi", tint = MaterialTheme.colorScheme.onSurfaceVariant)
-                    }
-                    TypeSelector(ui.kind, vm::selectKind, Modifier.weight(1f))
-                }
-                AmountDisplay(
-                    ui.input.display,
-                    ui.input.isZero,
-                    Modifier.padding(top = 10.dp, bottom = 2.dp),
-                    sign = segno(ui.kind),
-                    signColor = pieno,
-                )
-
-                if (ui.missingData) {
-                    DatiMancanti()
-                } else {
-                    CampoCosa(ui.item, vm::setItem)
-                    if (ui.itemSuggestions.isNotEmpty()) {
-                        SuggerimentiCosa(ui.itemSuggestions, ui.item, vm::setItem)
-                    }
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        CellaCategoria(ui, onClick = { apriSelettore(daiDettagli = false) })
-                        when (ui.kind) {
-                            TxKind.EXPENSE -> CellaLuogo(Icons.Rounded.Storefront, ui.placeName ?: "Dove?", onClick = { ricerca = true })
-                            TxKind.TRANSFER -> CellaLuogo(
-                                Icons.AutoMirrored.Rounded.ArrowForward,
-                                ui.placeName ?: "Da → A",
-                                onClick = { dettagli = true },
-                            )
-                            TxKind.INCOME -> Unit
-                        }
-                    }
-                    RigaContesto(
-                        quando = if (ui.yesterday) "Ieri" else whenText(ui.time, vm.now(), vm.zone),
-                        conto = ui.accountName ?: "Conto",
-                        onClick = { dettagli = true },
+            Column(Modifier.fillMaxSize().swipeToChangeKind(ui.kind, vm::selectKind).navigationBarsPadding()) {
+                MonetaTopBar("Nuovo movimento", TopBarNav.CLOSE, onClose)
+                Column(
+                    Modifier.weight(1f).padding(horizontal = 16.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    TypeSelector(ui.kind, vm::selectKind, Modifier.align(Alignment.CenterHorizontally), compact = true)
+                    AmountDisplay(
+                        ui.input.display,
+                        ui.input.isZero,
+                        Modifier.padding(top = 10.dp, bottom = 2.dp),
+                        sign = segno(ui.kind),
+                        signColor = pieno,
                     )
+
+                    if (ui.missingData) {
+                        DatiMancanti()
+                    } else {
+                        CampoCosa(ui.item, vm::setItem)
+                        if (ui.itemSuggestions.isNotEmpty()) {
+                            SuggerimentiCosa(ui.itemSuggestions, ui.item, vm::setItem)
+                        }
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            CellaCategoria(ui, onClick = { apriSelettore(daiDettagli = false) })
+                            when (ui.kind) {
+                                TxKind.EXPENSE -> CellaLuogo(Icons.Rounded.Storefront, ui.placeName ?: "Dove?", onClick = { ricerca = true })
+                                TxKind.TRANSFER -> CellaLuogo(
+                                    Icons.AutoMirrored.Rounded.ArrowForward,
+                                    ui.placeName ?: "Da → A",
+                                    onClick = { dettagli = true },
+                                )
+                                TxKind.INCOME -> Unit
+                            }
+                        }
+                        RigaContesto(
+                            quando = if (ui.yesterday) "Ieri" else whenText(ui.time, vm.now(), vm.zone),
+                            conto = ui.accountName ?: "Conto",
+                            onClick = { dettagli = true },
+                        )
                 }
 
                 Spacer(Modifier.weight(1f))
@@ -234,6 +229,7 @@ fun AmountScreen(
                     Icon(Icons.Rounded.Check, contentDescription = null)
                     Spacer(Modifier.width(6.dp))
                     Text("Salva", fontWeight = FontWeight.SemiBold, fontSize = 15.sp)
+                }
                 }
             }
         }

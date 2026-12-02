@@ -9,7 +9,6 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -26,11 +25,9 @@ import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.Mic
 import androidx.compose.material.icons.rounded.PhotoCamera
 import androidx.compose.material.icons.rounded.Repeat
-import androidx.compose.material.icons.rounded.Menu
 import androidx.compose.material3.Button
 import androidx.compose.material3.FilledIconButton
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
@@ -54,6 +51,8 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import it.finanze.app.domain.QuickEntry
 import it.finanze.app.ui.components.AnimatedAmount
 import it.finanze.app.ui.components.EmptyState
+import it.finanze.app.ui.components.MonetaTopBar
+import it.finanze.app.ui.components.TopBarNav
 import it.finanze.app.ui.components.QuickTile
 import it.finanze.app.ui.components.SaveSnackbar
 import it.finanze.app.ui.components.SaveSnackbarState
@@ -108,42 +107,41 @@ fun InsertScreen(
 
     Surface(modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
         Box(Modifier.fillMaxSize()) {
-            Column(
-                Modifier
-                    .fillMaxSize()
-                    .swipeToChangeKind(ui.kind, vm::selectKind)
-                    .padding(horizontal = 16.dp),
-                verticalArrangement = Arrangement.spacedBy(12.dp),
-            ) {
+            Column(Modifier.fillMaxSize().swipeToChangeKind(ui.kind, vm::selectKind)) {
                 RigaStato(offline, ui.pending, onOpenMenu)
-                Totali(ui, vm.monthName())
-                TypeSelector(ui.kind, vm::selectKind)
-                Box(Modifier.weight(1f).fillMaxWidth()) {
-                    when {
-                        // Il database non ha ancora risposto: niente messaggi che sparirebbero subito
-                        !ui.loaded -> Unit
-                        !ui.hasData -> EmptyState(
-                            Icons.Rounded.CloudDownload,
-                            "Ancora nessun dato",
-                            "Scarica i dati da casa per iniziare",
-                        )
-                        ui.entries.isEmpty() -> EmptyState(
-                            Icons.Rounded.Repeat,
-                            "Nessuna abituale",
-                            "Le spese che ripeti appariranno qui",
-                        )
-                        else -> Abituali(
-                            entries = ui.entries,
-                            salvataggi = salvataggi,
-                            onTap = vm::tap,
-                            onLongPress = { apriImporto(it, ui.kind) },
-                        )
-                    }
+                Column(
+                    Modifier.weight(1f).padding(horizontal = 16.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                    Totali(ui, vm.monthName())
+                    TypeSelector(ui.kind, vm::selectKind)
+                    Box(Modifier.weight(1f).fillMaxWidth()) {
+                        when {
+                            // Il database non ha ancora risposto: niente messaggi che sparirebbero subito
+                            !ui.loaded -> Unit
+                            !ui.hasData -> EmptyState(
+                                Icons.Rounded.CloudDownload,
+                                "Ancora nessun dato",
+                                "Scarica i dati da casa per iniziare",
+                            )
+                            ui.entries.isEmpty() -> EmptyState(
+                                Icons.Rounded.Repeat,
+                                "Nessuna abituale",
+                                "Le spese che ripeti appariranno qui",
+                            )
+                            else -> Abituali(
+                                entries = ui.entries,
+                                salvataggi = salvataggi,
+                                onTap = vm::tap,
+                                onLongPress = { apriImporto(it, ui.kind) },
+                            )
+                        }
                 }
                 BarraInBasso(
                     onImporto = { onOpenAmount(null, ui.kind) },
                     onInArrivo = onOpenComingSoon,
                 )
+                }
             }
             SaveSnackbar(
                 conferma,
@@ -157,10 +155,7 @@ fun InsertScreen(
 
 @Composable
 private fun RigaStato(offline: Boolean, pending: Int, onOpenMenu: () -> Unit) {
-    Row(Modifier.fillMaxWidth().heightIn(min = 48.dp), verticalAlignment = Alignment.CenterVertically) {
-        IconButton(onClick = onOpenMenu) {
-            Icon(Icons.Rounded.Menu, contentDescription = "Menu", tint = MaterialTheme.colorScheme.onSurfaceVariant)
-        }
+    MonetaTopBar("Inserisci", TopBarNav.MENU, onOpenMenu) {
         statusText(offline, pending)?.let { testo ->
             Icon(
                 if (offline) Icons.Rounded.CloudOff else Icons.Rounded.CloudUpload,
@@ -170,6 +165,7 @@ private fun RigaStato(offline: Boolean, pending: Int, onOpenMenu: () -> Unit) {
             )
             Spacer(Modifier.width(4.dp))
             Text(testo, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Spacer(Modifier.width(12.dp))
         }
     }
 }

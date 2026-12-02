@@ -15,7 +15,6 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.PushPin
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -49,6 +48,8 @@ import it.finanze.app.domain.QuickEntry
 import it.finanze.app.prefs.UserPrefs
 import it.finanze.app.sync.SyncState
 import it.finanze.app.ui.components.MonetaChip
+import it.finanze.app.ui.components.MonetaTopBar
+import it.finanze.app.ui.components.TopBarNav
 import it.finanze.app.ui.components.tileAmountText
 import it.finanze.app.ui.components.vector
 import it.finanze.app.ui.formatLocal
@@ -83,13 +84,7 @@ fun SettingsScreen(
 
     Surface(modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
         Column(Modifier.fillMaxSize()) {
-            Row(Modifier.fillMaxWidth().heightIn(min = 56.dp).padding(horizontal = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-                IconButton(onClick = onBack) {
-                    Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "Indietro")
-                }
-                Spacer(Modifier.width(4.dp))
-                Text("Impostazioni", style = MaterialTheme.typography.titleLarge)
-            }
+            MonetaTopBar("Impostazioni", TopBarNav.BACK, onBack)
             Column(
                 Modifier
                     .fillMaxSize()
