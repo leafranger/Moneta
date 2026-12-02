@@ -1,8 +1,10 @@
 package it.finanze.app
 
 import androidx.compose.ui.graphics.Color
+import it.finanze.app.ui.components.TxKind
 import it.finanze.app.ui.theme.MonetaColorScheme
 import it.finanze.app.ui.theme.MonetaColors
+import it.finanze.app.ui.theme.colors
 import it.finanze.app.ui.theme.contrastRatio
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
@@ -52,6 +54,24 @@ class ThemeTest {
         assertEquals(Color(0xFF7C4DFF), cs.primary)
         assertEquals(Color(0xFFC6F432), cs.secondary)
         assertEquals(Color(0xFF0F0D14), cs.background)
+    }
+
+    @Test
+    fun coloriPerTipoContrasto() {
+        TxKind.entries.forEach {
+            val c = it.colors()
+            assertContrasto(c.onFill, c.fill, 4.5, "onFill/fill $it")
+            assertContrasto(c.text, cs.background, 4.5, "text/background $it")
+        }
+    }
+
+    @Test
+    fun coloriPerTipoValori() {
+        assertEquals(Color(0xFFD93A3F), TxKind.EXPENSE.colors().fill)
+        assertEquals(Color(0xFFC6F432), TxKind.INCOME.colors().fill)
+        assertEquals(Color(0xFF7C4DFF), TxKind.TRANSFER.colors().fill)
+        assertEquals(Color(0xFFFF7A7A), TxKind.EXPENSE.colors().text)
+        assertEquals(Color(0xFFA98BFF), TxKind.TRANSFER.colors().text)
     }
 
     @Test

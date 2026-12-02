@@ -45,6 +45,7 @@ import it.finanze.app.ui.theme.LocalReducedMotion
 import it.finanze.app.ui.theme.MonetaColors
 import it.finanze.app.ui.theme.MonetaMotion
 import it.finanze.app.ui.theme.MonetaTheme
+import it.finanze.app.ui.theme.colors
 
 /**
  * Importo della tessera: uscite con il meno tipografico, entrate con "+", trasferimenti senza segno;
@@ -151,8 +152,7 @@ fun QuickTile(
             style = if (variabile) MaterialTheme.typography.bodyMedium else AmountStyle.copy(fontSize = 19.sp),
             color = when {
                 variabile -> MaterialTheme.colorScheme.onSurfaceVariant
-                entry.type == TxKind.INCOME.code -> MaterialTheme.colorScheme.secondary
-                else -> MaterialTheme.colorScheme.onSurface
+                else -> TxKind.entries.firstOrNull { it.code == entry.type }?.colors()?.text ?: MaterialTheme.colorScheme.onSurface
             },
             maxLines = 1,
         )

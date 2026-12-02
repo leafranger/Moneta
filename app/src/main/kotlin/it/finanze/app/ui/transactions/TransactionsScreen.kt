@@ -44,6 +44,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -52,10 +53,12 @@ import it.finanze.app.domain.TxFilter
 import it.finanze.app.domain.TxRow
 import it.finanze.app.ui.components.EmptyState
 import it.finanze.app.ui.components.MonetaChip
+import it.finanze.app.ui.components.TxKind
 import it.finanze.app.ui.components.vector
 import it.finanze.app.ui.formatTime
 import it.finanze.app.ui.theme.AmountStyle
 import it.finanze.app.ui.theme.MonetaColors
+import it.finanze.app.ui.theme.colors
 import kotlinx.coroutines.delay
 
 private val FILTRI = listOf(
@@ -155,6 +158,11 @@ fun TransactionsScreen(vm: TransactionsViewModel, modifier: Modifier = Modifier)
     }
 }
 
+/** Colore dell'importo: quello del tipo del movimento, il colore del testo se il tipo è sconosciuto. */
+@Composable
+private fun amountColor(row: TxRow): Color =
+    TxKind.entries.firstOrNull { it.code == row.tx.type }?.colors()?.text ?: MaterialTheme.colorScheme.onSurface
+
 @Composable
 private fun TxRowItem(row: TxRow, onClick: () -> Unit) {
     val cs = MaterialTheme.colorScheme
@@ -182,7 +190,7 @@ private fun TxRowItem(row: TxRow, onClick: () -> Unit) {
             Text(
                 row.amountText,
                 style = AmountStyle.copy(fontSize = 16.sp),
-                color = if (row.positive) cs.secondary else cs.onSurface,
+                color = amountColor(row),
             )
             StatusLabel(row.status)
         }
@@ -214,7 +222,7 @@ private fun DetailSheet(row: TxRow, onDismiss: () -> Unit, onDelete: () -> Unit)
             Text(
                 row.amountText,
                 style = AmountStyle.copy(fontSize = 28.sp),
-                color = if (row.positive) cs.secondary else cs.onSurface,
+                color = amountColor(row),
             )
             Text(formatTime(row.tx.time, row.tx.utcOffset), style = MaterialTheme.typography.bodyMedium, color = cs.onSurfaceVariant)
             if (row.subtitle.isNotBlank()) Text(row.subtitle, style = MaterialTheme.typography.bodyLarge)

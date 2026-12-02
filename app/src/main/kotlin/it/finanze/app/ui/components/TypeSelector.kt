@@ -37,6 +37,7 @@ import androidx.compose.ui.unit.dp
 import it.finanze.app.ui.theme.LocalReducedMotion
 import it.finanze.app.ui.theme.MonetaMotion
 import it.finanze.app.ui.theme.MonetaTheme
+import it.finanze.app.ui.theme.colors
 import kotlin.math.abs
 
 /** Tipo di transazione nel selettore; [code] è il tipo di ezBookkeeping. */
@@ -91,6 +92,11 @@ fun TypeSelector(selected: TxKind, onSelect: (TxKind) -> Unit, modifier: Modifie
             animationSpec = if (ridotte) snap() else MonetaMotion.spring(),
             label = "indicatore tipo",
         )
+        val riempimento by animateColorAsState(
+            targetValue = selected.colors().fill,
+            animationSpec = if (ridotte) snap() else tween(400),
+            label = "colore indicatore",
+        )
         Box(Modifier.matchParentSize()) {
             Box(
                 Modifier
@@ -98,14 +104,14 @@ fun TypeSelector(selected: TxKind, onSelect: (TxKind) -> Unit, modifier: Modifie
                     .width(larghezza)
                     .fillMaxHeight()
                     .clip(CircleShape)
-                    .background(MaterialTheme.colorScheme.primary),
+                    .background(riempimento),
             )
         }
         Row(Modifier.fillMaxWidth().selectableGroup()) {
             TxKind.entries.forEach { tipo ->
                 val scelto = tipo == selected
                 val colore by animateColorAsState(
-                    targetValue = if (scelto) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurfaceVariant,
+                    targetValue = if (scelto) tipo.colors().onFill else MaterialTheme.colorScheme.onSurfaceVariant,
                     animationSpec = tween(MonetaMotion.Fast),
                     label = "testo tipo",
                 )

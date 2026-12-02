@@ -3,6 +3,7 @@ package it.finanze.app.ui.theme
 import androidx.compose.material3.ColorScheme
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.ui.graphics.Color
+import it.finanze.app.ui.components.TxKind
 import kotlin.math.pow
 
 /** Palette scura di Moneta (spec §6.1). Nessun colore dinamico. */
@@ -44,7 +45,7 @@ val MonetaColorScheme: ColorScheme = darkColorScheme(
     scrim = Color(0xFF000000),
 )
 
-/** Colori fuori dai ruoli Material (spec §6.1). Le uscite non sono mai rosse. */
+/** Colori fuori dai ruoli Material (spec §6.1). */
 object MonetaColors {
     val Accent = Color(0xFFA98BFF)
     val Waiting = Color(0xFFF5B83D)
@@ -61,6 +62,16 @@ object MonetaColors {
         Color(0xFFE24D8B),
     )
     val Other = Color(0xFF6B6680)
+}
+
+/** Colori di un tipo di movimento: pieno, testo sul pieno, testo dell'importo sullo sfondo, alone. */
+data class KindColors(val fill: Color, val onFill: Color, val text: Color, val glow: Color)
+
+/** Uscita rossa, entrata lime, trasferimento viola (spec §14.1). */
+fun TxKind.colors(): KindColors = when (this) {
+    TxKind.EXPENSE -> KindColors(Color(0xFFD93A3F), Color(0xFFFFFFFF), Color(0xFFFF7A7A), Color(0x47D93A3F))
+    TxKind.INCOME -> KindColors(Color(0xFFC6F432), Color(0xFF0E0F0C), Color(0xFFC6F432), Color(0x33C6F432))
+    TxKind.TRANSFER -> KindColors(Color(0xFF7C4DFF), Color(0xFFFFFFFF), Color(0xFFA98BFF), Color(0x4D7C4DFF))
 }
 
 private fun luminanza(c: Color): Double {
