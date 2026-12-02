@@ -2,7 +2,6 @@ package it.finanze.app.ui.amount
 
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -61,10 +60,6 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.drawBehind
-import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.graphics.Brush
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalFocusManager
@@ -83,20 +78,17 @@ import it.finanze.app.ui.components.Keypad
 import it.finanze.app.ui.components.MonetaTopBar
 import it.finanze.app.ui.components.TopBarNav
 import it.finanze.app.ui.components.TxKind
+import it.finanze.app.ui.components.TypeGlow
 import it.finanze.app.ui.components.TypeSelector
+import it.finanze.app.ui.components.animatedKindColors
 import it.finanze.app.ui.components.badge
 import it.finanze.app.ui.components.noKindSwipe
 import it.finanze.app.ui.components.swipeToChangeKind
 import it.finanze.app.ui.components.vector
-import it.finanze.app.ui.theme.LocalReducedMotion
 import it.finanze.app.ui.theme.MonetaColors
 import it.finanze.app.ui.theme.MonetaMotion
-import it.finanze.app.ui.theme.colors
 import java.text.Normalizer
 import kotlinx.coroutines.launch
-
-/** Durata del passaggio di colore fra i tipi (spec §14.2). */
-private const val CAMBIO_TIPO_MS = 400
 
 /** Segno davanti all'importo: − uscita, + entrata, ⇄ trasferimento. */
 private fun segno(kind: TxKind): String = when (kind) {
@@ -127,12 +119,9 @@ fun AmountScreen(
     // Il selettore aperto dai Dettagli, chiudendosi, li riapre
     var riapriDettagli by rememberSaveable { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
-    val ridotte = LocalReducedMotion.current
-    val passaggio = tween<Color>(if (ridotte) MonetaMotion.Fast else CAMBIO_TIPO_MS)
-    val colori = ui.kind.colors()
-    val alone by animateColorAsState(colori.glow, passaggio, label = "alone tipo")
-    val pieno by animateColorAsState(colori.fill, passaggio, label = "colore tipo")
-    val suPieno by animateColorAsState(colori.onFill, passaggio, label = "testo su colore tipo")
+    val colori = animatedKindColors(ui.kind)
+    val pieno = colori.fill
+    val suPieno = colori.onFill
 
     fun apriSelettore(daiDettagli: Boolean) {
         riapriDettagli = daiDettagli
@@ -147,21 +136,7 @@ fun AmountScreen(
 
     Box(modifier.fillMaxSize()) {
         Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
-            // Alone radiale del colore del tipo, in alto
-            Box(
-                Modifier
-                    .fillMaxWidth()
-                    .height(320.dp)
-                    .drawBehind {
-                        drawRect(
-                            Brush.radialGradient(
-                                listOf(alone, Color.Transparent),
-                                center = Offset(size.width / 2, 0f),
-                                radius = size.width * 0.85f,
-                            ),
-                        )
-                    },
-            )
+            TypeGlow(colori.glow)
             Column(Modifier.fillMaxSize().swipeToChangeKind(ui.kind, vm::selectKind).navigationBarsPadding()) {
                 MonetaTopBar("Nuovo movimento", TopBarNav.CLOSE, onClose)
                 Column(
@@ -201,35 +176,35 @@ fun AmountScreen(
                             conto = ui.accountName ?: "Conto",
                             onClick = { dettagli = true },
                         )
-                }
+                    }
 
-                Spacer(Modifier.weight(1f))
-                Keypad(onKey = vm::key, onBackspace = vm::backspace)
-                // Senza categoria Salva apre il selettore invece di restare spento
-                val manca = !ui.missingData && ui.categoryId == null && choices.tree.isNotEmpty()
-                Button(
-                    onClick = {
-                        if (ui.categoryId == null) {
-                            apriSelettore(daiDettagli = false)
-                        } else {
-                            val messaggio = saveMessage(ui)
-                            scope.launch { vm.save()?.let { onSaved(it, messaggio) } }
-                        }
-                    },
-                    enabled = ui.canSave || manca,
-                    shape = RoundedCornerShape(18.dp),
-                    colors = ButtonDefaults.buttonColors(
-                        containerColor = pieno,
-                        contentColor = suPieno,
-                        disabledContainerColor = pieno.copy(alpha = 0.32f),
-                        disabledContentColor = suPieno.copy(alpha = 0.6f),
-                    ),
-                    modifier = Modifier.fillMaxWidth().padding(bottom = 12.dp).height(56.dp),
-                ) {
-                    Icon(Icons.Rounded.Check, contentDescription = null)
-                    Spacer(Modifier.width(6.dp))
-                    Text("Salva", fontWeight = FontWeight.SemiBold, fontSize = 15.sp)
-                }
+                    Spacer(Modifier.weight(1f))
+                    Keypad(onKey = vm::key, onBackspace = vm::backspace)
+                    // Senza categoria Salva apre il selettore invece di restare spento
+                    val manca = !ui.missingData && ui.categoryId == null && choices.tree.isNotEmpty()
+                    Button(
+                        onClick = {
+                            if (ui.categoryId == null) {
+                                apriSelettore(daiDettagli = false)
+                            } else {
+                                val messaggio = saveMessage(ui)
+                                scope.launch { vm.save()?.let { onSaved(it, messaggio) } }
+                            }
+                        },
+                        enabled = ui.canSave || manca,
+                        shape = RoundedCornerShape(18.dp),
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = pieno,
+                            contentColor = suPieno,
+                            disabledContainerColor = pieno.copy(alpha = 0.32f),
+                            disabledContentColor = suPieno.copy(alpha = 0.6f),
+                        ),
+                        modifier = Modifier.fillMaxWidth().padding(bottom = 12.dp).height(56.dp),
+                    ) {
+                        Icon(Icons.Rounded.Check, contentDescription = null)
+                        Spacer(Modifier.width(6.dp))
+                        Text("Salva", fontWeight = FontWeight.SemiBold, fontSize = 15.sp)
+                    }
                 }
             }
         }

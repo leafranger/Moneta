@@ -26,6 +26,7 @@ import androidx.compose.material.icons.rounded.Mic
 import androidx.compose.material.icons.rounded.PhotoCamera
 import androidx.compose.material.icons.rounded.Repeat
 import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.FilledIconButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButtonDefaults
@@ -57,9 +58,12 @@ import it.finanze.app.ui.components.QuickTile
 import it.finanze.app.ui.components.SaveSnackbar
 import it.finanze.app.ui.components.SaveSnackbarState
 import it.finanze.app.ui.components.TxKind
+import it.finanze.app.ui.components.TypeGlow
 import it.finanze.app.ui.components.TypeSelector
+import it.finanze.app.ui.components.animatedKindColors
 import it.finanze.app.ui.components.swipeToChangeKind
 import it.finanze.app.ui.formatCents
+import it.finanze.app.ui.theme.KindColors
 import kotlinx.coroutines.delay
 
 private const val AGGIORNA_OROLOGIO_MS = 30_000L
@@ -86,6 +90,7 @@ fun InsertScreen(
     val salvataggi = remember { mutableStateMapOf<String, Int>() }
     val tipo by rememberUpdatedState(ui.kind)
     val apriImporto by rememberUpdatedState(onOpenAmount)
+    val colori = animatedKindColors(ui.kind)
 
     LaunchedEffect(vm) {
         vm.events.collect { e ->
@@ -107,6 +112,7 @@ fun InsertScreen(
 
     Surface(modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
         Box(Modifier.fillMaxSize()) {
+            TypeGlow(colori.glow)
             Column(Modifier.fillMaxSize().swipeToChangeKind(ui.kind, vm::selectKind)) {
                 RigaStato(offline, ui.pending, onOpenMenu)
                 Column(
@@ -136,11 +142,12 @@ fun InsertScreen(
                                 onLongPress = { apriImporto(it, ui.kind) },
                             )
                         }
-                }
-                BarraInBasso(
-                    onImporto = { onOpenAmount(null, ui.kind) },
-                    onInArrivo = onOpenComingSoon,
-                )
+                    }
+                    BarraInBasso(
+                        onImporto = { onOpenAmount(null, ui.kind) },
+                        colori = colori,
+                        onInArrivo = onOpenComingSoon,
+                    )
                 }
             }
             SaveSnackbar(
@@ -227,7 +234,7 @@ private fun Abituali(
 }
 
 @Composable
-private fun BarraInBasso(onImporto: () -> Unit, onInArrivo: () -> Unit) {
+private fun BarraInBasso(onImporto: () -> Unit, colori: KindColors, onInArrivo: () -> Unit) {
     Row(
         Modifier.fillMaxWidth().padding(bottom = 12.dp),
         horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -236,6 +243,7 @@ private fun BarraInBasso(onImporto: () -> Unit, onInArrivo: () -> Unit) {
         Button(
             onClick = onImporto,
             shape = RoundedCornerShape(18.dp),
+            colors = ButtonDefaults.buttonColors(containerColor = colori.fill, contentColor = colori.onFill),
             modifier = Modifier.weight(1f).height(56.dp),
         ) {
             Icon(Icons.Rounded.Add, contentDescription = null)
