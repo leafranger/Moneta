@@ -46,8 +46,8 @@ fun buildTree(categories: List<CategoryEntity>, categoryType: Int): List<Categor
 }
 
 /**
- * Le ultime categorie distinte usate per il tipo di movimento, dalla più recente; si saltano
- * quelle nascoste o sconosciute.
+ * Le ultime sottocategorie distinte usate per il tipo di movimento, dalla più recente; si saltano
+ * le principali (non si scelgono) e quelle nascoste o sconosciute.
  */
 fun recentCategories(
     history: List<TransactionEntity>,
@@ -55,7 +55,7 @@ fun recentCategories(
     txType: Int,
     limit: Int = 3,
 ): List<CategoryEntity> {
-    val perId = categories.filter { !it.hidden && it.type == categoryTypeFor(txType) }.associateBy { it.id }
+    val perId = categories.filter { !it.hidden && it.parentId != "0" && it.type == categoryTypeFor(txType) }.associateBy { it.id }
     return history.filter { it.type == txType }
         .sortedByDescending { it.time }
         .map { it.categoryId }

@@ -86,6 +86,7 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import it.finanze.app.data.local.CategoryEntity
+import it.finanze.app.domain.CategoryNode
 import it.finanze.app.domain.EzbIcons
 import it.finanze.app.domain.IconKey2
 
@@ -98,6 +99,10 @@ private val ColoreNeutro = Color(0xFF6B6680)
  */
 fun CategoryEntity.badge(): Pair<ImageVector, Color> =
     EzbIcons.key(icon, name).vector() to (EzbIcons.color(color)?.let { Color(it) } ?: ColoreNeutro)
+
+/** Icona e colore di un nodo del selettore (già ereditati dalla principale); null = categoria non scelta. */
+fun CategoryNode?.badge(): Pair<ImageVector, Color> =
+    (this?.icon ?: IconKey2.OTHER).vector() to (this?.color?.let { Color(it) } ?: ColoreNeutro)
 
 /** Quadrato arrotondato nel colore della categoria con l'icona bianca. */
 @Composable

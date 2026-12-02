@@ -14,11 +14,16 @@ import it.finanze.app.data.local.NewTransaction
 import it.finanze.app.data.local.TagEntity
 import it.finanze.app.data.local.TransactionEntity
 import it.finanze.app.domain.AmountInput
+import it.finanze.app.domain.CategoryNode
 import it.finanze.app.domain.IconKey
+import it.finanze.app.domain.Items
 import it.finanze.app.domain.Places
 import it.finanze.app.domain.QuickEntry
+import it.finanze.app.domain.buildTree
 import it.finanze.app.domain.categoryTypeFor
 import it.finanze.app.domain.iconFor
+import it.finanze.app.domain.recentCategories
+import it.finanze.app.domain.recentNodes
 import it.finanze.app.ui.components.TxKind
 import it.finanze.app.ui.formatCents
 import java.time.Instant
@@ -41,42 +46,54 @@ import kotlinx.coroutines.launch
 data class PlaceChip(val id: String, val name: String, val icon: IconKey)
 
 /**
- * Stato di "+ Importo". [selectedPlaceId] è il chip scelto fra [places]; [time] in secondi epoch,
- * null = adesso. [missingData] è vero se nel database mancano i conti o le categorie.
+ * Stato di "+ Importo". [selectedPlaceId] è il chip scelto fra [places] ([placeName] il suo nome,
+ * [placeUses] le volte che è stato usato negli ultimi 90 giorni); [time] in secondi epoch, null =
+ * adesso, oppure ieri alla stessa ora se [yesterday]. [item] è il "Cosa", [note] la nota dei Dettagli:
+ * insieme fanno la descrizione. [category] è la categoria scelta come nodo dell'albero (icona e
+ * colore), [categoryParentName] la sua principale. [missingData] è vero se nel database mancano
+ * i conti o le categorie.
  */
 data class AmountUi(
     val kind: TxKind,
     val input: AmountInput,
     val places: List<PlaceChip>,
     val selectedPlaceId: String?,
+    val placeName: String?,
+    val placeUses: Int,
+    val item: String,
+    val itemSuggestions: List<String>,
+    val note: String,
     val categoryId: String?,
     val categoryName: String?,
+    val category: CategoryNode?,
+    val categoryParentName: String?,
     val accountId: String?,
     val accountName: String?,
     val destinationAccountId: String?,
     val time: Long?,
-    val comment: String,
+    val yesterday: Boolean,
     val canSave: Boolean,
     val missingData: Boolean,
 )
 
-/** Voce selezionabile nei Dettagli (conto o categoria). */
+/** Voce selezionabile nei Dettagli (un conto). */
 data class Option(val id: String, val name: String)
 
-/** Categoria padre con le sue figlie: si scelgono solo le figlie. */
-data class CategoryGroup(val name: String, val children: List<Option>)
-
-/** Elenchi per i Dettagli (del tipo scelto) e per la ricerca "Altro…" fra i negozi. */
+/**
+ * Elenchi per i Dettagli, per il selettore di categoria (albero e recenti del tipo scelto) e per
+ * la ricerca fra i negozi.
+ */
 data class AmountChoices(
     val accounts: List<Option> = emptyList(),
-    val categories: List<CategoryGroup> = emptyList(),
+    val tree: List<CategoryNode> = emptyList(),
+    val recent: List<CategoryNode> = emptyList(),
     val places: List<PlaceChip> = emptyList(),
 )
 
-/** Testo della conferma dopo il salvataggio, come in Inserisci: "Caffè · 2,50 €". */
-fun saveMessage(ui: AmountUi): String = "${ui.categoryName.orEmpty()} · ${formatCents(ui.input.cents)}"
+/** Testo della conferma dopo il salvataggio: l'articolo, se c'è, altrimenti la categoria ("Caffè · 2,50 €"). */
+fun saveMessage(ui: AmountUi): String =
+    "${ui.item.trim().ifEmpty { ui.categoryName.orEmpty() }} · ${formatCents(ui.input.cents)}"
 
-private const val MAX_COMMENTO = 255
 private const val MAX_CHIP = 4
 private const val SEPARATORE_COPPIA = '>'
 private val ORA_MINUTI = DateTimeFormatter.ofPattern("H:mm")
@@ -85,8 +102,9 @@ private fun idCoppia(da: String, a: String) = "$da$SEPARATORE_COPPIA$a"
 
 /**
  * Scelte dell'utente. [luogo] vale solo per le uscite; [altriTag] sono i tag non-luogo di un'abituale.
- * [categoriaScelta] è vero se la categoria l'ha scelta l'utente (Dettagli) o viene da un'abituale:
- * allora resta quando cambia il negozio; altrimenti segue il negozio (o la coppia di conti).
+ * [categoriaScelta] è vero se la categoria l'ha scelta l'utente (selettore) o viene da un'abituale:
+ * allora non la cambia l'articolo, e resta passando a un negozio senza storico; altrimenti segue
+ * articolo e negozio (o la coppia di conti). [ieri] = ieri alla stessa ora del salvataggio.
  */
 private data class Scelte(
     val kind: TxKind,
@@ -96,7 +114,9 @@ private data class Scelte(
     val accountId: String? = null,
     val destinationId: String? = null,
     val time: Long? = null,
-    val comment: String = "",
+    val ieri: Boolean = false,
+    val item: String = "",
+    val note: String = "",
     val altriTag: List<String> = emptyList(),
     val categoriaScelta: Boolean = false,
 )
@@ -130,14 +150,49 @@ private class Dati(
     fun categoria(id: String?, kind: TxKind): CategoryEntity? =
         id?.let { categoriaPerId[it] }?.takeIf { it.parentId != "0" && !it.hidden && it.type == categoryTypeFor(kind.code) }
 
-    fun gruppi(kind: TxKind): List<CategoryGroup> = categorie
-        .filter { categoria(it.id, kind) != null }
-        .groupBy { it.parentId }
-        .entries
-        .sortedBy { categoriaPerId[it.key]?.displayOrder ?: Int.MAX_VALUE }
-        .map { (padre, figlie) ->
-            CategoryGroup(categoriaPerId[padre]?.name ?: "Altre", figlie.sortedBy { it.displayOrder }.map { Option(it.id, it.name) })
+    private val alberi = mutableMapOf<TxKind, List<CategoryNode>>()
+    private val recenti = mutableMapOf<TxKind, List<CategoryNode>>()
+    private val delTipo = mutableMapOf<TxKind, List<TransactionEntity>>()
+    private val articoli = mutableMapOf<Pair<TxKind, String?>, List<String>>()
+
+    /** Categorie del tipo [kind] per il selettore. */
+    fun albero(kind: TxKind): List<CategoryNode> =
+        alberi.getOrPut(kind) { buildTree(categorie, categoryTypeFor(kind.code)) }
+
+    fun recenti(kind: TxKind): List<CategoryNode> =
+        recenti.getOrPut(kind) { recentNodes(recentCategories(storico, categorie, kind.code), albero(kind)) }
+
+    /** La categoria [id] come nodo dell'albero, con il nome della sua principale. */
+    fun nodo(id: String?, kind: TxKind): Pair<CategoryNode, String>? = albero(kind).firstNotNullOfOrNull { p ->
+        p.children.firstOrNull { it.id == id }?.let { it to p.name }
+    }
+
+    private fun storicoDelTipo(kind: TxKind) = delTipo.getOrPut(kind) { storico.filter { it.type == kind.code } }
+
+    /** "Cosa" più frequenti nel negozio [luogo] (o fra tutti i movimenti del tipo, senza negozio). */
+    fun articoli(kind: TxKind, luogo: String?): List<String> = articoli.getOrPut(kind to luogo) {
+        Items.suggest(storicoDelTipo(kind), luogo, idLuoghi, adesso, MAX_CHIP)
+    }
+
+    /** Volte che il negozio [luogo] è stato usato negli ultimi 90 giorni. */
+    fun usiLuogo(luogo: String?): Int =
+        if (luogo == null) 0 else storico.count { Places.placeOf(it, idLuoghi) == luogo }
+
+    /**
+     * Categoria dallo storico per le scelte [s]: articolo nel negozio, poi articolo ovunque, poi
+     * negozio (uscite) o coppia di conti (trasferimenti); null se lo storico non dice nulla.
+     */
+    fun categoriaDedotta(s: Scelte): String? {
+        val luogo = s.luogo.takeIf { s.kind == TxKind.EXPENSE }
+        Items.categoryFor(storicoDelTipo(s.kind), s.item, luogo, idLuoghi)
+            ?.takeIf { categoria(it, s.kind) != null }
+            ?.let { return it }
+        return when (s.kind) {
+            TxKind.EXPENSE -> luogo?.let(::categoriaDelLuogo)
+            TxKind.INCOME -> null
+            TxKind.TRANSFER -> if (s.accountId != null && s.destinationId != null) categoriaDellaCoppia(s.accountId, s.destinationId) else null
         }
+    }
 
     fun luoghi(): List<PlaceChip> = idLuoghi.mapNotNull(::chipLuogo)
 
@@ -200,22 +255,22 @@ private class Dati(
             )
             .map { it.key }
 
-    /** Valori iniziali per il tipo di [s]: primo chip suggerito con la sua categoria (e i conti, nei trasferimenti). */
+    /**
+     * Valori iniziali per il tipo di [s]: primo chip suggerito (e i conti, nei trasferimenti), con la
+     * categoria dedotta da articolo e negozio (nelle entrate, in mancanza, quella del chip).
+     */
     fun predefinite(s: Scelte): Scelte {
         val primo = suggeriti(s.kind).firstOrNull()?.id
-        return when (s.kind) {
-            TxKind.EXPENSE -> s.copy(luogo = primo, categoryId = primo?.let(::categoriaDelLuogo), destinationId = null)
-            TxKind.INCOME -> s.copy(luogo = null, categoryId = primo, destinationId = null)
+        val base = when (s.kind) {
+            TxKind.EXPENSE -> s.copy(luogo = primo, destinationId = null)
+            TxKind.INCOME -> s.copy(luogo = null, destinationId = null)
             TxKind.TRANSFER -> {
                 val c = coppia(primo)
-                s.copy(
-                    luogo = null,
-                    accountId = c?.first ?: s.accountId,
-                    destinationId = c?.second,
-                    categoryId = c?.let { categoriaDellaCoppia(it.first, it.second) },
-                )
+                s.copy(luogo = null, accountId = c?.first ?: s.accountId, destinationId = c?.second)
             }
         }
+        val dedotta = categoriaDedotta(base) ?: primo.takeIf { s.kind == TxKind.INCOME }
+        return base.copy(categoryId = dedotta, categoriaScelta = false)
     }
 
     /** Scelte iniziali da un'abituale: tipo, negozio, categoria e conti; l'importo resta da digitare. */
@@ -257,7 +312,7 @@ class AmountViewModel(
         .stateIn(viewModelScope, SharingStarted.Eagerly, risolvi(null, scelte.value))
 
     val choices: StateFlow<AmountChoices> = combine(dati, scelte) { d, s ->
-        if (d == null) AmountChoices() else AmountChoices(d.contiUsabili, d.gruppi(s.kind), d.luoghi())
+        if (d == null) AmountChoices() else AmountChoices(d.contiUsabili, d.albero(s.kind), d.recenti(s.kind), d.luoghi())
     }.stateIn(viewModelScope, SharingStarted.Eagerly, AmountChoices())
 
     init {
@@ -288,8 +343,12 @@ class AmountViewModel(
         )
         // Ciò che è stato digitato nel frattempo resta
         scelte.update { s ->
-            val base = if (prefill != null) d.daAbituale(prefill, s.kind) else d.predefinite(Scelte(s.kind, accountId = d.contoPredefinito()))
-            base.copy(input = s.input, time = s.time, comment = s.comment)
+            val base = if (prefill != null) {
+                d.daAbituale(prefill, s.kind).copy(item = s.item)
+            } else {
+                d.predefinite(Scelte(s.kind, accountId = d.contoPredefinito(), item = s.item))
+            }
+            base.copy(input = s.input, time = s.time, ieri = s.ieri, note = s.note)
         }
         dati.value = d
     }
@@ -311,18 +370,28 @@ class AmountViewModel(
             listOfNotNull(d.chip(s.kind, scelto)) + suggeriti
         }
         val destinazioneOk = s.kind != TxKind.TRANSFER || (arrivo != null && arrivo != conto)
+        val chipScelto = chip.firstOrNull { it.id == scelto }
+        val nodo = d?.nodo(categoria?.id, s.kind)
+        val luogo = s.luogo.takeIf { s.kind == TxKind.EXPENSE }
         return AmountUi(
             kind = s.kind,
             input = s.input,
             places = chip,
-            selectedPlaceId = scelto?.takeIf { id -> chip.any { it.id == id } },
+            selectedPlaceId = chipScelto?.id,
+            placeName = chipScelto?.name,
+            placeUses = d?.usiLuogo(luogo) ?: 0,
+            item = s.item,
+            itemSuggestions = d?.articoli(s.kind, luogo).orEmpty(),
+            note = s.note,
             categoryId = categoria?.id,
             categoryName = categoria?.name,
+            category = nodo?.first,
+            categoryParentName = nodo?.second,
             accountId = conto,
             accountName = d?.nomeConto(conto),
             destinationAccountId = arrivo,
             time = s.time,
-            comment = s.comment,
+            yesterday = s.ieri,
             canSave = d != null && !d.vuoto && !s.input.isZero && categoria != null && conto != null && destinazioneOk,
             missingData = d?.vuoto == true,
         )
@@ -332,35 +401,53 @@ class AmountViewModel(
 
     fun backspace() = scelte.update { it.copy(input = it.input.backspace()) }
 
-    /** Cambia tipo: importo, data e descrizione restano; chip, categoria e conti ripartono dai suggerimenti. */
+    /** Cambia tipo: importo, data, articolo e nota restano; chip, categoria e conti ripartono dai suggerimenti. */
     fun selectKind(k: TxKind) {
         val d = dati.value
         scelte.update { s ->
             if (s.kind == k) return@update s
-            val nuovo = Scelte(k, input = s.input, time = s.time, comment = s.comment, accountId = d?.contoPredefinito())
+            val nuovo = Scelte(
+                k, input = s.input, time = s.time, ieri = s.ieri, item = s.item, note = s.note,
+                accountId = d?.contoPredefinito(),
+            )
             d?.predefinite(nuovo) ?: nuovo
         }
     }
 
     /**
-     * Tocco su un chip. Uscita: sceglie il negozio e la sua ultima categoria (un secondo tocco lo toglie);
-     * Entrata: sceglie la categoria; Trasferimento: sceglie i due conti e la categoria della coppia.
-     * Senza storico (o togliendo il negozio) la categoria si azzera, salvo quella scelta dall'utente.
+     * Tocco su un chip. Uscita: sceglie il negozio (un secondo tocco lo toglie); Entrata: sceglie la
+     * categoria; Trasferimento: sceglie i due conti. La categoria segue articolo e negozio (o la coppia);
+     * senza storico si azzera, salvo quella scelta dall'utente.
      */
     fun selectPlace(id: String) {
         val d = dati.value ?: return
         scelte.update { s ->
             when (s.kind) {
-                TxKind.EXPENSE ->
-                    if (s.luogo == id) s.copy(luogo = null).conCategoria(null)
-                    else s.copy(luogo = id).conCategoria(d.categoriaDelLuogo(id))
+                TxKind.EXPENSE -> s.copy(luogo = if (s.luogo == id) null else id).let { it.conCategoria(d.categoriaDedotta(it)) }
                 TxKind.INCOME -> s.copy(categoryId = id, categoriaScelta = false)
                 TxKind.TRANSFER -> d.coppia(id)?.let { (da, a) ->
-                    s.copy(accountId = da, destinationId = a).conCategoria(d.categoriaDellaCoppia(da, a))
+                    s.copy(accountId = da, destinationId = a).let { it.conCategoria(d.categoriaDedotta(it)) }
                 } ?: s
             }
         }
     }
+
+    /**
+     * Il "Cosa". Se la categoria non l'ha scelta l'utente, la decide lo storico: articolo nel negozio,
+     * articolo, negozio o coppia di conti (nelle entrate, senza riscontri, resta quella che c'è).
+     */
+    fun setItem(testo: String) {
+        val d = dati.value
+        scelte.update { s ->
+            val nuovo = s.copy(item = testo.take(Items.MAX_DESCRIZIONE))
+            if (d == null || nuovo.categoriaScelta) return@update nuovo
+            val dedotta = d.categoriaDedotta(nuovo)
+            if (dedotta == null && s.kind == TxKind.INCOME) nuovo else nuovo.copy(categoryId = dedotta)
+        }
+    }
+
+    /** Nota dei Dettagli: nella descrizione va dopo l'articolo. */
+    fun setNote(testo: String) = scelte.update { it.copy(note = testo.take(Items.MAX_DESCRIZIONE)) }
 
     /** Solo categorie figlie del tipo scelto; le altre sono ignorate. */
     fun setCategory(id: String) {
@@ -368,7 +455,7 @@ class AmountViewModel(
         scelte.update { s -> if (d.categoria(id, s.kind) != null) s.copy(categoryId = id, categoriaScelta = true) else s }
     }
 
-    /** Categoria dallo storico (negozio o coppia); senza, resta solo quella scelta dall'utente. */
+    /** Categoria dallo storico (articolo, negozio o coppia); senza, resta solo quella scelta dall'utente. */
     private fun Scelte.conCategoria(dalloStorico: String?): Scelte = when {
         dalloStorico != null -> copy(categoryId = dalloStorico, categoriaScelta = false)
         categoriaScelta -> this
@@ -380,9 +467,10 @@ class AmountViewModel(
     fun setDestination(id: String) = scelte.update { it.copy(destinationId = id) }
 
     /** Data e ora in secondi epoch; null = adesso (al momento del salvataggio). */
-    fun setTime(epochSeconds: Long?) = scelte.update { it.copy(time = epochSeconds) }
+    fun setTime(epochSeconds: Long?) = scelte.update { it.copy(time = epochSeconds, ieri = false) }
 
-    fun setComment(s: String) = scelte.update { it.copy(comment = s.take(MAX_COMMENTO)) }
+    /** Ieri alla stessa ora: il giorno prima dell'istante del salvataggio. */
+    fun setYesterday() = scelte.update { it.copy(time = null, ieri = true) }
 
     /** Ora usata per "Adesso" e per i selettori di data e ora. */
     fun now(): Long = clock()
@@ -397,7 +485,7 @@ class AmountViewModel(
         val ui = risolvi(d, s)
         if (!ui.canSave || salvato) return null
         salvato = true
-        val quando = s.time ?: clock()
+        val quando = s.time ?: clock().let { if (s.ieri) ieri(it) else it }
         val tag = buildList {
             addAll(s.altriTag)
             if (s.kind == TxKind.EXPENSE) ui.selectedPlaceId?.let(::add)
@@ -410,7 +498,7 @@ class AmountViewModel(
                 destinationAccountId = ui.destinationAccountId.takeIf { s.kind == TxKind.TRANSFER },
                 amountCents = s.input.cents,
                 tagIds = tag.distinct(),
-                comment = s.comment,
+                comment = Items.compose(s.item, s.note),
                 time = quando,
                 utcOffsetMinutes = zone.rules.getOffset(Instant.ofEpochSecond(quando)).totalSeconds / 60,
             ),
@@ -418,6 +506,10 @@ class AmountViewModel(
         if (localId == null) salvato = false
         return localId
     }
+
+    /** Lo stesso orario del giorno prima nel fuso del telefono (anche a cavallo dell'ora legale). */
+    private fun ieri(epochSeconds: Long): Long =
+        Instant.ofEpochSecond(epochSeconds).atZone(zone).minusDays(1).toEpochSecond()
 
     companion object {
         /** Fabbrica per la shell, da passare a viewModel(factory = ...). */

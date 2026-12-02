@@ -47,7 +47,7 @@ private val ColoreNeutro = Color(0xFF6B6680)
 /**
  * Selettore di categoria a tutto schermo: ricerca, recenti, principali espandibili (una aperta
  * alla volta, all'inizio quella della selezione) con le sottocategorie in una griglia a 3 colonne.
- * Il chiamante lo mette sopra la pagina (Overlay della shell).
+ * Il chiamante lo mette sopra la pagina, a tutto schermo.
  */
 @Composable
 fun CategoryPicker(
@@ -58,7 +58,9 @@ fun CategoryPicker(
     onClose: () -> Unit,
 ) {
     var query by rememberSaveable { mutableStateOf("") }
-    var aperta by rememberSaveable { mutableStateOf(tree.firstOrNull { p -> p.children.any { it.id == selectedId } }?.id) }
+    // Segue la selezione anche se l'albero arriva dopo la prima composizione
+    val padreScelto = tree.firstOrNull { p -> p.children.any { it.id == selectedId } }?.id
+    var aperta by rememberSaveable(padreScelto) { mutableStateOf(padreScelto) }
     val cs = MaterialTheme.colorScheme
     val chiave = query.trim().lowercase(Locale.ITALIAN)
 

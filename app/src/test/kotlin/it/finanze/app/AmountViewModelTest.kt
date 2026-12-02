@@ -202,12 +202,12 @@ class AmountViewModelTest {
         val vm = vm()
         vm.attendi { it.places.isNotEmpty() }
         vm.digita("2,50")
-        vm.setComment("x".repeat(300))
+        vm.setNote("x".repeat(300))
         val ui = vm.ui.value
         assertTrue(ui.canSave)
         assertEquals("c1", ui.accountId) // il più usato negli ultimi 90 giorni
         assertEquals("PostePay", ui.accountName)
-        assertEquals(255, ui.comment.length)
+        assertEquals(255, ui.note.length)
         assertEquals("Caffè · 2,50 €", saveMessage(ui))
         val localId = vm.save()!!
         val riga = db.transactionDao().since(adesso).single()
@@ -255,7 +255,7 @@ class AmountViewModelTest {
         db.metadataDao().put(MetaKeys.DEFAULT_ACCOUNT, "c1")
         val vm = vm()
         vm.attendi { it.accountId != null }
-        fun nomi() = vm.choices.value.categories.flatMap { g -> g.children.map { it.name } }
+        fun nomi() = vm.choices.value.tree.flatMap { g -> g.children.map { it.name } }
         assertEquals(listOf("Caffè", "Spesa"), nomi())
         vm.selectKind(TxKind.INCOME)
         vm.attendi { it.kind == TxKind.INCOME }
@@ -404,6 +404,83 @@ class AmountViewModelTest {
         vm.digita("5")
         assertFalse(vm.ui.value.canSave)
         assertNull(vm.save())
+    }
+
+    /** Al bar: "Tè al limone" (categoria Spesa) l'ultima volta, "Caffè" due volte. */
+    private suspend fun storicoArticoli() = storico(
+        tx("a1", 1, 12, "bar").copy(comment = "Caffè"),
+        tx("a2", 2, 12, "bar").copy(comment = "caffè — macchiato"),
+        tx("a3", 3, 11, "bar", cat = "spesa").copy(comment = "Tè al limone"),
+    )
+
+    @Test
+    fun salvaConArticoloENota() = runTest {
+        semina()
+        storicoUscite()
+        val vm = vm()
+        vm.attendi { it.places.isNotEmpty() }
+        vm.digita("3,50")
+        vm.setItem("Tè al limone")
+        vm.setNote("senza zucchero")
+        assertEquals("Tè al limone · 3,50 €", saveMessage(vm.ui.value))
+        vm.save()!!
+        assertEquals("Tè al limone — senza zucchero", db.transactionDao().since(adesso).single().comment)
+    }
+
+    @Test
+    fun articoloSceglieCategoria() = runTest {
+        semina()
+        storicoUscite()
+        storicoArticoli()
+        val vm = vm()
+        val ui = vm.attendi { it.places.isNotEmpty() }
+        assertEquals("caffe", ui.categoryId)
+        assertEquals(listOf("Caffè", "Tè al limone"), ui.itemSuggestions)
+        // Stesso articolo scritto in un altro modo: la categoria dell'ultima volta in quel negozio
+        vm.setItem(" tè al LIMONE")
+        assertEquals("spesa", vm.ui.value.categoryId)
+        assertEquals("Cibo", vm.ui.value.categoryParentName)
+        // Articolo mai visto: torna la categoria del negozio
+        vm.setItem("Cornetto")
+        assertEquals("caffe", vm.ui.value.categoryId)
+        // Cambiando negozio conta ancora l'articolo
+        vm.setItem("Tè al limone")
+        vm.selectPlace("conad")
+        assertEquals("spesa", vm.ui.value.categoryId)
+        assertTrue(vm.ui.value.itemSuggestions.isEmpty())
+    }
+
+    @Test
+    fun categoriaEsplicitaNonSovrascritta() = runTest {
+        semina()
+        storicoUscite()
+        storicoArticoli()
+        val vm = vm()
+        vm.attendi { it.places.isNotEmpty() }
+        vm.setCategory("caffe")
+        vm.setItem("Tè al limone")
+        assertEquals("caffe", vm.ui.value.categoryId)
+        // Anche cambiando tipo e tornando indietro la scelta riparte dai suggerimenti
+        vm.selectKind(TxKind.INCOME)
+        vm.selectKind(TxKind.EXPENSE)
+        assertEquals("spesa", vm.ui.value.categoryId)
+        assertEquals("Tè al limone", vm.ui.value.item)
+    }
+
+    @Test
+    fun ieriStessaOra() = runTest {
+        semina()
+        storicoUscite()
+        val vm = vm()
+        vm.attendi { it.places.isNotEmpty() }
+        vm.digita("4")
+        vm.setYesterday()
+        assertTrue(vm.ui.value.yesterday)
+        assertNull(vm.ui.value.time)
+        vm.save()!!
+        val riga = db.transactionDao().since(adesso - 86_400).first { it.syncStatus == SyncStatus.PENDING }
+        assertEquals(ZonedDateTime.of(2026, 11, 30, 12, 0, 0, 0, roma).toEpochSecond(), riga.time)
+        assertEquals(60, riga.utcOffset)
     }
 
     @Test

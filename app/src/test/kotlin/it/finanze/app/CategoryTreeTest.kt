@@ -67,6 +67,7 @@ class CategoryTreeTest {
             tx("d", 2, "41", 40), // altro tipo di movimento
             tx("e", 3, "21", 5), tx("f", 3, "13", 50), // 13 nascosta
             tx("g", 3, "99", 60), // categoria sconosciuta
+            tx("h", 3, "1", 70), // principale: non occupa un posto fra le recenti
         )
         assertEquals(listOf("11", "12", "21"), recentCategories(storia, categorie, 3).map { it.id })
         assertEquals(listOf("11"), recentCategories(storia, categorie, 3, limit = 1).map { it.id })
