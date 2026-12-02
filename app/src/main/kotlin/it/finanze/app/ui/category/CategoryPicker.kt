@@ -35,12 +35,14 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.ModalBottomSheetProperties
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -55,6 +57,7 @@ import it.finanze.app.ui.components.EmptyState
 import it.finanze.app.ui.components.vector
 import it.finanze.app.ui.theme.LocalReducedMotion
 import it.finanze.app.ui.theme.MonetaMotion
+import kotlinx.coroutines.launch
 
 private const val SLIDE_MS = 250
 
@@ -76,16 +79,30 @@ fun CategoryPickerSheet(
     var parentId by rememberSaveable { mutableStateOf<String?>(null) }
     var query by rememberSaveable { mutableStateOf("") }
     val ridotte = LocalReducedMotion.current
+    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    val scope = rememberCoroutineScope()
     val pagina: PickerPage = parentId?.let { PickerPage.Children(it) } ?: PickerPage.Root
 
-    BackHandler(enabled = pagina is PickerPage.Children) {
-        parentId = (pickerBack(pagina) as? PickerPage.Children)?.parentId
+    // Chiude con l'animazione e solo dopo avvisa il chiamante
+    fun chiudi(dopo: () -> Unit) {
+        scope.launch { sheetState.hide() }.invokeOnCompletion { dopo() }
+    }
+    // Un solo percorso per Indietro (freccia e tasto di sistema): dalle figlie alle principali, da lì chiude
+    fun vaiIndietro() {
+        when (val prima = pickerBack(pagina)) {
+            is PickerPage.Children -> parentId = prima.parentId
+            PickerPage.Root -> parentId = null
+            null -> chiudi(onDismiss)
+        }
     }
 
     ModalBottomSheet(
         onDismissRequest = onDismiss,
-        sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
+        sheetState = sheetState,
+        properties = ModalBottomSheetProperties(shouldDismissOnBackPress = false),
     ) {
+        // Dentro il cassetto: è la sua finestra a ricevere il tasto Indietro
+        BackHandler { vaiIndietro() }
         AnimatedContent(
             targetState = parentId,
             transitionSpec = {
@@ -112,11 +129,11 @@ fun CategoryPickerSheet(
                     query = query,
                     onQuery = { query = it },
                     onOpen = { parentId = it },
-                    onPick = onPick,
-                    onDismiss = onDismiss,
+                    onPick = { id -> chiudi { onPick(id) } },
+                    onDismiss = { chiudi(onDismiss) },
                 )
             } else {
-                PaginaFiglie(padre, selectedId, onBack = { parentId = null }, onPick = onPick)
+                PaginaFiglie(padre, selectedId, onBack = ::vaiIndietro, onPick = { id -> chiudi { onPick(id) } })
             }
         }
     }
