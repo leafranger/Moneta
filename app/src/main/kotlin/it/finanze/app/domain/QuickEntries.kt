@@ -4,6 +4,7 @@ import it.finanze.app.data.local.CategoryEntity
 import it.finanze.app.data.local.TagEntity
 import it.finanze.app.data.local.TemplateEntity
 import it.finanze.app.data.local.TransactionEntity
+import java.security.MessageDigest
 import java.time.ZoneId
 
 /** Tessera "abituale": [amountCents] null = importo variabile (si mostra con "~" e [typicalCents]). */
@@ -30,6 +31,18 @@ object QuickEntries {
     private const val SOGLIA_IMPORTO_FISSO = 0.7
 
     private fun csv(s: String) = s.split(',').filter { it.isNotEmpty() }
+
+    /**
+     * Parte "articolo" della chiave: i primi 12 caratteri esadecimali dello SHA-256 dell'articolo
+     * normalizzato, vuota senza articolo. Le chiavi fissate stanno in un testo separato da virgole:
+     * l'articolo così com'è (es. "Pane, latte") lo spezzerebbe.
+     */
+    fun itemKey(item: String?): String {
+        val n = item?.let(Items::norm).orEmpty()
+        if (n.isEmpty()) return ""
+        val hash = MessageDigest.getInstance("SHA-256").digest(n.toByteArray(Charsets.UTF_8))
+        return hash.joinToString("") { "%02x".format(it) }.take(12)
+    }
 
     private fun mediana(valori: List<Long>): Long {
         val v = valori.sorted()
@@ -115,7 +128,7 @@ object QuickEntries {
                 val ultima = txs.maxByOrNull { it.time }!!
                 Candidata(
                     entry(
-                        "s:${k.categoryId}|${k.place}|${k.source}|${k.destination}|${k.item}",
+                        "s:${k.categoryId}|${k.place}|${k.source}|${k.destination}|${itemKey(k.item)}",
                         k.categoryId, k.source, k.destination.ifEmpty { null }, csv(ultima.tagIds),
                         if (fisso) piuComune else null, if (fisso) null else mediana(importi),
                         Items.itemOf(ultima.comment),

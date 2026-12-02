@@ -81,7 +81,28 @@ class QuickEntriesTest {
         val e = build(tè).single()
         assertEquals("tè al limone", e.label) // come l'ultima scrittura (la più recente, 1 giorno fa)
         assertEquals("tè al limone", e.item)
-        assertEquals("s:caffe|bar|c1||tè al limone", e.key)
+        assertEquals("s:caffe|bar|c1||" + QuickEntries.itemKey("Tè al limone"), e.key)
+    }
+
+    @Test fun chiaveArticoloStabileESenzaSeparatori() {
+        val k = QuickEntries.itemKey("Pane, latte")
+        assertEquals(12, k.length)
+        assertTrue(k.all { it in '0'..'9' || it in 'a'..'f' })
+        assertEquals(k, QuickEntries.itemKey("  pane, LATTE "))
+        assertEquals("", QuickEntries.itemKey(null))
+        assertEquals("", QuickEntries.itemKey(" "))
+        assertFalse(k == QuickEntries.itemKey("Pane"))
+    }
+
+    @Test fun articoloConVirgolaFissatoESenzaTocco() {
+        val pane = (1..3).map { tx("p$it", it, 9, "bar", comment = "Pane, latte") }
+        val chiave = build(pane).single().key
+        assertFalse(chiave.contains(','))
+        // Come le salvano le Impostazioni: testo separato da virgole
+        val fissate = listOf("t:9", chiave).joinToString(",").split(',')
+        val e = build(pane, pinned = fissate, noDirect = fissate.toSet()).single()
+        assertTrue(e.pinned)
+        assertFalse(e.directSave)
     }
 
     @Test fun articoliDiversiNegoziDiversiVociDistinte() {
