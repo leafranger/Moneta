@@ -24,6 +24,7 @@ import androidx.compose.ui.Modifier
 import androidx.core.content.ContextCompat
 import androidx.fragment.app.FragmentActivity
 import androidx.lifecycle.lifecycleScope
+import androidx.lifecycle.withResumed
 import androidx.lifecycle.viewmodel.compose.viewModel
 import it.finanze.app.data.local.FinanzeDatabase
 import it.finanze.app.security.AutoUnlock
@@ -104,8 +105,11 @@ class MainActivity : FragmentActivity() {
                 // All'apertura del blocco parte da sola la richiesta di impronta o PIN (una volta per blocco)
                 LaunchedEffect(lockEpoch) {
                     if (autoUnlock.shouldPrompt(lockEpoch)) {
-                        autoUnlock.onPrompted(lockEpoch)
-                        authenticate()
+                        // Il prompt biometrico richiede l'Activity in primo piano: si aspetta RESUMED
+                        lifecycle.withResumed {
+                            autoUnlock.onPrompted(lockEpoch)
+                            authenticate()
+                        }
                     }
                 }
                 LockScreen(

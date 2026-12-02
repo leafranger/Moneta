@@ -184,4 +184,14 @@ class AppLockTest {
         assertEquals("Bloccata dopo 1 minuto senza uso", lockReason(byInactivity = true, timeoutSeconds = 60))
         assertEquals("Bloccata dopo 5 minuti senza uso", lockReason(byInactivity = true, timeoutSeconds = 300))
     }
+
+    @Test
+    fun lockEpochCresceSoloAlBlocco() {
+        assertEquals(1, lock.lockEpoch.value)
+        lock.unlocked()
+        lock.lock()
+        assertEquals(2, lock.lockEpoch.value)
+        lock.lock()
+        assertEquals(2, lock.lockEpoch.value)
+    }
 }
