@@ -327,3 +327,34 @@ L'icona Impostazioni in alto è sostituita da un **menu laterale** (`ModalNaviga
 ### 14.7 Sblocco
 
 Quando compare la schermata di blocco, la richiesta di impronta/PIN di sistema parte da sola (una volta per ogni blocco; se l'utente la annulla resta il pulsante).
+
+
+## 15. Seconda revisione dopo la prova sul telefono (2026-12-02)
+
+Approvata dall'utente. **Dove contraddice le sezioni precedenti (anche §14), vale questa.**
+
+### 15.1 Inserisci con il tipo a colori
+
+La schermata Inserisci riceve lo stesso trattamento del tipo di "+ Importo" (§14.2): alone radiale in alto nel colore del tipo, passaggio di colore di 400 ms al cambio di tipo (dissolvenza rapida con animazioni ridotte), pulsante "+ Importo" pieno nel colore del tipo con il testo "su pieno" (§14.1). Le tessere delle abituali e i totali restano come sono. I campi Cosa/Categoria/Luogo **non** vanno in Inserisci.
+
+### 15.2 Barra in alto su ogni pagina
+
+Un componente unico, `MonetaTopBar`: altezza 64 dp; a sinistra un'icona di navigazione (☰ "Menu" nelle pagine principali, ← "Indietro" in Impostazioni, ✕ "Chiudi" in Nuovo movimento); titolo `titleLarge`; a destra azioni facoltative. Titoli: "Inserisci" (a destra lo stato "offline / N in coda" con l'icona nuvola, se c'è), "Movimenti" (a destra la ricerca, come oggi), "Analisi", "Conti", "Impostazioni", "Nuovo movimento". In Analisi e Conti le schede a pillola passano sotto la barra. Senza barra: schermata di blocco e prima configurazione.
+
+### 15.3 Selettore del tipo in "+ Importo"
+
+Sotto la barra "Nuovo movimento", su una riga propria, **centrato** e largo quanto il suo contenuto (non a tutta larghezza): tre segmenti di larghezza uguale, ciascuno largo almeno 96 dp. In Inserisci il selettore resta a tutta larghezza.
+
+### 15.4 Icone di categoria senza riquadro
+
+L'icona di categoria non ha più il quadrato colorato: è l'icona sola, su fondo trasparente, tinta nel colore della categoria. Senza colore ("000000" o assente) → `onSurfaceVariant` (#9C96AB). Un colore con contrasto sotto 3:1 sullo sfondo (#0F0D14) si schiarisce (mescolato verso il bianco) finché arriva a 3:1. Vale ovunque compaia (cella Categoria, Dettagli, selettore). L'icona del negozio nei Dettagli segue la stessa forma (icona sola, `onSurfaceVariant`).
+
+### 15.5 Selettore di categoria a cassetto, in due livelli
+
+Sostituisce il selettore a tutto schermo di §14.4. È un cassetto dal basso (`ModalBottomSheet`, aperto per intero) che si apre dagli stessi punti (cella Categoria, Dettagli, Salva senza categoria).
+
+- **Livello 1 — "Categorie":** intestazione con titolo e ✕; campo di ricerca; "Recenti" (chip orizzontali, scelta diretta); elenco delle categorie principali (icona, nome, numero di sottocategorie, freccia ›). La principale che contiene la scelta attuale è evidenziata.
+- **Livello 2 — sottocategorie:** toccando una principale il contenuto scorre verso sinistra (entra da destra, 250 ms; dissolvenza con animazioni ridotte); intestazione con ← e il nome della principale; elenco delle sottocategorie (icona, nome, ✓ sulla scelta attuale). Toccare una sottocategoria la sceglie e chiude il cassetto.
+- **Indietro:** ← o il tasto Indietro di Android dal livello 2 tornano al livello 1 (il contenuto scorre verso destra); dal livello 1 chiudono il cassetto.
+- **Ricerca:** con testo nel campo, il livello 1 mostra un unico elenco di sottocategorie trovate (nome della sottocategoria o della principale), ciascuna con la principale sotto il nome; tocco = scelta.
+- Il cassetto si apre al livello 1. Le principali nascoste o senza sottocategorie visibili non compaiono (come oggi `CategoryTree`).
