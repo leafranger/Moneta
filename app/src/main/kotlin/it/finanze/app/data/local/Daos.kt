@@ -6,6 +6,7 @@ import androidx.room.OnConflictStrategy
 import androidx.room.Query
 import androidx.room.Transaction
 import androidx.room.Update
+import it.finanze.app.sync.matches
 import kotlinx.coroutines.flow.Flow
 
 // I dati di riferimento (conti, categorie, tag, template) arrivano sempre interi dal server:
@@ -147,17 +148,35 @@ abstract class TransactionDao {
     @Query("SELECT * FROM transactions WHERE remoteId IS NULL AND syncStatus = 'pending'")
     abstract suspend fun unsentWithoutRemote(): List<TransactionEntity>
 
+    @Query("DELETE FROM outbox WHERE entityId = :localId")
+    abstract suspend fun deleteOutboxOf(localId: String)
+
     /**
      * Applica le transazioni scaricate dal server: nuove → inserite; già presenti e `synced` →
      * aggiornate mantenendo il localId; presenti con modifiche locali non inviate → lasciate stare
      * (i conflitti li gestisce la sync in scrittura, fase 2).
+     *
+     * Una spesa del server con id sconosciuto che coincide con una di [unsent] (spese locali mai
+     * confermate dal server, di solito per un invio senza risposta) non si inserisce: quella riga
+     * locale prende i dati del server, resta `synced` con lo stesso localId e esce dalla coda.
+     * Le coppie si fanno in ordine di `time` e poi di `localUpdatedAt`; ogni riga locale si usa una volta.
      */
     @Transaction
-    open suspend fun upsertFromServer(items: List<TransactionEntity>) {
-        for (item in items) {
+    open suspend fun upsertFromServer(items: List<TransactionEntity>, unsent: List<TransactionEntity> = emptyList()) {
+        val free = unsent.sortedWith(compareBy({ it.time }, { it.localUpdatedAt })).toMutableList()
+        for (item in items.sortedBy { it.time }) {
             val existing = byRemoteId(requireNotNull(item.remoteId) { "Transazione dal server senza remoteId" })
             when {
-                existing == null -> insertLocal(item)
+                existing == null -> {
+                    val local = free.firstOrNull { it.matches(item) }
+                    if (local == null) {
+                        insertLocal(item)
+                    } else {
+                        free.remove(local)
+                        save(item.copy(localId = local.localId))
+                        deleteOutboxOf(local.localId)
+                    }
+                }
                 existing.syncStatus == SyncStatus.SYNCED -> save(item.copy(localId = existing.localId))
                 else -> Unit
             }

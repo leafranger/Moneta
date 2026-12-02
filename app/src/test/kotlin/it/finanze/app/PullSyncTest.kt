@@ -3,6 +3,8 @@ package it.finanze.app
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import it.finanze.app.data.local.FinanzeDatabase
+import it.finanze.app.data.local.LocalWriter
+import it.finanze.app.data.local.NewTransaction
 import it.finanze.app.data.local.SyncStatus
 import it.finanze.app.data.local.TransactionEntity
 import it.finanze.app.data.remote.EzbRemoteSource
@@ -25,6 +27,7 @@ import kotlinx.coroutines.runBlocking
 import okhttp3.HttpUrl.Companion.toHttpUrl
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
@@ -111,6 +114,51 @@ class PullSyncTest {
         sync(remote).pull()
         assertEquals(listOf("8"), txLocali())
         assertEquals(2, db.transactionDao().count())
+    }
+
+    private suspend fun salva(time: Long, cents: Long = 120, comment: String = ""): String =
+        LocalWriter(db = { db }, newId = { "L${idSeq++}" }, clock = { now }).save(
+            NewTransaction(
+                type = 3, categoryId = "1", sourceAccountId = "1", destinationAccountId = null, amountCents = cents,
+                tagIds = emptyList(), comment = comment, time = time, utcOffsetMinutes = 0,
+            ),
+        )!!
+
+    private suspend fun righe() = db.transactionDao().observeRecent(1000).first()
+
+    @Test
+    fun collegaLaSpesaInCoda() = runBlocking {
+        val locale = salva(now - 3600)
+        val remote = FakeRemote(transactions = listOf(tx("900")))
+        sync(remote).pull()
+        val r = righe().single()
+        assertEquals(locale, r.localId)
+        assertEquals(SyncStatus.SYNCED, r.syncStatus)
+        assertEquals("900", r.remoteId)
+        assertNull(db.outboxDao().byEntity(locale))
+        assertEquals(0, db.outboxDao().countActive())
+    }
+
+    @Test
+    fun dueCaffeUguali() = runBlocking {
+        val a = salva(now - 3600)
+        val b = salva(now - 3590)
+        val remote = FakeRemote(transactions = listOf(tx("900", now - 3600), tx("901", now - 3590)))
+        sync(remote).pull()
+        val r = righe().associateBy { it.remoteId }
+        assertEquals(2, r.size)
+        assertEquals(a, r.getValue("900").localId)
+        assertEquals(b, r.getValue("901").localId)
+        assertEquals(0, db.outboxDao().countActive())
+    }
+
+    @Test
+    fun nonCollegaSeDiversa() = runBlocking {
+        val locale = salva(now - 3600, cents = 150)
+        sync(FakeRemote(transactions = listOf(tx("900")))).pull()
+        assertEquals(2, righe().size)
+        assertEquals(SyncStatus.PENDING, db.transactionDao().byLocalId(locale)!!.syncStatus)
+        assertEquals(1, db.outboxDao().countActive())
     }
 
     @Test

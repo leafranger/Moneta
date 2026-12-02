@@ -78,7 +78,7 @@ class PullSync(
             db.categoryDao().replaceAll(categories)
             db.tagDao().replaceAll(tags, groups)
             db.templateDao().replaceAll(templates)
-            db.transactionDao().upsertFromServer(transactions)
+            db.transactionDao().upsertFromServer(transactions, db.transactionDao().unsentWithoutRemote())
             val gone = db.transactionDao().syncedRemoteIdsBetween(start, end).filterNot { it in downloaded }
             gone.chunked(500).forEach { db.transactionDao().deleteSyncedByRemoteIds(it) }
             db.metadataDao().put(KEY_LAST_PULL, now.toString())
