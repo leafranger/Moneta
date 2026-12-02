@@ -45,6 +45,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -87,6 +88,7 @@ import it.finanze.app.ui.theme.MonetaMotion
 import it.finanze.app.ui.transactions.TransactionsScreen
 import it.finanze.app.ui.transactions.TransactionsViewModel
 import kotlin.math.abs
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.launch
 
@@ -175,6 +177,15 @@ private fun Shell(
     val versionePrefs by container.prefs.changes.collectAsState()
     val secondiAnnulla = remember(versionePrefs) { container.prefs.undoSeconds }
     val conferma = remember(secondiAnnulla) { stato.snackbar(secondiAnnulla) }
+
+    // Finita la finestra di "Annulla" senza annullare, la spesa può partire: la push tiene ferme le righe più giovani.
+    // Se si annulla (o arriva un'altra conferma) l'effetto riparte con un'altra chiave e questo invio non c'è.
+    val inAttesa = conferma.current
+    LaunchedEffect(inAttesa?.id) {
+        if (inAttesa == null) return@LaunchedEffect
+        delay(conferma.remainingMs(inAttesa))
+        container.requestSync()
+    }
 
     BackHandler(enabled = overlay != null || tab != Tab.INSERT) {
         if (overlay != null) overlay = null else tab = Tab.INSERT

@@ -16,6 +16,7 @@ import it.finanze.app.domain.IconKey
 import it.finanze.app.domain.QuickEntry
 import it.finanze.app.ui.amount.AmountUi
 import it.finanze.app.ui.amount.AmountViewModel
+import it.finanze.app.ui.amount.NEW_PLACE_ID
 import it.finanze.app.ui.amount.epochAt
 import it.finanze.app.ui.amount.saveMessage
 import it.finanze.app.ui.amount.whenText
@@ -529,6 +530,74 @@ class AmountViewModelTest {
         val riga = db.transactionDao().since(adesso - 86_400).first { it.syncStatus == SyncStatus.PENDING }
         assertEquals(ZonedDateTime.of(2026, 11, 30, 12, 0, 0, 0, roma).toEpochSecond(), riga.time)
         assertEquals(60, riga.utcOffset)
+    }
+
+    @Test
+    fun negozioNuovoSalvatoConLaSpesa() = runTest {
+        semina()
+        storicoUscite()
+        val vm = vm()
+        vm.attendi { it.places.isNotEmpty() }
+        vm.digita("3")
+        vm.setCategory("caffe")
+        vm.addPlace("  Bar Nuovo ")
+        val ui = vm.attendi { it.selectedPlaceId == NEW_PLACE_ID }
+        assertEquals("Bar Nuovo", ui.placeName)
+        assertTrue(ui.places.any { it.id == NEW_PLACE_ID && it.name == "Bar Nuovo" })
+        val localId = vm.save()!!
+        val tag = db.tagDao().observeAll().first().single { it.id.startsWith("local:") }
+        assertEquals("Bar Nuovo", tag.name)
+        assertEquals("g1", tag.groupId)
+        val riga = db.transactionDao().since(adesso - 86_400).first { it.localId == localId }
+        assertTrue(tag.id in riga.tagIds)
+        assertFalse(NEW_PLACE_ID in riga.tagIds)
+    }
+
+    @Test
+    fun negozioNuovoTagliatoA32() = runTest {
+        semina()
+        storicoUscite()
+        val vm = vm()
+        vm.attendi { it.places.isNotEmpty() }
+        vm.digita("3")
+        vm.setCategory("caffe")
+        vm.addPlace("A".repeat(40))
+        assertEquals("A".repeat(32), vm.attendi { it.selectedPlaceId == NEW_PLACE_ID }.placeName)
+        vm.save()!!
+        assertEquals("A".repeat(32), db.tagDao().observeAll().first().single { it.id.startsWith("local:") }.name)
+    }
+
+    @Test
+    fun altroNegozioTogliIlNuovo() = runTest {
+        semina()
+        storicoUscite()
+        val vm = vm()
+        vm.attendi { it.places.isNotEmpty() }
+        vm.addPlace("Bar Nuovo")
+        vm.attendi { it.selectedPlaceId == NEW_PLACE_ID }
+        vm.selectPlace("conad")
+        val ui = vm.attendi { it.selectedPlaceId == "conad" }
+        assertFalse(ui.places.any { it.id == NEW_PLACE_ID })
+        // Anche cambiando tipo il negozio nuovo sparisce
+        vm.addPlace("Bar Nuovo")
+        vm.attendi { it.selectedPlaceId == NEW_PLACE_ID }
+        vm.selectKind(TxKind.INCOME)
+        vm.selectKind(TxKind.EXPENSE)
+        assertFalse(vm.attendi { it.kind == TxKind.EXPENSE }.places.any { it.id == NEW_PLACE_ID })
+    }
+
+    @Test
+    fun senzaGruppoLuogoNienteAggiungi() = runTest {
+        semina()
+        db.tagDao().replaceAll(
+            tags = listOf(TagEntity("amici", "Con amici", "g2", false, 0)),
+            groups = listOf(TagGroupEntity("g2", "Con chi", 0)),
+        )
+        val vm = vm()
+        val scelte = withContext(Dispatchers.Default) { withTimeoutOrNull(5_000) { vm.choices.first { it.accounts.isNotEmpty() } } }!!
+        assertNull(scelte.placeGroupId)
+        vm.addPlace("Bar Nuovo")
+        assertNull(vm.ui.value.selectedPlaceId)
     }
 
     @Test

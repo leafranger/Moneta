@@ -27,6 +27,7 @@ import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowForward
+import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.CloudDownload
 import androidx.compose.material.icons.rounded.Edit
@@ -230,6 +231,11 @@ fun AmountScreen(
             negozi = choices.places,
             scelto = ui.selectedPlaceId,
             ora = vm.suggestedAt,
+            puoAggiungere = choices.placeGroupId != null && ui.kind == TxKind.EXPENSE,
+            onAdd = {
+                ricerca = false
+                vm.addPlace(it)
+            },
             onSelect = {
                 ricerca = false
                 vm.selectPlace(it)
@@ -388,7 +394,8 @@ private fun normalizza(s: String): String =
 
 /**
  * Scelta del negozio fra quelli esistenti (tag Luogo): prima i suggeriti per l'ora, poi tutti; con
- * la ricerca, fra tutti. Toccare quello scelto lo toglie. Crearne di nuovi arriverà con la fase 2b.
+ * la ricerca, fra tutti. Toccare quello scelto lo toglie. Con [puoAggiungere], un testo
+ * che non corrisponde a nessun negozio offre "+ Aggiungi" per crearne uno nuovo.
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -397,6 +404,8 @@ private fun RicercaNegozi(
     negozi: List<PlaceChip>,
     scelto: String?,
     ora: String,
+    puoAggiungere: Boolean,
+    onAdd: (String) -> Unit,
     onSelect: (String) -> Unit,
     onDismiss: () -> Unit,
 ) {
@@ -404,6 +413,8 @@ private fun RicercaNegozi(
     val chiave = normalizza(testo.trim())
     val idSuggeriti = suggeriti.map { it.id }.toSet()
     val trovati = negozi.filter { chiave.isEmpty() || chiave in normalizza(it.name) }
+    val nuovo = testo.trim()
+    val aggiungi = puoAggiungere && nuovo.isNotEmpty() && negozi.none { normalizza(it.name.trim()) == chiave }
     ModalBottomSheet(onDismissRequest = onDismiss, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
         Column(Modifier.fillMaxWidth().padding(horizontal = 20.dp).navigationBarsPadding()) {
             OutlinedTextField(
@@ -414,15 +425,16 @@ private fun RicercaNegozi(
                 singleLine = true,
                 modifier = Modifier.fillMaxWidth(),
             )
-            if (trovati.isEmpty()) {
+            if (trovati.isEmpty() && !aggiungi) {
                 Text(
-                    "Negozi nuovi in arrivo: per ora scegli o lascia vuoto",
+                    "Nessun negozio trovato",
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     modifier = Modifier.padding(vertical = 24.dp),
                 )
             } else {
                 LazyColumn(Modifier.fillMaxWidth().padding(vertical = 8.dp)) {
+                    if (aggiungi) item(key = "aggiungi") { RigaAggiungi(nuovo) { onAdd(nuovo) } }
                     if (chiave.isEmpty() && suggeriti.isNotEmpty()) {
                         item(key = "t-suggeriti") { TitoloElenco("Suggeriti per le $ora") }
                         items(suggeriti, key = { "s-" + it.id }) { n -> RigaNegozio(n, n.id == scelto, onSelect) }
@@ -434,6 +446,18 @@ private fun RicercaNegozi(
             }
             Box(Modifier.height(16.dp))
         }
+    }
+}
+
+@Composable
+private fun RigaAggiungi(nome: String, onClick: () -> Unit) {
+    Row(
+        Modifier.fillMaxWidth().heightIn(min = 48.dp).clickable(onClick = onClick).padding(horizontal = 4.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        Icon(Icons.Rounded.Add, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+        Text("+ Aggiungi «$nome»", style = MaterialTheme.typography.bodyLarge, color = MaterialTheme.colorScheme.primary, modifier = Modifier.weight(1f))
     }
 }
 

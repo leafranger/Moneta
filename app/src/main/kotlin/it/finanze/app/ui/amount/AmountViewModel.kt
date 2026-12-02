@@ -10,6 +10,7 @@ import it.finanze.app.data.local.CategoryEntity
 import it.finanze.app.data.local.FinanzeDatabase
 import it.finanze.app.data.local.LocalWriter
 import it.finanze.app.data.local.MetaKeys
+import it.finanze.app.data.local.NewPlace
 import it.finanze.app.data.local.NewTransaction
 import it.finanze.app.data.local.TagEntity
 import it.finanze.app.data.local.TransactionEntity
@@ -81,19 +82,25 @@ data class Option(val id: String, val name: String)
 
 /**
  * Elenchi per i Dettagli, per il selettore di categoria (albero e recenti del tipo scelto) e per
- * la ricerca fra i negozi.
+ * la ricerca fra i negozi. [placeGroupId] è il gruppo Luogo (null se manca: allora non si possono
+ * creare negozi nuovi).
  */
 data class AmountChoices(
     val accounts: List<Option> = emptyList(),
     val tree: List<CategoryNode> = emptyList(),
     val recent: List<CategoryNode> = emptyList(),
     val places: List<PlaceChip> = emptyList(),
+    val placeGroupId: String? = null,
 )
 
 /** Testo della conferma dopo il salvataggio: l'articolo, se c'è, altrimenti la categoria ("Caffè · 2,50 €"). */
 fun saveMessage(ui: AmountUi): String =
     "${ui.item.trim().ifEmpty { ui.categoryName.orEmpty() }} · ${formatCents(ui.input.cents)}"
 
+/** Id del chip del negozio nuovo, creato con la spesa: non è un tag, non va mai fra i tagIds. */
+const val NEW_PLACE_ID = "nuovo"
+
+private const val MAX_NOME_NEGOZIO = 32
 private const val MAX_CHIP = 4
 private const val SEPARATORE_COPPIA = '>'
 private val ORA_MINUTI = DateTimeFormatter.ofPattern("H:mm")
@@ -101,7 +108,8 @@ private val ORA_MINUTI = DateTimeFormatter.ofPattern("H:mm")
 private fun idCoppia(da: String, a: String) = "$da$SEPARATORE_COPPIA$a"
 
 /**
- * Scelte dell'utente. [luogo] vale solo per le uscite; [altriTag] sono i tag non-luogo di un'abituale.
+ * Scelte dell'utente. [luogo] vale solo per le uscite ([NEW_PLACE_ID] = negozio nuovo, di nome
+ * [nuovoNome]); [altriTag] sono i tag non-luogo di un'abituale.
  * [categoriaScelta] è vero se la categoria l'ha scelta l'utente (selettore) o viene da un'abituale:
  * allora non la cambiano né l'articolo né il negozio (o la coppia di conti); altrimenti li segue. [ieri] = ieri alla stessa ora del salvataggio.
  */
@@ -109,6 +117,7 @@ private data class Scelte(
     val kind: TxKind,
     val input: AmountInput = AmountInput(),
     val luogo: String? = null,
+    val nuovoNome: String? = null,
     val categoryId: String? = null,
     val accountId: String? = null,
     val destinationId: String? = null,
@@ -125,6 +134,7 @@ private class Dati(
     conti: List<AccountEntity>,
     private val categorie: List<CategoryEntity>,
     luoghi: List<TagEntity>,
+    val gruppoLuogo: String?,
     private val storico: List<TransactionEntity>,
     private val predefinito: String?,
     private val ora: Int,
@@ -188,7 +198,8 @@ private class Dati(
      * negozio (uscite) o coppia di conti (trasferimenti); null se lo storico non dice nulla.
      */
     fun categoriaDedotta(s: Scelte): String? {
-        val luogo = s.luogo.takeIf { s.kind == TxKind.EXPENSE }
+        // Un negozio nuovo non ha storico: non dà nessuna categoria
+        val luogo = s.luogo.takeIf { s.kind == TxKind.EXPENSE && it != NEW_PLACE_ID }
         Items.categoryFor(storicoDelTipo(s.kind), s.item, luogo, idLuoghi)
             ?.takeIf { categoria(it, s.kind) != null }
             ?.let { return it }
@@ -318,7 +329,7 @@ class AmountViewModel(
         .stateIn(viewModelScope, SharingStarted.Eagerly, risolvi(null, scelte.value))
 
     val choices: StateFlow<AmountChoices> = combine(dati, scelte) { d, s ->
-        if (d == null) AmountChoices() else AmountChoices(d.contiUsabili, d.albero(s.kind), d.recenti(s.kind), d.luoghi())
+        if (d == null) AmountChoices() else AmountChoices(d.contiUsabili, d.albero(s.kind), d.recenti(s.kind), d.luoghi(), d.gruppoLuogo)
     }.stateIn(viewModelScope, SharingStarted.Eagerly, AmountChoices())
 
     init {
@@ -341,6 +352,7 @@ class AmountViewModel(
             conti = db.accountDao().observeAll().first(),
             categorie = db.categoryDao().observeAll().first(),
             luoghi = db.tagDao().observeAll().first().filter { it.groupId == gruppoLuogo },
+            gruppoLuogo = gruppoLuogo,
             storico = db.transactionDao().since(dalle).filter { it.time <= apertura },
             predefinito = db.metadataDao().get(MetaKeys.DEFAULT_ACCOUNT),
             ora = Instant.ofEpochSecond(apertura).atZone(zone).hour,
@@ -373,12 +385,13 @@ class AmountViewModel(
         val chip = if (d == null || scelto == null || suggeriti.any { it.id == scelto }) {
             suggeriti
         } else {
-            listOfNotNull(d.chip(s.kind, scelto)) + suggeriti
+            val nuovo = s.nuovoNome.takeIf { scelto == NEW_PLACE_ID }?.let { PlaceChip(NEW_PLACE_ID, it, iconFor(it)) }
+            listOfNotNull(nuovo ?: d.chip(s.kind, scelto)) + suggeriti
         }
         val destinazioneOk = s.kind != TxKind.TRANSFER || (arrivo != null && arrivo != conto)
         val chipScelto = chip.firstOrNull { it.id == scelto }
         val nodo = d?.nodo(categoria?.id, s.kind)
-        val luogo = s.luogo.takeIf { s.kind == TxKind.EXPENSE }
+        val luogo = s.luogo.takeIf { s.kind == TxKind.EXPENSE && it != NEW_PLACE_ID }
         return AmountUi(
             kind = s.kind,
             input = s.input,
@@ -429,12 +442,26 @@ class AmountViewModel(
         val d = dati.value ?: return
         scelte.update { s ->
             when (s.kind) {
-                TxKind.EXPENSE -> s.copy(luogo = if (s.luogo == id) null else id).let { it.conCategoria(d.categoriaDedotta(it)) }
+                TxKind.EXPENSE -> s.copy(luogo = if (s.luogo == id) null else id, nuovoNome = null).let { it.conCategoria(d.categoriaDedotta(it)) }
                 TxKind.INCOME -> s.copy(categoryId = id, categoriaScelta = false)
                 TxKind.TRANSFER -> d.coppia(id)?.let { (da, a) ->
                     s.copy(accountId = da, destinationId = a).let { it.conCategoria(d.categoriaDedotta(it)) }
                 } ?: s
             }
+        }
+    }
+
+    /**
+     * Sceglie un negozio nuovo, creato con la spesa (solo uscite e solo se esiste il gruppo Luogo).
+     * Il nome è ripulito (spazi ai bordi tolti, al massimo 32 caratteri); la categoria non si deduce.
+     */
+    fun addPlace(name: String) {
+        val d = dati.value ?: return
+        val nome = name.trim().take(MAX_NOME_NEGOZIO)
+        if (nome.isEmpty() || d.gruppoLuogo == null) return
+        scelte.update { s ->
+            if (s.kind != TxKind.EXPENSE) return@update s
+            s.copy(luogo = NEW_PLACE_ID, nuovoNome = nome).let { it.conCategoria(d.categoriaDedotta(it)) }
         }
     }
 
@@ -494,8 +521,10 @@ class AmountViewModel(
         val quando = s.time ?: clock().let { if (s.ieri) ieri(it) else it }
         val tag = buildList {
             addAll(s.altriTag)
-            if (s.kind == TxKind.EXPENSE) ui.selectedPlaceId?.let(::add)
+            if (s.kind == TxKind.EXPENSE) ui.selectedPlaceId?.takeIf { it != NEW_PLACE_ID }?.let(::add)
         }
+        val nuovoNegozio = s.nuovoNome?.takeIf { s.kind == TxKind.EXPENSE && ui.selectedPlaceId == NEW_PLACE_ID }
+            ?.let { nome -> d.gruppoLuogo?.let { NewPlace(nome, it) } }
         val localId = writer.save(
             NewTransaction(
                 type = s.kind.code,
@@ -507,6 +536,7 @@ class AmountViewModel(
                 comment = Items.compose(s.item, s.note),
                 time = quando,
                 utcOffsetMinutes = zone.rules.getOffset(Instant.ofEpochSecond(quando)).totalSeconds / 60,
+                newPlace = nuovoNegozio,
             ),
         )
         if (localId == null) salvato = false
