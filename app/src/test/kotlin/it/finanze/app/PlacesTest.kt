@@ -14,10 +14,10 @@ internal val ADESSO: Long = ZonedDateTime.of(2026, 12, 1, 12, 0, 0, 0, ROMA).toE
 
 internal fun tx(
     id: String, giorniFa: Int, ora: Int, tag: String = "", importo: Long = 120, type: Int = 3,
-    cat: String = "caffe", conto: String = "c1", dest: String? = null,
+    cat: String = "caffe", conto: String = "c1", dest: String? = null, comment: String = "",
 ): TransactionEntity {
     val t = ZonedDateTime.of(2026, 12, 1, ora, 0, 0, 0, ROMA).minusDays(giorniFa.toLong()).toEpochSecond()
-    return TransactionEntity(id, null, type, cat, t, 60, conto, dest, importo, null, false, tag, "", "synced", null, t)
+    return TransactionEntity(id, null, type, cat, t, 60, conto, dest, importo, null, false, tag, comment, "synced", null, t)
 }
 
 class PlacesTest {

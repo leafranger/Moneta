@@ -11,6 +11,8 @@ data class QuickEntry(
     val key: String,
     val label: String,
     val place: String?,
+    /** Articolo come scritto l'ultima volta (spec §14.3); null = nessuno, l'etichetta è la categoria. */
+    val item: String? = null,
     val icon: IconKey,
     val type: Int,
     val categoryId: String,
@@ -35,6 +37,11 @@ object QuickEntries {
         return if (n % 2 == 1) v[n / 2] else (v[n / 2 - 1] + v[n / 2]) / 2
     }
 
+    /** Chiave di raggruppamento dei suggerimenti; i campi assenti sono stringhe vuote. */
+    private data class Gruppo(
+        val categoryId: String, val place: String, val source: String, val destination: String, val item: String,
+    )
+
     private class Candidata(val entry: QuickEntry, val score: Int, val ultimo: Long, val daTemplate: Boolean)
 
     /** [now] in secondi epoch: serve alla finestra di 90 giorni, il dominio non legge l'orologio. */
@@ -58,14 +65,15 @@ object QuickEntries {
 
         fun entry(
             key: String, categoryId: String, source: String, dest: String?, tagIds: List<String>,
-            amount: Long?, typical: Long?,
+            amount: Long?, typical: Long?, item: String?,
         ): QuickEntry {
-            val label = nomeCategoria[categoryId].orEmpty()
+            val categoria = nomeCategoria[categoryId].orEmpty()
             return QuickEntry(
                 key = key,
-                label = label,
+                label = item ?: categoria,
+                item = item,
                 place = tagIds.firstOrNull { it in placeIds }?.let { nomeTag[it] },
-                icon = iconFor(label),
+                icon = iconFor(categoria),
                 type = type,
                 categoryId = categoryId,
                 sourceAccountId = source,
@@ -87,24 +95,30 @@ object QuickEntries {
                 val importo = t.amountCents.takeIf { it > 0 }
                 val usi = recenti.filter { stessoGruppo(it, t.categoryId, t.sourceAccountId, t.destinationAccountId) }
                 Candidata(
-                    entry("t:${t.id}", t.categoryId, t.sourceAccountId, t.destinationAccountId, csv(t.tagIds), importo, null),
+                    entry("t:${t.id}", t.categoryId, t.sourceAccountId, t.destinationAccountId, csv(t.tagIds), importo, null, Items.itemOf(t.comment)),
                     Places.score(usi, hour, zone), usi.maxOfOrNull { it.time } ?: 0L, true,
                 )
             }
 
         val suggerimenti = recenti
-            .groupBy { Triple(it.categoryId, Places.placeOf(it, placeIds), it.sourceAccountId) to it.destinationAccountId }
+            .groupBy {
+                Gruppo(
+                    it.categoryId, Places.placeOf(it, placeIds).orEmpty(), it.sourceAccountId,
+                    it.destinationAccountId.orEmpty(), Items.itemOf(it.comment)?.let(Items::norm).orEmpty(),
+                )
+            }
             .filter { it.value.size >= MIN_OCCORRENZE }
             .map { (k, txs) ->
-                val (cat, luogo, conto) = k.first
                 val importi = txs.map { it.sourceAmount }
                 val (piuComune, quante) = importi.groupingBy { it }.eachCount().maxByOrNull { it.value }!!
                 val fisso = quante.toDouble() / importi.size >= SOGLIA_IMPORTO_FISSO
                 val ultima = txs.maxByOrNull { it.time }!!
                 Candidata(
                     entry(
-                        "s:$cat|${luogo.orEmpty()}|$conto", cat, conto, k.second, csv(ultima.tagIds),
+                        "s:${k.categoryId}|${k.place}|${k.source}|${k.destination}|${k.item}",
+                        k.categoryId, k.source, k.destination.ifEmpty { null }, csv(ultima.tagIds),
                         if (fisso) piuComune else null, if (fisso) null else mediana(importi),
+                        Items.itemOf(ultima.comment),
                     ),
                     Places.score(txs, hour, zone), ultima.time, false,
                 )
@@ -112,7 +126,8 @@ object QuickEntries {
             .filter { s ->
                 daTemplate.none { t ->
                     t.entry.categoryId == s.entry.categoryId && t.entry.sourceAccountId == s.entry.sourceAccountId &&
-                        t.entry.amountCents == s.entry.amountCents
+                        t.entry.amountCents == s.entry.amountCents &&
+                        t.entry.item?.let(Items::norm) == s.entry.item?.let(Items::norm)
                 }
             }
 

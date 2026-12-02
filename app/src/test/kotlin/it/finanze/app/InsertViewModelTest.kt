@@ -142,6 +142,24 @@ class InsertViewModelTest {
     }
 
     @Test
+    fun tapSalvaArticolo() = runTest {
+        semina()
+        val vm = vm()
+        vm.tap(voce(120).copy(label = "Tè al limone", item = "Tè al limone"))
+        vm.prossimoEvento()
+        assertEquals("Tè al limone", db.transactionDao().since(0).single().comment)
+    }
+
+    @Test
+    fun tapSenzaArticoloDescrizioneVuota() = runTest {
+        semina()
+        val vm = vm()
+        vm.tap(voce(120))
+        vm.prossimoEvento()
+        assertEquals("", db.transactionDao().since(0).single().comment)
+    }
+
+    @Test
     fun tapVariabileApreImporto() = runTest {
         val vm = vm()
         val variabile = voce(null)

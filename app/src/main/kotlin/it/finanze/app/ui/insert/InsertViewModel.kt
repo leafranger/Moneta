@@ -14,6 +14,7 @@ import it.finanze.app.data.local.NewTransaction
 import it.finanze.app.data.local.TagEntity
 import it.finanze.app.data.local.TagGroupEntity
 import it.finanze.app.data.local.TemplateEntity
+import it.finanze.app.domain.Items
 import it.finanze.app.domain.Places
 import it.finanze.app.domain.QuickEntries
 import it.finanze.app.domain.QuickEntry
@@ -242,6 +243,7 @@ class InsertViewModel(
                     destinationAccountId = entry.destinationAccountId,
                     amountCents = importo,
                     tagIds = entry.tagIds,
+                    comment = Items.compose(entry.item, null),
                     time = sec,
                     utcOffsetMinutes = zone.rules.getOffset(Instant.ofEpochSecond(sec)).totalSeconds / 60,
                 ),

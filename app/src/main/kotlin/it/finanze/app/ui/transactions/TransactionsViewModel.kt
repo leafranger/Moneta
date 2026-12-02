@@ -7,8 +7,10 @@ import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
 import it.finanze.app.data.local.FinanzeDatabase
 import it.finanze.app.data.local.LocalWriter
+import it.finanze.app.data.local.TransactionEntity
 import it.finanze.app.domain.DayGroup
 import it.finanze.app.domain.IconKey
+import it.finanze.app.domain.Items
 import it.finanze.app.domain.Places
 import it.finanze.app.domain.TxFilter
 import it.finanze.app.domain.TxRow
@@ -37,6 +39,43 @@ data class TransactionsUi(
 
 private const val RECENTI = 500
 
+/** Riga dell'elenco: titolo = articolo se c'è, altrimenti categoria; sottotitolo = categoria · negozio (trasferimenti: "A → B"). */
+internal fun buildTxRow(
+    t: TransactionEntity,
+    categorie: Map<String, String>,
+    conti: Map<String, String>,
+    nomiTag: Map<String, String>,
+    luoghi: Set<String>,
+): TxRow {
+    val categoria = categorie[t.categoryId]
+    val articolo = Items.itemOf(t.comment)
+    val trasferimento = t.type == TxType.TRANSFER.code
+    val negozio = Places.placeOf(t, luoghi)?.let { nomiTag[it] }
+    val sottotitolo = when {
+        trasferimento -> "${conti[t.sourceAccountId] ?: "—"} → ${conti[t.destinationAccountId] ?: "—"}"
+        articolo != null -> listOfNotNull(categoria, negozio ?: conti[t.sourceAccountId]).joinToString(" · ")
+        else -> negozio ?: conti[t.sourceAccountId].orEmpty()
+    }
+    val (testo, positivo) = when (t.type) {
+        TxType.EXPENSE.code -> formatCents(-t.sourceAmount, signed = true) to false
+        TxType.INCOME.code -> formatCents(t.sourceAmount, signed = true) to true
+        else -> formatCents(t.sourceAmount) to false
+    }
+    return TxRow(
+        tx = t,
+        title = articolo ?: categoria ?: "—",
+        subtitle = sottotitolo,
+        icon = when {
+            trasferimento -> IconKey.TRANSFER
+            categoria != null -> iconFor(categoria)
+            else -> IconKey.OTHER
+        },
+        amountText = testo,
+        positive = positivo,
+        status = rowStatusOf(t.syncStatus),
+    )
+}
+
 /**
  * Elenco Movimenti: ultime $RECENTI transazioni del database locale, per giorno, con filtro per tipo e ricerca.
  * [clock] in millisecondi epoch; i giorni sono quelli di [zone].
@@ -64,33 +103,7 @@ class TransactionsViewModel(
         val nomiTag = tags.associate { it.id to it.name }
         val gruppoLuogo = Places.groupId(groups)
         val luoghi = tags.filter { it.groupId == gruppoLuogo }.map { it.id }.toSet()
-        txs.map { t ->
-            val categoria = categorie[t.categoryId]
-            val trasferimento = t.type == TxType.TRANSFER.code
-            val negozio = Places.placeOf(t, luoghi)?.let { nomiTag[it] }
-            val sottotitolo = when {
-                trasferimento -> "${conti[t.sourceAccountId] ?: "—"} → ${conti[t.destinationAccountId] ?: "—"}"
-                else -> negozio ?: conti[t.sourceAccountId].orEmpty()
-            }
-            val (testo, positivo) = when (t.type) {
-                TxType.EXPENSE.code -> formatCents(-t.sourceAmount, signed = true) to false
-                TxType.INCOME.code -> formatCents(t.sourceAmount, signed = true) to true
-                else -> formatCents(t.sourceAmount) to false
-            }
-            TxRow(
-                tx = t,
-                title = categoria ?: "—",
-                subtitle = sottotitolo,
-                icon = when {
-                    trasferimento -> IconKey.TRANSFER
-                    categoria != null -> iconFor(categoria)
-                    else -> IconKey.OTHER
-                },
-                amountText = testo,
-                positive = positivo,
-                status = rowStatusOf(t.syncStatus),
-            )
-        }
+        txs.map { buildTxRow(it, categorie, conti, nomiTag, luoghi) }
     }
 
     val ui: StateFlow<TransactionsUi> = combine(righe, filter, query, adesso) { rows, f, q, ora ->
