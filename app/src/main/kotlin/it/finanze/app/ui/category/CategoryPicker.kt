@@ -42,6 +42,7 @@ import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
@@ -81,11 +82,18 @@ fun CategoryPickerSheet(
     val ridotte = LocalReducedMotion.current
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     val scope = rememberCoroutineScope()
+    // Durante la chiusura animata i tocchi e Indietro non devono scegliere o chiudere una seconda volta
+    var chiudendo by remember { mutableStateOf(false) }
     val pagina: PickerPage = parentId?.let { PickerPage.Children(it) } ?: PickerPage.Root
 
     // Chiude con l'animazione e solo dopo avvisa il chiamante
     fun chiudi(dopo: () -> Unit) {
-        scope.launch { sheetState.hide() }.invokeOnCompletion { dopo() }
+        if (chiudendo) return
+        chiudendo = true
+        scope.launch { sheetState.hide() }.invokeOnCompletion { causa ->
+            // Annullato: il cassetto sta uscendo dalla composizione, resta utilizzabile
+            if (causa == null) dopo() else chiudendo = false
+        }
     }
     // Un solo percorso per Indietro (freccia e tasto di sistema): dalle figlie alle principali, da lì chiude
     fun vaiIndietro() {
