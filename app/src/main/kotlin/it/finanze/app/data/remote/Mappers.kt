@@ -6,13 +6,16 @@ import it.finanze.app.data.local.SyncStatus
 import it.finanze.app.data.local.TagEntity
 import it.finanze.app.data.local.TagGroupEntity
 import it.finanze.app.data.local.TemplateEntity
+import it.finanze.app.data.local.LOCAL_TAG_PREFIX
 import it.finanze.app.data.local.TransactionEntity
 import it.finanze.ezb.dto.AccountDto
 import it.finanze.ezb.dto.CategoryDto
 import it.finanze.ezb.dto.TagDto
 import it.finanze.ezb.dto.TagGroupDto
+import it.finanze.ezb.dto.TransactionCreateDto
 import it.finanze.ezb.dto.TemplateDto
 import it.finanze.ezb.dto.TransactionDto
+import it.finanze.ezb.dto.TxType
 import java.security.MessageDigest
 
 /**
@@ -79,6 +82,29 @@ fun TransactionDto.toEntity(localId: String, now: Long) = TransactionEntity(
     baseHash = baseHash(),
     localUpdatedAt = now,
 )
+
+/**
+ * Richiesta di creazione per una riga locale. [clientSessionId] è il localId: un ritentativo
+ * con lo stesso valore non crea un doppione. I tag devono essere già quelli del server.
+ */
+fun TransactionEntity.toCreateDto(clientSessionId: String): TransactionCreateDto {
+    val tag = tagIds.split(",").filter { it.isNotEmpty() }
+    check(tag.none { it.startsWith(LOCAL_TAG_PREFIX) }) { "Tag ancora locale nella spesa $localId" }
+    return TransactionCreateDto(
+        type = TxType.entries.first { it.code == type },
+        categoryId = categoryId,
+        time = time,
+        utcOffset = utcOffset,
+        sourceAccountId = sourceAccountId,
+        destinationAccountId = destinationAccountId ?: "0",
+        sourceAmount = sourceAmount,
+        destinationAmount = destinationAmount ?: 0,
+        hideAmount = hideAmount,
+        tagIds = tag,
+        comment = comment,
+        clientSessionId = clientSessionId,
+    )
+}
 
 /**
  * Impronta SHA-256 dei campi modificabili. Due versioni con la stessa impronta sono la stessa

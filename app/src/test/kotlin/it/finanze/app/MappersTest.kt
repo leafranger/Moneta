@@ -3,7 +3,9 @@ package it.finanze.app
 import it.finanze.app.data.local.SyncStatus
 import it.finanze.app.data.remote.baseHash
 import it.finanze.app.data.remote.flatten
+import it.finanze.app.data.remote.toCreateDto
 import it.finanze.app.data.remote.toEntity
+import it.finanze.app.data.local.TransactionEntity
 import it.finanze.ezb.dto.AccountDto
 import it.finanze.ezb.dto.CategoryDto
 import it.finanze.ezb.dto.TemplateDto
@@ -26,6 +28,28 @@ class MappersTest {
         id = "9", type = TxType.EXPENSE, categoryId = "11", time = 1796047500, utcOffset = 60,
         sourceAccountId = "21", sourceAmount = 120, tagIds = tagIds, comment = comment,
     )
+
+    private fun riga(tagIds: String = "31,5") = TransactionEntity(
+        localId = "L1", remoteId = null, type = TxType.EXPENSE.code, categoryId = "11", time = 1796047500,
+        utcOffset = 60, sourceAccountId = "21", destinationAccountId = null, sourceAmount = 120,
+        destinationAmount = null, hideAmount = false, tagIds = tagIds, comment = "caffè",
+        syncStatus = SyncStatus.PENDING, baseHash = null, localUpdatedAt = 1,
+    )
+
+    @Test
+    fun creazioneDaRigaLocale() {
+        val r = riga().toCreateDto("L1")
+        assertEquals(listOf("31", "5"), r.tagIds)
+        assertEquals("0", r.destinationAccountId)
+        assertEquals(0L, r.destinationAmount)
+        assertEquals("L1", r.clientSessionId)
+        assertEquals(TxType.EXPENSE, r.type)
+    }
+
+    @Test
+    fun creazioneConTagLocaleFallisce() {
+        assertThrows(IllegalStateException::class.java) { riga("31,local:abc").toCreateDto("L1") }
+    }
 
     @Test
     fun saldoStringaInCentesimi() {

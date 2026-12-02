@@ -7,6 +7,7 @@ import it.finanze.ezb.dto.TagDto
 import it.finanze.ezb.dto.TagGroupDto
 import it.finanze.ezb.dto.TemplateDto
 import it.finanze.ezb.dto.TemplateType
+import it.finanze.ezb.dto.TransactionCreateDto
 import it.finanze.ezb.dto.TransactionDto
 
 /** Quello che la sync legge dal server. Nei test si sostituisce con un server finto. */
@@ -20,7 +21,13 @@ interface RemoteSource {
     suspend fun transactionsBetween(start: Long, end: Long): List<TransactionDto>
 }
 
-class EzbRemoteSource(private val client: EzbClient) : RemoteSource {
+/** Quello che l'invio scrive sul server. Nei test si sostituisce con un server finto. */
+interface RemoteWriter {
+    suspend fun addTransaction(req: TransactionCreateDto): TransactionDto
+    suspend fun addTag(name: String, groupId: String): TagDto
+}
+
+class EzbRemoteSource(private val client: EzbClient) : RemoteSource, RemoteWriter {
     override suspend fun version() = client.serverVersion()
     override suspend fun accounts() = client.accounts()
     override suspend fun categories() = client.categories()
@@ -28,4 +35,6 @@ class EzbRemoteSource(private val client: EzbClient) : RemoteSource {
     override suspend fun tagGroups() = client.tagGroups()
     override suspend fun templates(type: TemplateType) = client.templates(type)
     override suspend fun transactionsBetween(start: Long, end: Long) = client.transactionsBetween(start, end)
+    override suspend fun addTransaction(req: TransactionCreateDto) = client.addTransaction(req)
+    override suspend fun addTag(name: String, groupId: String) = client.addTag(name, groupId)
 }
