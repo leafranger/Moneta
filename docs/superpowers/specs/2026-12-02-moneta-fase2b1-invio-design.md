@@ -121,6 +121,8 @@ Un negozio rifiutato (`failed`) non ha una riga propria in Movimenti. Le spese c
 **Ritentativo dopo esito sconosciuto (design §8 regola 2).**
 - Entro **4 minuti** da `ambiguousSince` si reinvia con lo stesso `clientSessionId`: il server, se l'aveva salvata, restituisce quella già creata. Il margine di 4 minuti sui 300 secondi del server è una *scelta di Claude*.
 - Oltre i 4 minuti, prima di reinviare si cerca sul server, con `transactionsBetween(time − 60, time + 60)`, una transazione con stesso tipo, importo, conto (o conti), categoria e commento. Il commento si confronta dopo averlo ripulito degli spazi ai bordi e tagliato a 255 caratteri, da entrambe le parti.
+- Un errore della ricerca che non sia di rete (es. un 4xx) non porta mai a `failed`: l'esito resta sconosciuto e conta come errore temporaneo (`pending`, `transientFailures` + 1, ultimo errore dell'invio; al terzo `needs_review`).
+- L'esito sconosciuto vale da quando la riga è passata a `processing`. Il pull non cambia `localUpdatedAt` delle righe `synced` che aggiorna né di quelle che collega: così una spesa collegata prima dell'esito sconosciuto non diventa candidata. Il pull collega solo righe il cui invio è già partito (`attempts` > 0) o ha esito sconosciuto.
   - Le candidate sono le transazioni del server il cui `remoteId` non appartiene a una riga locale nata sul telefono e già collegata. Una copia scaricata da un pull conta come candidata, e collegandola la si toglie, come nel caso del successo.
   - **Esattamente una:** la si collega (`remoteId` e `baseHash`, poi `synced`).
   - **Nessuna:** la spesa non è arrivata e si reinvia. *Scelta di Claude.* La regola 2 del design generale dice "nessuna con certezza → `needs_review`". Qui il server è stato letto e la spesa non c'è: reinviarla non può creare un doppione, salvo che l'utente l'abbia cancellata nella web UI proprio in quei minuti.
@@ -147,7 +149,7 @@ Un negozio rifiutato (`failed`) non ha una riga propria in Movimenti. Le spese c
 - `SyncState` resta com'è. Un invio fermato da `Network` dà `Offline`, come il pull.
 - **Ultimo errore dell'invio:** si salva in `metadata` (chiave propria), così sopravvive al pull che segue, al blocco e al riavvio. Lo scrive ogni esito che non è un successo né un errore di rete, cioè un rifiuto o un esito sconosciuto non di rete, con l'operazione a cui si riferisce. Si cancella quando un invio svuota la coda senza errori.
 
-- **Attesa di "Annulla".** Una spesa appena salvata non parte finché il suo "Annulla" è aperto: `PushSync` salta le righe `create_transaction` più giovani di `UserPrefs.undoSeconds`, e la shell chiede un invio quando la conferma si chiude senza "Annulla". Altrimenti "Annulla" toglierebbe la spesa dal telefono ma non dal server. *Scelta presa nel piano.*
+- **Attesa di "Annulla".** Una spesa appena salvata non parte finché il suo "Annulla" è aperto: `PushSync` salta le righe `create_transaction` più giovani di `UserPrefs.undoSeconds` + 1 s (`createdAt` è troncato al secondo), e la shell chiede un invio quando la conferma si chiude senza "Annulla". Altrimenti "Annulla" toglierebbe la spesa dal telefono ma non dal server. *Scelta presa nel piano.*
 
 ### 6.5 Interfaccia
 
@@ -159,14 +161,15 @@ Un negozio rifiutato (`failed`) non ha una riga propria in Movimenti. Le spese c
 **Movimenti (`ui/transactions`).**
 - Stato sulla riga: "in coda" per `pending`/`processing`; "errore" per `failed`; "da controllare" per `needs_review`. Gli ultimi due hanno il colore di errore.
 - Dettaglio di una spesa:
-  - `failed`: motivo dato dal server (`lastError`), **Riprova** (torna `pending`, azzera l'ambiguità, chiede un invio) ed **Elimina** (con conferma, come oggi per le spese in coda);
+  - `failed`: motivo dato dal server (`lastError`), **Riprova** (torna `pending` e chiede un invio; se l'invio precedente aveva esito sconosciuto, prima si cerca sul server: l'ambiguità resta, si azzerano solo stato ed errori temporanei) ed **Elimina** (con conferma, come oggi per le spese in coda);
+  - in coda: **Elimina** è spento mentre la spesa è in invio (`processing`); se un invio precedente ha avuto esito sconosciuto, la conferma aggiunge "Se è già sul server, tornerà con la prossima sincronizzazione.";
   - `needs_review`: "Potrebbe essere già sul server: controlla in Movimenti dopo la prossima sincronizzazione". Azioni: **Invia comunque** (nuovo `clientSessionId` salvato nella riga di coda, azzera ambiguità e contatori, reinvia) ed **Elimina**, che toglie solo la copia sul telefono; se la spesa è sul server, il pull la riporta.
 
 **Striscia avvisi e Impostazioni.**
 - La striscia "N movimenti da controllare · Vedi" esiste già (`Alerts.kt`, conta `failed` + `needs_review`) e porta a Movimenti. Resta così.
 - Impostazioni › Sincronizzazione ha già "In coda", "Da controllare" e "Sincronizza ora". Si aggiungono:
   - il conteggio dei negozi in coda, se ci sono;
-  - l'ultimo errore dell'invio, se ce n'è uno (testo di `SyncState.Error`, mai il token).
+  - l'ultimo errore dell'invio, se ce n'è uno (testo di `SyncState.Error`, mai il token). Sparisce quando la coda è vuota e non resta nessuna riga `failed` o `needs_review` (anche se l'ultima è stata eliminata a mano).
 
 Testi UI in italiano, con il tono del design dell'interfaccia (§9).
 
