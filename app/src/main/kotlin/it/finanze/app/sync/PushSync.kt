@@ -18,6 +18,7 @@ import it.finanze.app.data.remote.toEntity
 import it.finanze.ezb.EzbException
 import it.finanze.ezb.dto.TagDto
 import it.finanze.ezb.dto.TransactionDto
+import java.io.IOException
 import kotlin.coroutines.cancellation.CancellationException
 
 /**
@@ -42,8 +43,11 @@ class PushSync(
         data class Stop(val state: SyncState) : Step
     }
 
-    /** Errori scritti in questo giro: se ce ne sono, l'ultimo errore dell'invio resta. */
-    private var errors = false
+    /** Stato di un solo giro di [push]. */
+    private class Round {
+        /** Errori scritti in questo giro: se ce ne sono, l'ultimo errore dell'invio resta. */
+        var errors = false
+    }
 
     /** Svuota la coda. Done(clock()) anche con righe failed; Offline / TokenInvalid fermano il giro. */
     suspend fun push(): SyncState = try {
@@ -56,20 +60,20 @@ class PushSync(
     }
 
     private suspend fun drain(): SyncState {
-        errors = false
+        val round = Round()
         for (row in db.outboxDao().active()) {
             val step = when (row.op) {
-                OutboxOp.CREATE_TAG -> pushTag(row)
-                OutboxOp.CREATE_TRANSACTION -> pushTransaction(row)
+                OutboxOp.CREATE_TAG -> pushTag(row, round)
+                OutboxOp.CREATE_TRANSACTION -> pushTransaction(row, round)
                 else -> Step.Next
             }
             if (step is Step.Stop) return step.state
         }
-        if (!errors && db.outboxDao().countActive() == 0) db.metadataDao().delete(MetaKeys.LAST_PUSH_ERROR)
+        if (!round.errors && db.outboxDao().countActive() == 0) db.metadataDao().delete(MetaKeys.LAST_PUSH_ERROR)
         return SyncState.Done(clock())
     }
 
-    private suspend fun pushTag(row: OutboxEntity): Step {
+    private suspend fun pushTag(row: OutboxEntity, round: Round): Step {
         val tag = db.tagDao().byId(row.entityId) ?: return Step.Next
         val label = "Negozio «${tag.name}»"
         val sent = markProcessing(row) ?: return Step.Next
@@ -79,19 +83,32 @@ class PushSync(
             when {
                 sameGroup != null -> sameGroup
                 sameName.isNotEmpty() -> {
-                    fail(sent, label, "Esiste già un'etichetta «${tag.name}» in un altro gruppo")
+                    fail(sent, label, "Esiste già un'etichetta «${tag.name}» in un altro gruppo", round)
                     return Step.Next
                 }
                 else -> write.addTag(tag.name, tag.groupId)
             }
         } catch (e: EzbException) {
-            return outcome(sent, label, e)
+            return outcome(sent, label, e, round)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            return interrupted(sent, e, mayHaveArrived = e is IOException)
         }
-        linkTag(sent, tag, remote)
+        try {
+            linkTag(sent, tag, remote)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            return interrupted(sent, e, mayHaveArrived = true)
+        }
         return Step.Next
     }
 
-    private suspend fun pushTransaction(row: OutboxEntity): Step {
+    private suspend fun pushTransaction(row: OutboxEntity, round: Round): Step {
+        // Riga chiusa più indietro in questo giro (es. negozio rifiutato) o tolta nel frattempo
+        val current = db.outboxDao().byEntity(row.entityId)
+        if (current?.id != row.id || current.status !in ACTIVE) return Step.Next
         val tx = db.transactionDao().byLocalId(row.entityId) ?: return Step.Next
         // "Annulla" ancora aperto: se partisse, annullarla non la toglierebbe dal server
         if (clock() - row.createdAt < holdSeconds()) return Step.Next
@@ -99,7 +116,7 @@ class PushSync(
             val tagRow = db.outboxDao().byEntity(tagId)
             if (tagRow?.status == OutboxStatus.FAILED) {
                 val name = db.tagDao().byId(tagId)?.name.orEmpty()
-                fail(row, "Spesa", "Negozio «$name» non accettato: ${tagRow.lastError.orEmpty()}")
+                fail(current, "Spesa", placeRejected(name, tagRow.lastError.orEmpty()), round)
             }
             // Negozio ancora in coda: la spesa aspetta, senza contare come errore
             return Step.Next
@@ -108,9 +125,19 @@ class PushSync(
         val dto = try {
             write.addTransaction(tx.toCreateDto(sent.clientSessionId ?: sent.entityId))
         } catch (e: EzbException) {
-            return outcome(sent, "Spesa", e)
+            return outcome(sent, "Spesa", e, round)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            return interrupted(sent, e, mayHaveArrived = e is IOException)
         }
-        link(sent, tx, dto)
+        try {
+            link(sent, tx, dto)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            return interrupted(sent, e, mayHaveArrived = true)
+        }
         return Step.Next
     }
 
@@ -121,7 +148,7 @@ class PushSync(
     private suspend fun markProcessing(row: OutboxEntity): OutboxEntity? = db.withTransaction {
         val current = db.outboxDao().byEntity(row.entityId)
         if (current == null || current.id != row.id ||
-            current.status !in listOf(OutboxStatus.PENDING, OutboxStatus.PROCESSING)
+            current.status !in ACTIVE
         ) {
             return@withTransaction null
         }
@@ -152,7 +179,7 @@ class PushSync(
     }
 
     /** Applica l'esito di una chiamata fallita (tabella degli esiti in §6.3). */
-    private suspend fun outcome(row: OutboxEntity, label: String, e: EzbException): Step = when {
+    private suspend fun outcome(row: OutboxEntity, label: String, e: EzbException, round: Round): Step = when {
         e is EzbException.Network -> {
             save(ambiguous(row).copy(status = OutboxStatus.PENDING))
             Step.Stop(SyncState.Offline)
@@ -168,30 +195,60 @@ class PushSync(
         }
         e is EzbException.UnexpectedResponse || (e is EzbException.Api && e.httpStatus >= 500) -> {
             val failures = row.transientFailures + 1
-            val status = if (failures >= MAX_TRANSIENT) OutboxStatus.NEEDS_REVIEW else OutboxStatus.PENDING
             val message = e.message.orEmpty()
-            save(ambiguous(row).copy(status = status, transientFailures = failures, lastError = message))
-            recordError(label, message)
+            val counted = ambiguous(row).copy(transientFailures = failures)
+            when {
+                failures < MAX_TRANSIENT -> {
+                    save(counted.copy(status = OutboxStatus.PENDING, lastError = message))
+                    recordError(label, message, round)
+                }
+                // Un negozio non va mai "da controllare": diventa un errore, che Riprova sulla spesa rimette in coda
+                row.op == OutboxOp.CREATE_TAG -> fail(counted, label, message, round)
+                else -> {
+                    save(counted.copy(status = OutboxStatus.NEEDS_REVIEW, lastError = message))
+                    recordError(label, message, round)
+                }
+            }
             Step.Stop(SyncState.Error(message))
         }
         e is EzbException.Api -> {
-            fail(row, label, "${e.errorMessage} (codice ${e.errorCode})")
+            fail(row, label, "${e.errorMessage} (codice ${e.errorCode})", round)
             Step.Next
         }
-        else -> Step.Stop(SyncState.Error(e.message.orEmpty()))
+        else -> interrupted(row, e, mayHaveArrived = true)
+    }
+
+    /**
+     * Errore fuori dalla tabella degli esiti: la riga torna `pending`, così si può ancora eliminare.
+     * Con [mayHaveArrived] la richiesta potrebbe essere arrivata al server, e l'esito diventa sconosciuto.
+     */
+    private suspend fun interrupted(row: OutboxEntity, e: Exception, mayHaveArrived: Boolean): Step {
+        save((if (mayHaveArrived) ambiguous(row) else row).copy(status = OutboxStatus.PENDING))
+        return Step.Stop(SyncState.Error("Invio interrotto (${e.javaClass.simpleName})"))
     }
 
     /** Esito sconosciuto: da quando, se non lo era già. */
     private fun ambiguous(row: OutboxEntity) = row.copy(ambiguousSince = row.ambiguousSince ?: clock())
 
-    /** Rifiuto: riga (e spesa) `failed` con il motivo, che diventa anche l'ultimo errore dell'invio. */
-    private suspend fun fail(row: OutboxEntity, label: String, reason: String) {
+    /**
+     * Rifiuto: riga (e spesa) `failed` con il motivo, che diventa anche l'ultimo errore dell'invio.
+     * Per un negozio falliscono subito anche le spese in coda che lo usano.
+     */
+    private suspend fun fail(row: OutboxEntity, label: String, reason: String, round: Round) {
         save(row.copy(status = OutboxStatus.FAILED, lastError = reason))
-        recordError(label, reason)
+        recordError(label, reason, round)
+        if (row.op != OutboxOp.CREATE_TAG) return
+        val name = db.tagDao().byId(row.entityId)?.name.orEmpty()
+        for (tx in db.transactionDao().withTag(row.entityId)) {
+            val out = db.outboxDao().byEntity(tx.localId) ?: continue
+            if (out.status in ACTIVE) fail(out, "Spesa", placeRejected(name, reason), round)
+        }
     }
 
-    private suspend fun recordError(label: String, message: String) {
-        errors = true
+    private fun placeRejected(name: String, reason: String) = "Negozio «$name» non accettato: $reason"
+
+    private suspend fun recordError(label: String, message: String, round: Round) {
+        round.errors = true
         db.metadataDao().put(MetaKeys.LAST_PUSH_ERROR, "$label: $message")
     }
 
@@ -211,5 +268,6 @@ class PushSync(
         const val AMBIGUITY_WINDOW = 240L
         const val SEARCH_MARGIN = 60L
         const val MAX_TRANSIENT = 3
+        private val ACTIVE = listOf(OutboxStatus.PENDING, OutboxStatus.PROCESSING)
     }
 }

@@ -28,6 +28,7 @@ import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
 import org.junit.runner.RunWith
+import java.io.IOException
 import java.net.SocketTimeoutException
 
 // L'invio porta sul server ogni spesa una sola volta, e classifica gli esiti
@@ -233,6 +234,53 @@ class PushSyncTest {
         sync().push()
         assertEquals(1, server.addCalls)
         assertEquals(SyncStatus.SYNCED, riga(id).syncStatus)
+    }
+
+    @Test
+    fun erroriServerSulNegozioDiventanoErrore() = runBlocking {
+        server.onAddTag = { _, _ -> Behaviour.Throw(EzbException.Api(500001, "errore interno", 502)) }
+        val id = writer().save(spesa.copy(newPlace = NewPlace("Bar Nuovo", "5")))!!
+        val localTag = riga(id).tagIds
+
+        repeat(3) { sync().push() }
+
+        assertEquals(OutboxStatus.FAILED, coda(localTag).status)
+        assertEquals(OutboxStatus.FAILED, coda(id).status)
+        assertEquals(SyncStatus.FAILED, riga(id).syncStatus)
+        assertTrue(coda(id).lastError!!.startsWith("Negozio «"))
+
+        server.onAddTag = { _, _ -> Behaviour.Ok }
+        assertTrue(writer().retry(id))
+        assertEquals(SyncState.Done(now), sync().push())
+
+        val remoteTag = server.tags.single { it.name == "Bar Nuovo" }.id
+        assertEquals(listOf(remoteTag), server.transactions.single().tagIds)
+        assertEquals(SyncStatus.SYNCED, riga(id).syncStatus)
+    }
+
+    @Test
+    fun erroreImprevistoRimetteInCoda() = runBlocking {
+        server.onAdd = { Behaviour.Throw(IllegalStateException("risposta strana")) }
+        val id = writer().save(spesa)!!
+
+        assertTrue(sync().push() is SyncState.Error)
+
+        assertEquals(OutboxStatus.PENDING, coda(id).status)
+        assertEquals(SyncStatus.PENDING, riga(id).syncStatus)
+        assertNull(coda(id).ambiguousSince)
+        assertTrue(writer().discard(id))
+    }
+
+    @Test
+    fun ioImprevistoEAmbiguo() = runBlocking {
+        server.onAdd = { Behaviour.Throw(IOException("connessione chiusa")) }
+        val id = writer().save(spesa)!!
+
+        assertTrue(sync().push() is SyncState.Error)
+
+        assertEquals(OutboxStatus.PENDING, coda(id).status)
+        assertEquals(SyncStatus.PENDING, riga(id).syncStatus)
+        assertEquals(now, coda(id).ambiguousSince)
     }
 
     @Test
