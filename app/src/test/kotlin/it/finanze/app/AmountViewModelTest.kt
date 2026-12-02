@@ -330,6 +330,22 @@ class AmountViewModelTest {
     }
 
     @Test
+    fun prefillConArticolo() = runTest {
+        semina()
+        storicoUscite()
+        val abituale = QuickEntry(
+            key = "s:spesa|conad|c2||monster", label = "Monster", item = "Monster", place = "Conad", icon = IconKey.GROCERY,
+            type = 3, categoryId = "spesa", sourceAccountId = "c2", destinationAccountId = null, tagIds = listOf("conad"),
+            amountCents = null, typicalCents = 250, directSave = false, pinned = false,
+        )
+        val vm = vm(prefill = abituale)
+        assertEquals("Monster", vm.attendi { it.places.isNotEmpty() }.item)
+        vm.digita("2,50")
+        vm.save()!!
+        assertEquals("Monster", db.transactionDao().since(adesso).single().comment)
+    }
+
+    @Test
     fun entrataSenzaNegozi() = runTest {
         semina()
         storicoUscite()

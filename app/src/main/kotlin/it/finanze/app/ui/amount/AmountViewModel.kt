@@ -281,6 +281,7 @@ private class Dati(
         destinationId = q.destinationAccountId.takeIf { kind == TxKind.TRANSFER },
         altriTag = q.tagIds.filterNot { it in idLuoghi },
         categoriaScelta = categoria(q.categoryId, kind) != null,
+        item = q.item.orEmpty(),
     )
 }
 
@@ -343,7 +344,7 @@ class AmountViewModel(
         // Ciò che è stato digitato nel frattempo resta
         scelte.update { s ->
             val base = if (prefill != null) {
-                d.daAbituale(prefill, s.kind).copy(item = s.item)
+                d.daAbituale(prefill, s.kind).let { it.copy(item = s.item.ifEmpty { it.item }) }
             } else {
                 d.predefinite(Scelte(s.kind, accountId = d.contoPredefinito(), item = s.item))
             }
