@@ -14,8 +14,13 @@ import it.finanze.app.sync.SyncState
 import it.finanze.ezb.EzbException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.withTimeout
 import org.junit.After
 import org.junit.Assert.assertEquals
@@ -41,11 +46,16 @@ class SyncRunnerTest {
     @After
     fun chiudi() = db.close()
 
-    private fun runner() = SyncRunner(
+    private fun runner(
+        gate: Mutex = Mutex(),
+        state: MutableStateFlow<SyncState> = MutableStateFlow(SyncState.Idle),
+    ) = SyncRunner(
         push = PushSync(db, server, server, clock = { now }, holdSeconds = { 0L }),
         pull = PullSync(db, server, clock = { now }, newId = { "srv-${nextId++}" }),
         db = db,
         clock = { now },
+        gate = gate,
+        sharedState = state,
     )
 
     private val spesa = NewTransaction(
@@ -111,5 +121,43 @@ class SyncRunnerTest {
         assertEquals(1, server.maxActiveCalls)
         assertEquals(1, server.addCalls)
         assertEquals(1, server.transactions.size)
+    }
+
+    @Test
+    fun dueRunnerConLoStessoLucchettoNonSiSovrappongono() = runBlocking {
+        val via = CompletableDeferred<Behaviour>()
+        server.onAdd = { via.await() }
+        inCoda()
+        val gate = Mutex()
+        val stato = MutableStateFlow<SyncState>(SyncState.Idle)
+        val vecchio = runner(gate, stato)
+        val nuovo = runner(gate, stato) // come dopo un cambio di token
+
+        val primo = async { vecchio.run(force = true) }
+        withTimeout(5_000) { while (server.addCalls == 0) delay(10) }
+        val secondo = async { nuovo.run(force = true) }
+        delay(200) // tempo per il secondo giro di partire, se potesse
+        via.complete(Behaviour.Ok)
+        primo.await()
+        secondo.await()
+
+        assertEquals(1, server.maxActiveCalls)
+        assertEquals(1, server.addCalls)
+        assertEquals(1, server.transactions.size)
+        assertEquals(SyncState.Done(now), nuovo.state.value)
+    }
+
+    @Test
+    fun giroAnnullatoNonRestaInCorso() = runBlocking {
+        server.onAdd = { awaitCancellation() }
+        inCoda()
+        val runner = runner()
+
+        val giro = launch { runner.run(force = true) }
+        withTimeout(5_000) { while (server.addCalls == 0) delay(10) }
+        assertEquals(SyncState.Running, runner.state.value)
+        giro.cancelAndJoin()
+
+        assertEquals(SyncState.Idle, runner.state.value)
     }
 }

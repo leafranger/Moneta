@@ -13,35 +13,46 @@ import kotlin.coroutines.cancellation.CancellationException
  * I giri non si sovrappongono mai: [PushSync] non è rientrante (riprende le righe `processing`),
  * quindi ogni invio e ogni download passa da qui, uno alla volta.
  *
+ * Lucchetto e stato appartengono a chi crea i runner (AppContainer), non al singolo runner: un
+ * runner nuovo (es. dopo un cambio di token) aspetta il giro di quello vecchio.
+ *
  * @param clock ora corrente in secondi Unix.
+ * @param gate lucchetto condiviso da tutti i runner dello stesso database.
+ * @param sharedState stato condiviso, mostrato dalla shell.
  */
 class SyncRunner(
     private val push: PushSync,
     private val pull: PullSync,
     private val db: FinanzeDatabase,
     private val clock: () -> Long,
+    private val gate: Mutex = Mutex(),
+    private val sharedState: MutableStateFlow<SyncState> = MutableStateFlow(SyncState.Idle),
 ) {
-    private val mutex = Mutex()
-    private val _state = MutableStateFlow<SyncState>(SyncState.Idle)
-    val state: StateFlow<SyncState> = _state.asStateFlow()
+    val state: StateFlow<SyncState> = sharedState.asStateFlow()
 
     /**
      * Un giro alla volta (Mutex). Invio se ci sono righe attive; poi download se [force] o se
      * l'ultimo ha più di [STALE_SECONDS] secondi. Token rifiutato o server irraggiungibile durante
      * l'invio fermano il giro; altrimenti vale l'esito del download, o Done se non era dovuto.
      */
-    suspend fun run(force: Boolean): SyncState = mutex.withLock {
-        _state.value = SyncState.Running
-        val result = try {
-            round(force)
-        } catch (e: CancellationException) {
-            throw e
-        } catch (e: Exception) {
-            // Rete di sicurezza: es. database chiuso dal blocco tra invio e download
-            SyncState.Error("Sincronizzazione interrotta (${e.javaClass.simpleName})")
+    suspend fun run(force: Boolean): SyncState = gate.withLock {
+        val before = sharedState.value
+        sharedState.value = SyncState.Running
+        try {
+            val result = try {
+                round(force)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                // Rete di sicurezza: es. database chiuso dal blocco tra invio e download
+                SyncState.Error("Sincronizzazione interrotta (${e.javaClass.simpleName})")
+            }
+            sharedState.value = result
+            result
+        } finally {
+            // Giro annullato (es. blocco): non resta "in corso", torna l'esito di prima
+            if (sharedState.value == SyncState.Running) sharedState.value = before
         }
-        _state.value = result
-        result
     }
 
     private suspend fun round(force: Boolean): SyncState {

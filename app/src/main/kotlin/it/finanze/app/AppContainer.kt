@@ -20,6 +20,10 @@ import it.finanze.app.sync.SyncWorker
 import it.finanze.ezb.EzbClient
 import it.finanze.ezb.EzbConfigs
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.sync.Mutex
 import it.finanze.app.security.tokenFingerprint as fingerprintOf
 
 /**
@@ -46,6 +50,16 @@ class AppContainer(private val context: Context, scope: CoroutineScope) {
     val writer = LocalWriter(db = ::database, clock = { System.currentTimeMillis() / 1000 })
     private var token: String? = null
     private var runner: SyncRunner? = null
+
+    /**
+     * Lucchetto e stato di tutti i runner, per tutta la vita del processo: un runner nuovo (dopo un
+     * cambio di token) non parte finché il giro di quello vecchio non è finito.
+     */
+    private val syncGate = Mutex()
+    private val syncStateFlow = MutableStateFlow<SyncState>(SyncState.Idle)
+
+    /** Esito dell'ultimo giro di sync, qualunque runner l'abbia fatto. */
+    val syncState: StateFlow<SyncState> = syncStateFlow.asStateFlow()
 
     /** Il telefono ha PIN, sequenza, password o impronta: senza, la chiave Keystore non si può creare. */
     fun deviceIsSecure(): Boolean = context.getSystemService(KeyguardManager::class.java).isDeviceSecure
@@ -112,7 +126,7 @@ class AppContainer(private val context: Context, scope: CoroutineScope) {
         val remote = EzbRemoteSource(EzbClient(EzbConfigs.lan(t)))
         val clock = { System.currentTimeMillis() / 1000 }
         val push = PushSync(database, remote, remote, clock, holdSeconds = { prefs.undoSeconds.toLong() })
-        return SyncRunner(push, PullSync(database, remote, clock), database, clock).also { runner = it }
+        return SyncRunner(push, PullSync(database, remote, clock), database, clock, syncGate, syncStateFlow).also { runner = it }
     }
 
     /** Avvia un giro di sync se l'app è sbloccata: invio della coda, download se i dati sono vecchi (o se [force]). */

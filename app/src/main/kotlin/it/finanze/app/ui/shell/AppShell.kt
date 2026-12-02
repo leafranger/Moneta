@@ -87,7 +87,6 @@ import it.finanze.app.ui.theme.MonetaMotion
 import it.finanze.app.ui.transactions.TransactionsScreen
 import it.finanze.app.ui.transactions.TransactionsViewModel
 import kotlin.math.abs
-import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.launch
 
@@ -156,8 +155,7 @@ private fun Shell(
     var overlay by stato::overlay
     val ridotte = LocalReducedMotion.current
 
-    val syncFlow = remember(db) { container.syncRunner()?.state ?: MutableStateFlow(SyncState.Idle) }
-    val syncState by syncFlow.collectAsState()
+    val syncState by container.syncState.collectAsState()
     val errori by remember(db) {
         db.transactionDao().observeCountIn(ERROR_STATUSES).catch { emit(0) }
     }.collectAsState(initial = 0)
