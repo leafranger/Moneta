@@ -1,0 +1,252 @@
+package it.finanze.app
+
+import androidx.room.Room
+import androidx.test.core.app.ApplicationProvider
+import androidx.test.ext.junit.runners.AndroidJUnit4
+import it.finanze.app.FakeServer.Behaviour
+import it.finanze.app.data.local.FinanzeDatabase
+import it.finanze.app.data.local.LocalWriter
+import it.finanze.app.data.local.MetaKeys
+import it.finanze.app.data.local.NewPlace
+import it.finanze.app.data.local.NewTransaction
+import it.finanze.app.data.local.OutboxStatus
+import it.finanze.app.data.local.SyncStatus
+import it.finanze.app.sync.PushSync
+import it.finanze.app.sync.SyncState
+import it.finanze.ezb.EzbException
+import it.finanze.ezb.dto.TagDto
+import it.finanze.ezb.dto.TransactionCreateDto
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.runBlocking
+import org.junit.After
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Before
+import org.junit.Rule
+import org.junit.Test
+import org.junit.rules.TemporaryFolder
+import org.junit.runner.RunWith
+import java.net.SocketTimeoutException
+
+// L'invio porta sul server ogni spesa una sola volta, e classifica gli esiti
+@RunWith(AndroidJUnit4::class)
+class PushSyncTest {
+
+    @get:Rule val tmp = TemporaryFolder()
+
+    private lateinit var db: FinanzeDatabase
+    private var now = 1_796_047_500L
+    private var hold = 0L
+    private val server = FakeServer()
+
+    @Before
+    fun apri() {
+        db = FinanzeDatabase.create(ApplicationProvider.getApplicationContext(), passphrase = null)
+    }
+
+    @After
+    fun chiudi() = db.close()
+
+    private fun writer() = LocalWriter(db = { db }, clock = { now })
+
+    private fun sync() = PushSync(
+        db, server, server,
+        clock = { server.now = now; now },
+        holdSeconds = { hold },
+    )
+
+    private val spesa = NewTransaction(
+        type = 3, categoryId = "5", sourceAccountId = "2", destinationAccountId = null,
+        amountCents = 1250, tagIds = emptyList(), comment = "caffè", time = 1_796_040_000, utcOffsetMinutes = 60,
+    )
+
+    private suspend fun coda(id: String) = db.outboxDao().byEntity(id)!!
+    private suspend fun riga(id: String) = db.transactionDao().byLocalId(id)!!
+
+    @Test
+    fun speseOfflineArrivanoUnaVolta() = runBlocking {
+        db.close()
+        val file = tmp.newFile("push.db").also { it.delete() }.absolutePath
+        fun apriFile() = Room.databaseBuilder(ApplicationProvider.getApplicationContext(), FinanzeDatabase::class.java, file).build()
+        db = apriFile()
+        val a = writer().save(spesa)!!
+        val b = writer().save(spesa.copy(amountCents = 300))!!
+        db.close()
+        db = apriFile()
+
+        assertEquals(SyncState.Done(now), sync().push())
+        assertEquals(SyncState.Done(now), sync().push())
+
+        assertEquals(2, server.transactions.size)
+        assertEquals(2, server.addCalls)
+        for (id in listOf(a, b)) {
+            val r = riga(id)
+            assertEquals(SyncStatus.SYNCED, r.syncStatus)
+            assertNotNull(r.remoteId)
+            assertNotNull(r.baseHash)
+        }
+        assertEquals(0, db.outboxDao().countActive())
+    }
+
+    @Test
+    fun negozioPrimaDellaSpesa() = runBlocking {
+        var tagCallsAllInvio = -1
+        var inviata: TransactionCreateDto? = null
+        server.onAdd = { req -> tagCallsAllInvio = server.tagCalls; inviata = req; Behaviour.Ok }
+        val id = writer().save(spesa.copy(tagIds = listOf("9"), newPlace = NewPlace("Bar Nuovo", "5")))!!
+
+        sync().push()
+
+        assertEquals(1, tagCallsAllInvio)
+        val remoteTag = server.tags.single { it.name == "Bar Nuovo" }.id
+        assertEquals(listOf(remoteTag, "9").sorted(), inviata!!.tagIds.sorted())
+        assertEquals(listOf(remoteTag, "9").sorted().joinToString(","), riga(id).tagIds)
+        assertEquals(false, db.tagDao().byId(remoteTag)!!.pending)
+    }
+
+    @Test
+    fun tagCollegatoSenzaMaiuscole() = runBlocking {
+        server.tags += TagDto(id = "31", name = "Coop", groupId = "5")
+        val id = writer().save(spesa.copy(newPlace = NewPlace(" coop", "5")))!!
+        val localTag = riga(id).tagIds
+
+        sync().push()
+
+        assertEquals(0, server.tagCalls)
+        assertEquals("31", riga(id).tagIds)
+        assertEquals(listOf("31"), server.transactions.single().tagIds)
+        assertNull(db.tagDao().byId(localTag))
+        assertNull(db.outboxDao().byEntity(localTag))
+        assertNotNull(db.tagDao().byId("31"))
+    }
+
+    @Test
+    fun tagInAltroGruppo() = runBlocking {
+        server.tags += TagDto(id = "31", name = "Coop", groupId = "7")
+        val id = writer().save(spesa.copy(newPlace = NewPlace("Coop", "5")))!!
+        val localTag = riga(id).tagIds
+
+        assertEquals(SyncState.Done(now), sync().push())
+
+        assertEquals(OutboxStatus.FAILED, coda(localTag).status)
+        assertEquals("Esiste già un'etichetta «Coop» in un altro gruppo", coda(localTag).lastError)
+        assertEquals(OutboxStatus.FAILED, coda(id).status)
+        assertEquals(SyncStatus.FAILED, riga(id).syncStatus)
+        assertTrue(coda(id).lastError!!.startsWith("Negozio «"))
+        assertEquals(0, server.addCalls)
+        assertEquals(0, server.tagCalls)
+    }
+
+    @Test
+    fun rifiuto4xxPassaAllaRigaDopo() = runBlocking {
+        server.onAdd = { if (server.addCalls == 1) Behaviour.Throw(EzbException.Api(200001, "categoria inesistente", 400)) else Behaviour.Ok }
+        val a = writer().save(spesa)!!
+        val b = writer().save(spesa.copy(amountCents = 300))!!
+
+        assertEquals(SyncState.Done(now), sync().push())
+
+        assertEquals(OutboxStatus.FAILED, coda(a).status)
+        assertEquals("categoria inesistente (codice 200001)", coda(a).lastError)
+        assertEquals(SyncStatus.FAILED, riga(a).syncStatus)
+        assertEquals(SyncStatus.SYNCED, riga(b).syncStatus)
+        assertEquals(300L, server.transactions.single().sourceAmount)
+        assertNotNull(db.metadataDao().get(MetaKeys.LAST_PUSH_ERROR))
+    }
+
+    @Test
+    fun tokenRevocatoFermaTutto() = runBlocking {
+        server.onAdd = { Behaviour.Throw(EzbException.Unauthorized()) }
+        val a = writer().save(spesa)!!
+        val b = writer().save(spesa.copy(amountCents = 300))!!
+
+        assertEquals(SyncState.TokenInvalid(), sync().push())
+
+        assertEquals(1, server.addCalls)
+        for (id in listOf(a, b)) {
+            assertEquals(OutboxStatus.PENDING, coda(id).status)
+            assertEquals(SyncStatus.PENDING, riga(id).syncStatus)
+        }
+    }
+
+    @Test
+    fun reteAssenteFermaIlGiro() = runBlocking {
+        server.onAdd = { Behaviour.Throw(EzbException.Network(SocketTimeoutException("timeout"))) }
+        val a = writer().save(spesa)!!
+        writer().save(spesa.copy(amountCents = 300))
+
+        assertEquals(SyncState.Offline, sync().push())
+
+        assertEquals(1, server.addCalls)
+        assertEquals(OutboxStatus.PENDING, coda(a).status)
+        assertEquals(SyncStatus.PENDING, riga(a).syncStatus)
+        assertEquals(now, coda(a).ambiguousSince)
+        assertEquals(0, coda(a).transientFailures)
+        assertNull(db.metadataDao().get(MetaKeys.LAST_PUSH_ERROR))
+    }
+
+    @Test
+    fun troppiErroriServerDiventanoDaControllare() = runBlocking {
+        server.onAdd = { Behaviour.Throw(EzbException.Api(500001, "errore interno", 502)) }
+        val id = writer().save(spesa)!!
+
+        for (volta in 1..2) {
+            assertTrue(sync().push() is SyncState.Error)
+            assertEquals(OutboxStatus.PENDING, coda(id).status)
+            assertEquals(volta, coda(id).transientFailures)
+            assertEquals(now, coda(id).ambiguousSince)
+        }
+        sync().push()
+
+        assertEquals(OutboxStatus.NEEDS_REVIEW, coda(id).status)
+        assertEquals(SyncStatus.NEEDS_REVIEW, riga(id).syncStatus)
+        assertNotNull(coda(id).lastError)
+        assertNotNull(db.metadataDao().get(MetaKeys.LAST_PUSH_ERROR))
+    }
+
+    @Test
+    fun richiesteTroppeNonAmbiguo() = runBlocking {
+        server.onAdd = { Behaviour.Throw(EzbException.Api(0, "troppe richieste", 429)) }
+        val id = writer().save(spesa)!!
+        writer().save(spesa.copy(amountCents = 300))
+
+        sync().push()
+
+        assertEquals(1, server.addCalls)
+        assertEquals(OutboxStatus.PENDING, coda(id).status)
+        assertNull(coda(id).ambiguousSince)
+        assertEquals(0, coda(id).transientFailures)
+    }
+
+    @Test
+    fun rigaGiovaneNonParte() = runBlocking {
+        hold = 5
+        val salvata = now - 2
+        val id = LocalWriter(db = { db }, clock = { salvata }).save(spesa)!!
+
+        assertEquals(SyncState.Done(now), sync().push())
+        assertEquals(0, server.addCalls)
+        assertEquals(OutboxStatus.PENDING, coda(id).status)
+
+        now += 4
+        sync().push()
+        assertEquals(1, server.addCalls)
+        assertEquals(SyncStatus.SYNCED, riga(id).syncStatus)
+    }
+
+    @Test
+    fun erroreSiCancellaConCodaPulita() = runBlocking {
+        server.onAdd = { Behaviour.Throw(EzbException.Api(200001, "rifiutata", 400)) }
+        writer().save(spesa)
+        sync().push()
+        assertNotNull(db.metadataDao().get(MetaKeys.LAST_PUSH_ERROR))
+
+        server.onAdd = { Behaviour.Ok }
+        writer().save(spesa.copy(amountCents = 300))
+        sync().push()
+
+        assertNull(db.metadataDao().get(MetaKeys.LAST_PUSH_ERROR))
+        assertEquals(1, db.outboxDao().observeProblems().first().size)
+    }
+}

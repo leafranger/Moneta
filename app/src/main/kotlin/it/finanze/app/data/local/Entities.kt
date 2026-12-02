@@ -120,7 +120,7 @@ data class OutboxEntity(
     /** Uno di [OutboxStatus]. */
     val status: String,
     val attempts: Int = 0,
-    /** Da quando l'esito dell'invio è sconosciuto (millisecondi); null se noto. */
+    /** Da quando l'esito dell'invio è sconosciuto (secondi Unix); null se noto. */
     val ambiguousSince: Long? = null,
     /** Esiti sconosciuti consecutivi non dovuti alla rete. */
     val transientFailures: Int = 0,

@@ -202,6 +202,9 @@ abstract class MetadataDao {
 
     suspend fun put(key: String, value: String) = insert(MetadataEntity(key, value))
 
+    @Query("DELETE FROM metadata WHERE `key` = :key")
+    abstract suspend fun delete(key: String)
+
     @Query("SELECT value FROM metadata WHERE `key` = :key")
     abstract fun observe(key: String): Flow<String?>
 }
