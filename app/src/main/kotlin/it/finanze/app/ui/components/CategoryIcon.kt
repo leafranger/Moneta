@@ -89,6 +89,7 @@ import it.finanze.app.data.local.CategoryEntity
 import it.finanze.app.domain.CategoryNode
 import it.finanze.app.domain.EzbIcons
 import it.finanze.app.domain.IconKey2
+import it.finanze.app.ui.theme.contrastRatio
 
 /** Colore delle categorie senza un colore valido. */
 private val ColoreNeutro = Color(0xFF6B6680)
@@ -104,7 +105,14 @@ fun CategoryEntity.badge(): Pair<ImageVector, Color> =
 fun CategoryNode?.badge(): Pair<ImageVector, Color> =
     (this?.icon ?: IconKey2.OTHER).vector() to (this?.color?.let { Color(it) } ?: ColoreNeutro)
 
-/** Quadrato arrotondato nel colore della categoria con l'icona bianca. */
+/** Icona quasi nera su fondo chiaro (giallo, lime), come il testo sul pieno di Entrata. */
+private val IconaScura = Color(0xFF0E0F0C)
+
+/** Colore dell'icona sul fondo [bg]: bianco o quasi nero, quello con più contrasto. */
+fun badgeIconColor(bg: Color): Color =
+    if (contrastRatio(Color.White, bg) >= contrastRatio(IconaScura, bg)) Color.White else IconaScura
+
+/** Quadrato arrotondato nel colore della categoria con l'icona bianca o scura, la più leggibile. */
 @Composable
 fun CategoryBadge(icon: ImageVector, color: Color, size: Dp = 28.dp) {
     Box(
@@ -113,7 +121,7 @@ fun CategoryBadge(icon: ImageVector, color: Color, size: Dp = 28.dp) {
             .background(color, RoundedCornerShape(9.dp)),
         contentAlignment = Alignment.Center,
     ) {
-        Icon(icon, contentDescription = null, tint = Color.White.copy(alpha = 0.6f), modifier = Modifier.size(size * 0.6f))
+        Icon(icon, contentDescription = null, tint = badgeIconColor(color), modifier = Modifier.size(size * 0.6f))
     }
 }
 
