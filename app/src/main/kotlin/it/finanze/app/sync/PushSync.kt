@@ -60,6 +60,7 @@ class PushSync(
     }
 
     private suspend fun drain(): SyncState {
+        resumeInterrupted()
         val round = Round()
         for (row in db.outboxDao().active()) {
             val step = when (row.op) {
@@ -71,6 +72,16 @@ class PushSync(
         }
         if (!round.errors && db.outboxDao().countActive() == 0) db.metadataDao().delete(MetaKeys.LAST_PUSH_ERROR)
         return SyncState.Done(clock())
+    }
+
+    /**
+     * Le righe rimaste `processing` (app chiusa o bloccata a metà invio) tornano `pending` con esito
+     * sconosciuto, da quando sono partite.
+     */
+    private suspend fun resumeInterrupted() {
+        for (row in db.outboxDao().active().filter { it.status == OutboxStatus.PROCESSING }) {
+            save(row.copy(status = OutboxStatus.PENDING, ambiguousSince = row.ambiguousSince ?: row.updatedAt))
+        }
     }
 
     private suspend fun pushTag(row: OutboxEntity, round: Round): Step {
@@ -123,13 +134,24 @@ class PushSync(
         }
         val sent = markProcessing(row) ?: return Step.Next
         val dto = try {
-            write.addTransaction(tx.toCreateDto(sent.clientSessionId ?: sent.entityId))
+            // Esito sconosciuto da troppo: l'anti-duplicato del server potrebbe averla dimenticata
+            val found = if (pastWindow(sent)) candidates(sent, tx) else emptyList()
+            when (found.size) {
+                0 -> write.addTransaction(tx.toCreateDto(sent.clientSessionId ?: sent.entityId))
+                1 -> found.single()
+                else -> null
+            }
         } catch (e: EzbException) {
             return outcome(sent, "Spesa", e, round)
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
             return interrupted(sent, e, mayHaveArrived = e is IOException)
+        }
+        if (dto == null) {
+            save(sent.copy(status = OutboxStatus.NEEDS_REVIEW, lastError = MAYBE_SENT))
+            recordError("Spesa", MAYBE_SENT, round)
+            return Step.Next
         }
         try {
             link(sent, tx, dto)
@@ -139,6 +161,23 @@ class PushSync(
             return interrupted(sent, e, mayHaveArrived = true)
         }
         return Step.Next
+    }
+
+    /** Vero se l'esito è sconosciuto da più di [AMBIGUITY_WINDOW] secondi. */
+    private fun pastWindow(row: OutboxEntity): Boolean =
+        row.ambiguousSince?.let { clock() - it > AMBIGUITY_WINDOW } == true
+
+    /**
+     * Spese del server, vicine per orario, che potrebbero essere questa già arrivata.
+     * Non lo sono quelle collegate a una riga locale prima dell'esito sconosciuto; una copia scaricata
+     * dopo da un pull invece sì.
+     */
+    private suspend fun candidates(row: OutboxEntity, tx: TransactionEntity): List<TransactionDto> {
+        val since = requireNotNull(row.ambiguousSince)
+        return read.transactionsBetween(tx.time - SEARCH_MARGIN, tx.time + SEARCH_MARGIN).filter { dto ->
+            val local = db.transactionDao().byRemoteId(dto.id)
+            tx.matches(dto) && !(local?.syncStatus == SyncStatus.SYNCED && local.localUpdatedAt < since)
+        }
     }
 
     /**
@@ -268,6 +307,7 @@ class PushSync(
         const val AMBIGUITY_WINDOW = 240L
         const val SEARCH_MARGIN = 60L
         const val MAX_TRANSIENT = 3
+        private const val MAYBE_SENT = "Potrebbe essere già sul server"
         private val ACTIVE = listOf(OutboxStatus.PENDING, OutboxStatus.PROCESSING)
     }
 }

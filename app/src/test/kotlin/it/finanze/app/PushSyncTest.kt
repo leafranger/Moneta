@@ -11,6 +11,7 @@ import it.finanze.app.data.local.NewPlace
 import it.finanze.app.data.local.NewTransaction
 import it.finanze.app.data.local.OutboxStatus
 import it.finanze.app.data.local.SyncStatus
+import it.finanze.app.data.remote.toCreateDto
 import it.finanze.app.sync.PushSync
 import it.finanze.app.sync.SyncState
 import it.finanze.ezb.EzbException
@@ -296,5 +297,160 @@ class PushSyncTest {
 
         assertNull(db.metadataDao().get(MetaKeys.LAST_PUSH_ERROR))
         assertEquals(1, db.outboxDao().observeProblems().first().size)
+    }
+
+    @Test
+    fun timeoutDopoSalvataggioEntro4Minuti() = runBlocking {
+        server.onAdd = { if (server.addCalls == 1) Behaviour.SaveThenTimeout else Behaviour.Ok }
+        val id = writer().save(spesa)!!
+        assertEquals(SyncState.Offline, sync().push())
+
+        now += 100
+        assertEquals(SyncState.Done(now), sync().push())
+
+        assertEquals(1, server.transactions.size)
+        assertEquals(0, server.listCalls)
+        assertEquals(SyncStatus.SYNCED, riga(id).syncStatus)
+        assertEquals(server.transactions.single().id, riga(id).remoteId)
+    }
+
+    @Test
+    fun timeoutERiavvioDelServerOltre4Minuti() = runBlocking {
+        server.onAdd = { if (server.addCalls == 1) Behaviour.SaveThenTimeout else Behaviour.Ok }
+        val id = writer().save(spesa)!!
+        sync().push()
+
+        server.restart()
+        now += 600
+        assertEquals(SyncState.Done(now), sync().push())
+
+        assertEquals(1, server.transactions.size)
+        assertEquals(1, server.addCalls)
+        assertEquals(SyncStatus.SYNCED, riga(id).syncStatus)
+        assertEquals(server.transactions.single().id, riga(id).remoteId)
+        assertNotNull(riga(id).baseHash)
+        assertNull(db.outboxDao().byEntity(id))
+    }
+
+    @Test
+    fun timeoutSenzaSalvataggioOltre4Minuti() = runBlocking {
+        server.onAdd = { if (server.addCalls == 1) Behaviour.Timeout else Behaviour.Ok }
+        val id = writer().save(spesa)!!
+        sync().push()
+
+        now += 600
+        assertEquals(SyncState.Done(now), sync().push())
+
+        assertEquals(1, server.listCalls)
+        assertEquals(1, server.transactions.size)
+        assertEquals(SyncStatus.SYNCED, riga(id).syncStatus)
+        assertEquals(server.transactions.single().id, riga(id).remoteId)
+    }
+
+    @Test
+    fun dueCandidateDaControllare() = runBlocking {
+        server.onAdd = { Behaviour.SaveThenTimeout }
+        val id = writer().save(spesa)!!
+        sync().push()
+        server.transactions += server.transactions.single().copy(id = "77")
+        server.restart()
+
+        now += 600
+        assertEquals(SyncState.Done(now), sync().push())
+
+        assertEquals(1, server.addCalls)
+        assertEquals(2, server.transactions.size)
+        assertEquals(OutboxStatus.NEEDS_REVIEW, coda(id).status)
+        assertEquals("Potrebbe essere già sul server", coda(id).lastError)
+        assertEquals(SyncStatus.NEEDS_REVIEW, riga(id).syncStatus)
+        assertNull(riga(id).remoteId)
+        assertNotNull(db.metadataDao().get(MetaKeys.LAST_PUSH_ERROR))
+    }
+
+    @Test
+    fun copiaScaricataContaComeCandidata() = runBlocking {
+        server.onAdd = { if (server.addCalls == 1) Behaviour.SaveThenTimeout else Behaviour.Ok }
+        val id = writer().save(spesa)!!
+        sync().push()
+        val remoteId = server.transactions.single().id
+        // Come la lascerebbe un pull dopo il timeout
+        db.transactionDao().insertLocal(
+            riga(id).copy(
+                localId = "scaricata", remoteId = remoteId, syncStatus = SyncStatus.SYNCED,
+                localUpdatedAt = coda(id).ambiguousSince!! + 10,
+            ),
+        )
+
+        server.restart()
+        now += 600
+        sync().push()
+
+        assertEquals(1, server.transactions.size)
+        assertEquals(1, db.transactionDao().count())
+        assertNull(db.transactionDao().byLocalId("scaricata"))
+        assertEquals(remoteId, riga(id).remoteId)
+        assertEquals(SyncStatus.SYNCED, riga(id).syncStatus)
+    }
+
+    @Test
+    fun speseCollegatePrimaNonSonoCandidate() = runBlocking {
+        server.onAdd = { Behaviour.Ok }
+        val prima = writer().save(spesa)!!
+        sync().push()
+        val primaRemote = riga(prima).remoteId!!
+
+        server.onAdd = { if (server.addCalls == 2) Behaviour.Timeout else Behaviour.Ok }
+        now += 10
+        val id = writer().save(spesa)!!
+        sync().push()
+
+        now += 600
+        sync().push()
+
+        assertEquals(2, server.transactions.size)
+        assertEquals(primaRemote, riga(prima).remoteId)
+        assertEquals(SyncStatus.SYNCED, riga(id).syncStatus)
+        assertTrue(riga(id).remoteId != primaRemote)
+    }
+
+    @Test
+    fun processingRipresoComeAmbiguo() = runBlocking {
+        val id = writer().save(spesa)!!
+        // Il server l'ha salvata, ma il blocco ha fermato l'invio prima della risposta
+        server.addTransaction(riga(id).toCreateDto(id))
+        db.outboxDao().update(coda(id).copy(status = OutboxStatus.PROCESSING, updatedAt = now))
+
+        server.restart()
+        now += 600
+        assertEquals(SyncState.Done(now), sync().push())
+
+        assertEquals(1, server.transactions.size)
+        assertEquals(1, server.addCalls)
+        assertEquals(SyncStatus.SYNCED, riga(id).syncStatus)
+        assertEquals(server.transactions.single().id, riga(id).remoteId)
+    }
+
+    @Test
+    fun inviaComunqueUsaIlNuovoIdNeiRitentativi() = runBlocking {
+        server.onAdd = { Behaviour.Throw(EzbException.Api(500001, "errore interno", 502)) }
+        val id = writer().save(spesa)!!
+        repeat(3) { sync().push() }
+        assertEquals(OutboxStatus.NEEDS_REVIEW, coda(id).status)
+        assertTrue(writer().sendAnyway(id))
+        val nuovo = coda(id).clientSessionId!!
+        assertTrue(nuovo != id)
+
+        val inviati = mutableListOf<String>()
+        server.onAdd = { req ->
+            inviati += req.clientSessionId
+            if (inviati.size == 1) Behaviour.SaveThenTimeout else Behaviour.Ok
+        }
+        assertEquals(SyncState.Offline, sync().push())
+        now += 60
+        assertEquals(SyncState.Done(now), sync().push())
+
+        assertEquals(listOf(nuovo, nuovo), inviati)
+        assertEquals(1, server.transactions.size)
+        assertEquals(SyncStatus.SYNCED, riga(id).syncStatus)
     }
 }

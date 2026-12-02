@@ -129,7 +129,7 @@ abstract class TransactionDao {
     abstract suspend fun insertLocal(item: TransactionEntity)
 
     @Query("SELECT * FROM transactions WHERE remoteId = :remoteId")
-    protected abstract suspend fun byRemoteId(remoteId: String): TransactionEntity?
+    abstract suspend fun byRemoteId(remoteId: String): TransactionEntity?
 
     @Update abstract suspend fun save(item: TransactionEntity)
 
