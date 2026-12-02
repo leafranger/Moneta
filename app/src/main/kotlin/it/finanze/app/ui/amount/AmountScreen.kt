@@ -1,10 +1,5 @@
 package it.finanze.app.ui.amount
 
-import androidx.activity.compose.BackHandler
-import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.core.tween
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -71,7 +66,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import it.finanze.app.domain.Items
-import it.finanze.app.ui.category.CategoryPicker
+import it.finanze.app.ui.category.CategoryPickerSheet
 import it.finanze.app.ui.components.AmountDisplay
 import it.finanze.app.ui.components.CategoryIcon
 import it.finanze.app.ui.components.Keypad
@@ -86,7 +81,6 @@ import it.finanze.app.ui.components.noKindSwipe
 import it.finanze.app.ui.components.swipeToChangeKind
 import it.finanze.app.ui.components.vector
 import it.finanze.app.ui.theme.MonetaColors
-import it.finanze.app.ui.theme.MonetaMotion
 import java.text.Normalizer
 import kotlinx.coroutines.launch
 
@@ -208,28 +202,19 @@ fun AmountScreen(
                 }
             }
         }
+    }
 
-        // Selettore di categoria a tutto schermo, sopra la pagina
-        AnimatedVisibility(
-            visible = selettore,
-            enter = fadeIn(tween(MonetaMotion.Fast)),
-            exit = fadeOut(tween(MonetaMotion.Fast)),
-        ) {
-            BackHandler { chiudiSelettore() }
-            // La Surface ferma i tocchi: non arrivano al tastierino sotto
-            Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
-                CategoryPicker(
-                    tree = choices.tree,
-                    recent = choices.recent,
-                    selectedId = ui.categoryId,
-                    onPick = {
-                        vm.setCategory(it)
-                        chiudiSelettore()
-                    },
-                    onClose = ::chiudiSelettore,
-                )
-            }
-        }
+    if (selettore) {
+        CategoryPickerSheet(
+            tree = choices.tree,
+            recent = choices.recent,
+            selectedId = ui.categoryId,
+            onPick = {
+                vm.setCategory(it)
+                chiudiSelettore()
+            },
+            onDismiss = ::chiudiSelettore,
+        )
     }
 
     if (dettagli) {
