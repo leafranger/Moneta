@@ -103,8 +103,7 @@ private fun idCoppia(da: String, a: String) = "$da$SEPARATORE_COPPIA$a"
 /**
  * Scelte dell'utente. [luogo] vale solo per le uscite; [altriTag] sono i tag non-luogo di un'abituale.
  * [categoriaScelta] è vero se la categoria l'ha scelta l'utente (selettore) o viene da un'abituale:
- * allora non la cambia l'articolo, e resta passando a un negozio senza storico; altrimenti segue
- * articolo e negozio (o la coppia di conti). [ieri] = ieri alla stessa ora del salvataggio.
+ * allora non la cambiano né l'articolo né il negozio (o la coppia di conti); altrimenti li segue. [ieri] = ieri alla stessa ora del salvataggio.
  */
 private data class Scelte(
     val kind: TxKind,
@@ -416,8 +415,8 @@ class AmountViewModel(
 
     /**
      * Tocco su un chip. Uscita: sceglie il negozio (un secondo tocco lo toglie); Entrata: sceglie la
-     * categoria; Trasferimento: sceglie i due conti. La categoria segue articolo e negozio (o la coppia);
-     * senza storico si azzera, salvo quella scelta dall'utente.
+     * categoria; Trasferimento: sceglie i due conti. La categoria segue articolo e negozio (o la coppia),
+     * e senza storico si azzera; quella scelta dall'utente invece resta.
      */
     fun selectPlace(id: String) {
         val d = dati.value ?: return
@@ -455,12 +454,12 @@ class AmountViewModel(
         scelte.update { s -> if (d.categoria(id, s.kind) != null) s.copy(categoryId = id, categoriaScelta = true) else s }
     }
 
-    /** Categoria dallo storico (articolo, negozio o coppia); senza, resta solo quella scelta dall'utente. */
-    private fun Scelte.conCategoria(dalloStorico: String?): Scelte = when {
-        dalloStorico != null -> copy(categoryId = dalloStorico, categoriaScelta = false)
-        categoriaScelta -> this
-        else -> copy(categoryId = null)
-    }
+    /**
+     * Categoria dallo storico (articolo, negozio o coppia), salvo quella scelta dall'utente, che resta
+     * finché non ne sceglie un'altra nel selettore.
+     */
+    private fun Scelte.conCategoria(dalloStorico: String?): Scelte =
+        if (categoriaScelta) this else copy(categoryId = dalloStorico)
 
     fun setAccount(id: String) = scelte.update { it.copy(accountId = id) }
 

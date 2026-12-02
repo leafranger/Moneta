@@ -165,11 +165,10 @@ class AmountViewModelTest {
         assertEquals("forno", vm.ui.value.selectedPlaceId)
         assertNull(vm.ui.value.categoryId)
         assertFalse(vm.ui.value.canSave)
-        // Una categoria scelta nei Dettagli resta passando a un altro negozio senza storico...
+        // Una categoria scelta dall'utente resta, anche passando a un negozio con storico
         vm.setCategory("spesa")
         vm.selectPlace("bar")
-        assertEquals("caffe", vm.ui.value.categoryId) // ...ma il negozio con storico decide la sua
-        vm.setCategory("spesa")
+        assertEquals("spesa", vm.ui.value.categoryId)
         vm.selectPlace("forno")
         assertEquals("spesa", vm.ui.value.categoryId)
         assertTrue(vm.ui.value.canSave)
@@ -465,6 +464,23 @@ class AmountViewModelTest {
         vm.selectKind(TxKind.EXPENSE)
         assertEquals("spesa", vm.ui.value.categoryId)
         assertEquals("Tè al limone", vm.ui.value.item)
+    }
+
+    @Test
+    fun negozioNonSovrascriveCategoriaEsplicita() = runTest {
+        semina()
+        storicoUscite()
+        storicoArticoli()
+        val vm = vm()
+        vm.attendi { it.places.isNotEmpty() }
+        vm.setCategory("caffe")
+        vm.setItem("Tè al limone")
+        // Conad ha storico (Spesa) e anche l'articolo (Spesa): la scelta dell'utente resta
+        vm.selectPlace("conad")
+        assertEquals("conad", vm.ui.value.selectedPlaceId)
+        assertEquals("caffe", vm.ui.value.categoryId)
+        vm.selectPlace("bar")
+        assertEquals("caffe", vm.ui.value.categoryId)
     }
 
     @Test
