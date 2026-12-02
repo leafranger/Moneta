@@ -145,9 +145,15 @@ private class Dati(
 
     fun nomeConto(id: String?): String? = id?.let { nomeConto[it] }
 
-    /** La categoria [id] se è una figlia visibile del tipo [kind]. */
+    /**
+     * La categoria [id] se è una figlia visibile del tipo [kind], con la principale visibile (come
+     * nell'albero del selettore: una figlia di una principale nascosta non si può scegliere).
+     */
     fun categoria(id: String?, kind: TxKind): CategoryEntity? =
-        id?.let { categoriaPerId[it] }?.takeIf { it.parentId != "0" && !it.hidden && it.type == categoryTypeFor(kind.code) }
+        id?.let { categoriaPerId[it] }?.takeIf {
+            it.parentId != "0" && !it.hidden && it.type == categoryTypeFor(kind.code) &&
+                categoriaPerId[it.parentId]?.let { p -> !p.hidden && p.type == it.type } == true
+        }
 
     private val alberi = mutableMapOf<TxKind, List<CategoryNode>>()
     private val recenti = mutableMapOf<TxKind, List<CategoryNode>>()
