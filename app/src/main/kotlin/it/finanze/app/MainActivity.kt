@@ -29,7 +29,7 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import it.finanze.app.data.local.FinanzeDatabase
 import it.finanze.app.security.AutoUnlock
 import it.finanze.app.security.SecretError
-import it.finanze.app.sync.PullWorker
+import it.finanze.app.sync.SyncWorker
 import it.finanze.app.ui.lock.KeyInvalidatedScreen
 import it.finanze.app.ui.lock.LockScreen
 import it.finanze.app.ui.lock.NoSecureLockScreen
@@ -81,9 +81,9 @@ class MainActivity : FragmentActivity() {
 
     override fun onStart() {
         super.onStart()
-        // Prima si controlla il blocco, poi (se ancora sbloccata) si aggiorna se i dati sono vecchi
+        // Prima si controlla il blocco, poi (se ancora sbloccata) si invia la coda e si aggiorna se i dati sono vecchi
         container.lock.onForeground()
-        container.requestPull()
+        container.requestSync()
     }
 
     override fun onStop() {
@@ -137,7 +137,7 @@ class MainActivity : FragmentActivity() {
             onDone = {
                 vm.consumeDone()
                 replacingToken.value = false
-                PullWorker.schedule(this)
+                SyncWorker.schedule(this)
                 refresh.intValue++
             },
             onNeedsAuth = { authenticate(onSuccess = vm::retryAfterAuth) },
@@ -149,8 +149,8 @@ class MainActivity : FragmentActivity() {
     @Composable
     private fun Home(db: FinanzeDatabase) {
         LaunchedEffect(Unit) {
-            PullWorker.schedule(this@MainActivity)
-            container.requestPull()
+            SyncWorker.schedule(this@MainActivity)
+            container.requestSync()
         }
         AppShell(
             container = container,

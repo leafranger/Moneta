@@ -156,7 +156,7 @@ private fun Shell(
     var overlay by stato::overlay
     val ridotte = LocalReducedMotion.current
 
-    val syncFlow = remember(db) { container.pullSync()?.state ?: MutableStateFlow(SyncState.Idle) }
+    val syncFlow = remember(db) { container.syncRunner()?.state ?: MutableStateFlow(SyncState.Idle) }
     val syncState by syncFlow.collectAsState()
     val errori by remember(db) {
         db.transactionDao().observeCountIn(ERROR_STATUSES).catch { emit(0) }
@@ -305,7 +305,7 @@ private fun Shell(
                             syncState = syncState,
                             tokenFingerprint = container.tokenFingerprint(),
                             onBack = { overlay = null },
-                            onSyncNow = { container.requestPull(force = true) },
+                            onSyncNow = { container.requestSync(force = true) },
                             onReplaceToken = { overlay = null; onReplaceToken() },
                             onWipe = onWipe,
                             modifier = Modifier.safeDrawingPadding(),

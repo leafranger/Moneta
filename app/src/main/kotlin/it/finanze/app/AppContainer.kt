@@ -12,9 +12,11 @@ import it.finanze.app.security.AppLock
 import it.finanze.app.security.KeystoreCipher
 import it.finanze.app.security.SecretStore
 import it.finanze.app.sync.PullSync
-import it.finanze.app.sync.PullWorker
+import it.finanze.app.sync.PushSync
 import it.finanze.app.sync.SyncJobs
+import it.finanze.app.sync.SyncRunner
 import it.finanze.app.sync.SyncState
+import it.finanze.app.sync.SyncWorker
 import it.finanze.ezb.EzbClient
 import it.finanze.ezb.EzbConfigs
 import kotlinx.coroutines.CoroutineScope
@@ -43,7 +45,7 @@ class AppContainer(private val context: Context, scope: CoroutineScope) {
     private var db: FinanzeDatabase? = null
     val writer = LocalWriter(db = ::database, clock = { System.currentTimeMillis() / 1000 })
     private var token: String? = null
-    private var pull: PullSync? = null
+    private var runner: SyncRunner? = null
 
     /** Il telefono ha PIN, sequenza, password o impronta: senza, la chiave Keystore non si può creare. */
     fun deviceIsSecure(): Boolean = context.getSystemService(KeyguardManager::class.java).isDeviceSecure
@@ -68,7 +70,7 @@ class AppContainer(private val context: Context, scope: CoroutineScope) {
         session.beforeClose()
         syncJobs.stopAndJoin()
         synchronized(this) {
-            pull = null
+            runner = null
             token = null
             db?.close()
             db = null
@@ -89,7 +91,7 @@ class AppContainer(private val context: Context, scope: CoroutineScope) {
     fun saveToken(newToken: String) {
         secrets.saveToken(newToken)
         token = newToken
-        pull = null
+        runner = null
     }
 
     /** Prova un token candidato con un download vero, senza salvarlo. */
@@ -98,27 +100,25 @@ class AppContainer(private val context: Context, scope: CoroutineScope) {
         return PullSync(database, EzbRemoteSource(EzbClient(EzbConfigs.lan(candidate)))).pull()
     }
 
-    /** Sync verso il server di casa; null se l'app è bloccata o manca il token. */
+    /**
+     * Sync (invio e download) verso il server di casa; null se l'app è bloccata o manca il token.
+     * Uno solo per sessione: il suo Mutex tiene in fila ogni giro, da qualunque parte arrivi.
+     */
     @Synchronized
-    fun pullSync(): PullSync? {
-        pull?.let { return it }
+    fun syncRunner(): SyncRunner? {
+        runner?.let { return it }
         val database = db ?: return null
         val t = token ?: return null
-        return PullSync(database, EzbRemoteSource(EzbClient(EzbConfigs.lan(t)))).also { pull = it }
+        val remote = EzbRemoteSource(EzbClient(EzbConfigs.lan(t)))
+        val clock = { System.currentTimeMillis() / 1000 }
+        val push = PushSync(database, remote, remote, clock, holdSeconds = { prefs.undoSeconds.toLong() })
+        return SyncRunner(push, PullSync(database, remote, clock), database, clock).also { runner = it }
     }
 
-    /** Avvia un download se l'app è sbloccata e i dati hanno più di 5 minuti (o se [force]). */
-    fun requestPull(force: Boolean = false) {
+    /** Avvia un giro di sync se l'app è sbloccata: invio della coda, download se i dati sono vecchi (o se [force]). */
+    fun requestSync(force: Boolean = false) {
         if (lock.locked.value) return
-        syncJobs.launch { pullIfStale(force) }
-    }
-
-    private suspend fun pullIfStale(force: Boolean) {
-        val sync = pullSync() ?: return
-        val database = database() ?: return
-        val last = database.metadataDao().get(PullSync.KEY_LAST_PULL)?.toLongOrNull()
-        val now = System.currentTimeMillis() / 1000
-        if (force || last == null || now - last > STALE_SECONDS) sync.pull()
+        syncJobs.launch { syncRunner()?.run(force) }
     }
 
     /** Cancella tutto ciò che è sul telefono: database, token, chiave, lavori pianificati. */
@@ -128,10 +128,6 @@ class AppContainer(private val context: Context, scope: CoroutineScope) {
         context.deleteDatabase(FinanzeDatabase.FILE_NAME)
         secrets.wipe()
         cipher.deleteKey()
-        WorkManager.getInstance(context).cancelUniqueWork(PullWorker.NAME)
-    }
-
-    private companion object {
-        const val STALE_SECONDS = 300L
+        WorkManager.getInstance(context).cancelUniqueWork(SyncWorker.NAME)
     }
 }
