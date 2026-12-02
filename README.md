@@ -1,7 +1,9 @@
 # Finanze (Moneta)
 
 App Android personale che usa ezBookkeeping 2.2.0 (homelab) come archivio ufficiale dei dati.
-Design: `docs/superpowers/specs/2026-12-01-finanze-android-design.md`.
+Design: `docs/superpowers/specs/2026-12-01-finanze-android-design.md` (generale) e
+`docs/superpowers/specs/2026-12-01-moneta-ui-design.md` (interfaccia).
+Prossima fase: `docs/superpowers/handoff/2026-12-02-moneta-fase2b-avvio.md`.
 
 ## Moduli
 
@@ -42,6 +44,7 @@ senza mostrarli.
 | --- | --- | --- |
 | 2026-12-01 | Emulatore Finanze_Test (Android 16) | Sblocco PIN; download reale (3 conti, server senza transazioni); token e database cifrati su disco; backup disattivato; modalità aereo → dati locali e "Fuori casa o server spento" in pochi secondi; ritorno rete → aggiornato |
 | 2026-12-01 | Realme GT 2 (Android 14) | Installazione via debug wireless; sblocco; download reale; token e database cifrati; backup disattivato |
+| 2026-12-02 | Realme GT 2 (Android 14) | Interfaccia Moneta (fasi 2a, 2a.1, 2a.2) provata dall'utente: inserimento, abituali, categorie con icone, menu laterale, sblocco automatico; correzioni dai riscontri. Le spese restano in locale (invio al server: fase 2b) |
 
 ## Segreti
 
