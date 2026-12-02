@@ -3,13 +3,13 @@
 App Android personale che usa ezBookkeeping 2.2.0 (homelab) come archivio ufficiale dei dati.
 Design: `docs/superpowers/specs/2026-12-01-finanze-android-design.md` (generale) e
 `docs/superpowers/specs/2026-12-01-moneta-ui-design.md` (interfaccia).
-Prossima fase: `docs/superpowers/handoff/2026-12-02-moneta-fase2b-avvio.md`.
+Prossima fase (2b.2): `docs/superpowers/handoff/2026-12-02-moneta-fase2b2-avvio.md`.
 
 ## Moduli
 
 - `ezb-api`: adapter HTTP verso ezBookkeeping 2.2.0, Kotlin puro (test sul laptop).
 - `app`: app Android (Compose). Database locale cifrato (Room + SQLCipher), token e chiave nel Keystore,
-  sblocco con impronta o PIN, download dal server di casa e consultazione offline.
+  sblocco con impronta o PIN, consultazione offline, invio delle spese salvate e dei negozi nuovi al server di casa, e download.
 
 ## Build e test
 
@@ -37,6 +37,13 @@ fatto dopo averlo acceso (altrimenti la porta mostrata risulta chiusa).
 Ogni dispositivo usa il **proprio** token API (Settings > Security): se lo perdi, revochi solo quello.
 La schermata Stato mostra l'impronta del token in uso (lunghezza e hash parziale) per confrontarli
 senza mostrarli.
+
+## Sincronizzazione
+
+L'app invia al server le spese salvate sul telefono e i negozi nuovi (coda locale, una sola volta per spesa), poi scarica le novità.
+Parte all'apertura, dopo ogni salvataggio (a "Annulla" chiuso), con "Sincronizza ora" e ogni 6 ore su Wi-Fi.
+**Prerequisito sul server:** l'anti-duplicato di ezBookkeeping deve essere attivo (`duplicate_submissions_interval`, vedi `docs/homelab-prerequisiti.md` §2).
+Le modifiche di transazioni già sincronizzate, i conflitti e le cancellazioni dal telefono arrivano nella fase 2b.2.
 
 ## Prova su dispositivo
 

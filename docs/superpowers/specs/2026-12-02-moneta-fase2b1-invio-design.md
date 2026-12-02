@@ -147,6 +147,8 @@ Un negozio rifiutato (`failed`) non ha una riga propria in Movimenti. Le spese c
 - `SyncState` resta com'è. Un invio fermato da `Network` dà `Offline`, come il pull.
 - **Ultimo errore dell'invio:** si salva in `metadata` (chiave propria), così sopravvive al pull che segue, al blocco e al riavvio. Lo scrive ogni esito che non è un successo né un errore di rete, cioè un rifiuto o un esito sconosciuto non di rete, con l'operazione a cui si riferisce. Si cancella quando un invio svuota la coda senza errori.
 
+- **Attesa di "Annulla".** Una spesa appena salvata non parte finché il suo "Annulla" è aperto: `PushSync` salta le righe `create_transaction` più giovani di `UserPrefs.undoSeconds`, e la shell chiede un invio quando la conferma si chiude senza "Annulla". Altrimenti "Annulla" toglierebbe la spesa dal telefono ma non dal server. *Scelta presa nel piano.*
+
 ### 6.5 Interfaccia
 
 **Negozio nuovo (`RicercaNegozi` in `AmountScreen.kt`).**
