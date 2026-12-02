@@ -78,7 +78,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import it.finanze.app.domain.Items
 import it.finanze.app.ui.category.CategoryPicker
 import it.finanze.app.ui.components.AmountDisplay
-import it.finanze.app.ui.components.CategoryBadge
+import it.finanze.app.ui.components.CategoryIcon
 import it.finanze.app.ui.components.Keypad
 import it.finanze.app.ui.components.TxKind
 import it.finanze.app.ui.components.TypeSelector
@@ -370,7 +370,7 @@ private fun SuggerimentiCosa(suggeriti: List<String>, attuale: String, onSelect:
 private fun RowScope.CellaCategoria(ui: AmountUi, onClick: () -> Unit) {
     val (icona, colore) = ui.category.badge()
     Cella(onClick) {
-        CategoryBadge(icona, colore)
+        CategoryIcon(icona, colore)
         Column(Modifier.weight(1f)) {
             Text(
                 ui.categoryName ?: "Categoria",

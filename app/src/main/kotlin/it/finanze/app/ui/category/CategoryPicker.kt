@@ -37,12 +37,11 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import it.finanze.app.domain.CategoryNode
 import it.finanze.app.domain.IconKey2
-import it.finanze.app.ui.components.CategoryBadge
+import it.finanze.app.ui.components.CategoryIcon
 import it.finanze.app.ui.components.EmptyState
 import it.finanze.app.ui.components.vector
 import java.util.Locale
 
-private val ColoreNeutro = Color(0xFF6B6680)
 
 /**
  * Selettore di categoria a tutto schermo: ricerca, recenti, principali espandibili (una aperta
@@ -118,7 +117,9 @@ fun CategoryPicker(
 
 @Composable
 private fun Badge(n: CategoryNode, size: Int) {
-    CategoryBadge((n.icon ?: IconKey2.OTHER).vector(), n.color?.let { Color(it) } ?: ColoreNeutro, size.dp)
+    Box(Modifier.size(size.dp), contentAlignment = Alignment.Center) {
+        CategoryIcon((n.icon ?: IconKey2.OTHER).vector(), n.color?.let { Color(it) }, (size * 0.75f).dp)
+    }
 }
 
 @Composable

@@ -1,9 +1,6 @@
 package it.finanze.app.ui.components
 
-import androidx.compose.foundation.background
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.MenuBook
 import androidx.compose.material.icons.automirrored.rounded.ReceiptLong
@@ -79,9 +76,9 @@ import androidx.compose.material.icons.rounded.WineBar
 import androidx.compose.material.icons.rounded.Work
 import androidx.compose.material3.Icon
 import androidx.compose.runtime.Composable
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
@@ -91,38 +88,42 @@ import it.finanze.app.domain.EzbIcons
 import it.finanze.app.domain.IconKey2
 import it.finanze.app.ui.theme.contrastRatio
 
-/** Colore delle categorie senza un colore valido. */
-private val ColoreNeutro = Color(0xFF6B6680)
+/** Sfondo su cui si leggono le icone (il fondo scuro dell'app). */
+private val SfondoIcone = Color(0xFF0F0D14)
+
+/** Grigio dell'icona delle categorie senza colore. */
+private val GrigioIcone = Color(0xFF9C96AB)
 
 /**
- * Icona e colore della categoria come su ezBookkeeping. Una sottocategoria senza icona usa
- * quella del genitore: è il chiamante a passare il genitore.
+ * Icona e colore della categoria come su ezBookkeeping (colore null se manca o è nero). Una
+ * sottocategoria senza icona usa quella del genitore: è il chiamante a passare il genitore.
  */
-fun CategoryEntity.badge(): Pair<ImageVector, Color> =
-    EzbIcons.key(icon, name).vector() to (EzbIcons.color(color)?.let { Color(it) } ?: ColoreNeutro)
+fun CategoryEntity.badge(): Pair<ImageVector, Color?> =
+    EzbIcons.key(icon, name).vector() to EzbIcons.color(color)?.let { Color(it) }
 
 /** Icona e colore di un nodo del selettore (già ereditati dalla principale); null = categoria non scelta. */
-fun CategoryNode?.badge(): Pair<ImageVector, Color> =
-    (this?.icon ?: IconKey2.OTHER).vector() to (this?.color?.let { Color(it) } ?: ColoreNeutro)
+fun CategoryNode?.badge(): Pair<ImageVector, Color?> =
+    (this?.icon ?: IconKey2.OTHER).vector() to this?.color?.let { Color(it) }
 
-/** Icona quasi nera su fondo chiaro (giallo, lime), come il testo sul pieno di Entrata. */
-private val IconaScura = Color(0xFF0E0F0C)
-
-/** Colore dell'icona sul fondo [bg]: bianco o quasi nero, quello con più contrasto. */
-fun badgeIconColor(bg: Color): Color =
-    if (contrastRatio(Color.White, bg) >= contrastRatio(IconaScura, bg)) Color.White else IconaScura
-
-/** Quadrato arrotondato nel colore della categoria con l'icona bianca o scura, la più leggibile. */
-@Composable
-fun CategoryBadge(icon: ImageVector, color: Color, size: Dp = 28.dp) {
-    Box(
-        modifier = Modifier
-            .size(size)
-            .background(color, RoundedCornerShape(9.dp)),
-        contentAlignment = Alignment.Center,
-    ) {
-        Icon(icon, contentDescription = null, tint = badgeIconColor(color), modifier = Modifier.size(size * 0.6f))
+/**
+ * Colore dell'icona sul fondo scuro: quello della categoria, schiarito verso il bianco (a passi di
+ * 0,05) solo quanto serve per un contrasto di almeno 3:1; [neutral] se la categoria non ha colore.
+ */
+fun categoryTint(color: Color?, background: Color = SfondoIcone, neutral: Color = GrigioIcone): Color {
+    if (color == null) return neutral
+    var t = 0f
+    while (t < 1f) {
+        val c = lerp(color, Color.White, t)
+        if (contrastRatio(c, background) >= 3.0) return c
+        t += 0.05f
     }
+    return Color.White
+}
+
+/** Icona di categoria da sola, senza riquadro, nel colore della categoria. */
+@Composable
+fun CategoryIcon(icon: ImageVector, color: Color?, size: Dp = 24.dp, modifier: Modifier = Modifier) {
+    Icon(icon, contentDescription = null, tint = categoryTint(color), modifier = modifier.size(size))
 }
 
 /** Immagine (Material Rounded) dell'icona di categoria. */

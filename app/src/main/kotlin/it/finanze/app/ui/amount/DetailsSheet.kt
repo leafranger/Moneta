@@ -55,7 +55,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import it.finanze.app.domain.Items
-import it.finanze.app.ui.components.CategoryBadge
+import it.finanze.app.ui.components.CategoryIcon
 import it.finanze.app.ui.components.MonetaChip
 import it.finanze.app.ui.components.TxKind
 import it.finanze.app.ui.components.badge
@@ -202,7 +202,7 @@ fun DetailsSheet(
                 Gruppo("Categoria") {
                     val (icona, colore) = ui.category.badge()
                     RigaScelta(
-                        icona = { CategoryBadge(icona, colore) },
+                        icona = { CategoryIcon(icona, colore) },
                         titolo = ui.categoryName ?: "Scegli la categoria",
                         sotto = ui.categoryParentName ?: "Obbligatoria per salvare",
                         onClick = onOpenCategory,
@@ -211,7 +211,7 @@ fun DetailsSheet(
                 if (ui.kind == TxKind.EXPENSE) {
                     Gruppo("Dove") {
                         RigaScelta(
-                            icona = { CategoryBadge(Icons.Rounded.Storefront, cs.surfaceContainerHighest) },
+                            icona = { CategoryIcon(Icons.Rounded.Storefront, null) },
                             titolo = ui.placeName ?: "Nessun negozio",
                             sotto = if (ui.placeName == null) "Tocca per sceglierne uno" else usi(ui.placeUses),
                             onClick = onOpenPlace,
