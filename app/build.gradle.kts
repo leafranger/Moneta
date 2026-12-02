@@ -30,6 +30,11 @@ android {
         unitTests.isIncludeAndroidResources = true
     }
 
+    // Gli schemi esportati da Room servono ai test di migrazione. Robolectric legge solo gli
+    // asset uniti della variante (non quelli del sourceSet "test"): li aggiungiamo a debug,
+    // così la release non li contiene.
+    sourceSets.getByName("debug").assets.srcDirs(files("$projectDir/schemas"))
+
     packaging {
         resources.excludes += setOf("META-INF/{AL2.0,LGPL2.1}", "META-INF/versions/9/OSGI-INF/MANIFEST.MF")
     }
@@ -75,6 +80,7 @@ dependencies {
     testImplementation(libs.androidx.test.ext)
     testImplementation(libs.coroutines.test)
     testImplementation(libs.okhttp.mockwebserver)
+    testImplementation(libs.room.testing)
 
     androidTestImplementation(libs.androidx.test.ext)
     androidTestImplementation(libs.androidx.test.runner)

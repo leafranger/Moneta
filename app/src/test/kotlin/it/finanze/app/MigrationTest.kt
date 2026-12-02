@@ -1,0 +1,53 @@
+package it.finanze.app
+
+import androidx.room.testing.MigrationTestHelper
+import androidx.test.ext.junit.runners.AndroidJUnit4
+import androidx.test.platform.app.InstrumentationRegistry
+import it.finanze.app.data.local.FinanzeDatabase
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
+import org.junit.Rule
+import org.junit.Test
+import org.junit.runner.RunWith
+
+// La migrazione non deve perdere dati, soprattutto le transazioni non ancora inviate
+@RunWith(AndroidJUnit4::class)
+class MigrationTest {
+
+    @get:Rule
+    val helper = MigrationTestHelper(InstrumentationRegistry.getInstrumentation(), FinanzeDatabase::class.java)
+
+    @Test
+    fun da1a2AggiungeIconaEColore() {
+        helper.createDatabase(DB, 1).apply {
+            execSQL("INSERT INTO categories VALUES ('11', '0', 'Caffè', 2, 0, 3)")
+            execSQL(
+                "INSERT INTO transactions VALUES ('L1', NULL, 3, '11', 1796047500, 60, '21', NULL, 120, NULL, 0, '1,2', 'caffè', 'pending', NULL, 99)",
+            )
+            close()
+        }
+
+        val db = helper.runMigrationsAndValidate(DB, 2, true, FinanzeDatabase.MIGRATION_1_2)
+
+        db.query("SELECT name, icon, color FROM categories WHERE id = '11'").use { c ->
+            assertTrue(c.moveToFirst())
+            assertEquals("Caffè", c.getString(0))
+            assertEquals("", c.getString(1))
+            assertEquals("", c.getString(2))
+        }
+        db.query("SELECT categoryId, sourceAmount, tagIds, comment, syncStatus, localUpdatedAt FROM transactions WHERE localId = 'L1'").use { c ->
+            assertTrue(c.moveToFirst())
+            assertEquals("11", c.getString(0))
+            assertEquals(120L, c.getLong(1))
+            assertEquals("1,2", c.getString(2))
+            assertEquals("caffè", c.getString(3))
+            assertEquals("pending", c.getString(4))
+            assertEquals(99L, c.getLong(5))
+        }
+        db.close()
+    }
+
+    private companion object {
+        const val DB = "migrazione-test.db"
+    }
+}

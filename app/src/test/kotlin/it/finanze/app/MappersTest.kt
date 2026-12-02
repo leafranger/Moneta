@@ -5,6 +5,7 @@ import it.finanze.app.data.remote.baseHash
 import it.finanze.app.data.remote.flatten
 import it.finanze.app.data.remote.toEntity
 import it.finanze.ezb.dto.AccountDto
+import it.finanze.ezb.dto.CategoryDto
 import it.finanze.ezb.dto.TemplateDto
 import it.finanze.ezb.dto.TemplateType
 import it.finanze.ezb.dto.TransactionDto
@@ -59,6 +60,14 @@ class MappersTest {
         assertEquals(99L, e.localUpdatedAt)
         assertEquals("1,2", e.tagIds)
         assertEquals(tx().baseHash(), e.baseHash)
+    }
+
+    @Test
+    fun categoriaConIconaEColore() {
+        val c = CategoryDto(id = "11", name = "Caffè", parentId = "1", type = 2, icon = "31", color = "FF6B00").toEntity()
+        assertEquals("31", c.icon)
+        assertEquals("FF6B00", c.color)
+        assertEquals("1", c.parentId)
     }
 
     @Test

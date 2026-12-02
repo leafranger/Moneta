@@ -29,6 +29,10 @@ data class CategoryEntity(
     val type: Int,
     val hidden: Boolean,
     val displayOrder: Int,
+    /** Id dell'icona di ezBookkeeping; vuoto se non noto. */
+    val icon: String = "",
+    /** Colore esadecimale senza #; vuoto se non noto. */
+    val color: String = "",
 )
 
 @Entity(tableName = "tags")
