@@ -1,5 +1,6 @@
 package it.finanze.app
 
+import it.finanze.app.ui.components.inEdgeZone
 import it.finanze.app.ui.shell.MenuItem
 import it.finanze.app.ui.shell.menuBadge
 import org.junit.Assert.assertEquals
@@ -21,6 +22,15 @@ class DrawerMenuTest {
             assertEquals("presto", menuBadge(it, 0))
             assertEquals("presto", menuBadge(it, 5))
         }
+    }
+
+    @Test fun soloIlBordoSinistroApreIlMenu() {
+        val bordo = 63f // 24 dp a densità 2,625
+        assertTrue(inEdgeZone(0f, bordo))
+        assertTrue(inEdgeZone(62.9f, bordo))
+        assertFalse(inEdgeZone(63f, bordo))
+        assertFalse(inEdgeZone(500f, bordo))
+        assertFalse(inEdgeZone(-1f, bordo))
     }
 
     @Test fun impostazioniESincronizzazioneSonoAbilitate() {

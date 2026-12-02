@@ -12,6 +12,8 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.consumeWindowInsets
@@ -52,6 +54,8 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
@@ -70,7 +74,9 @@ import it.finanze.app.ui.amount.AmountScreen
 import it.finanze.app.ui.amount.AmountViewModel
 import it.finanze.app.ui.components.EmptyState
 import it.finanze.app.ui.components.SaveSnackbarState
+import it.finanze.app.ui.components.EDGE_ZONE
 import it.finanze.app.ui.components.TxKind
+import it.finanze.app.ui.components.inEdgeZone
 import it.finanze.app.ui.insert.InsertScreen
 import it.finanze.app.ui.insert.InsertViewModel
 import it.finanze.app.ui.insert.statusText
@@ -80,6 +86,7 @@ import it.finanze.app.ui.theme.LocalReducedMotion
 import it.finanze.app.ui.theme.MonetaMotion
 import it.finanze.app.ui.transactions.TransactionsScreen
 import it.finanze.app.ui.transactions.TransactionsViewModel
+import kotlin.math.abs
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.launch
@@ -181,7 +188,10 @@ private fun Shell(
     Box(Modifier.fillMaxSize()) {
         ModalNavigationDrawer(
             drawerState = drawerState,
-            gesturesEnabled = overlay == null,
+            // Il trascinamento di Material apre il menu da tutta la larghezza e ruberebbe i gesti
+            // delle schede (cambio tipo in Inserisci): si apre solo dal bordo sinistro (apriDalBordo),
+            // mentre per chiuderlo vale tutto lo schermo
+            gesturesEnabled = drawerState.isOpen,
             drawerContent = {
                 DrawerMenu(
                     statoConnessione = statusText(syncState == SyncState.Offline, inCoda) ?: "online",
@@ -219,6 +229,7 @@ private fun Shell(
                     }
                 }
             },
+            modifier = Modifier.apriDalBordo(attivo = overlay == null, onOpen = apriMenu),
         ) { padding ->
             Column(
                 Modifier
@@ -307,6 +318,43 @@ private fun Shell(
         }
 
         if (overlay == Overlay.ComingSoon) InArrivo(onDismiss = { overlay = null })
+    }
+}
+
+/**
+ * Apre il menu laterale con un trascinamento verso destra iniziato nella fascia del bordo sinistro
+ * ([EDGE_ZONE]). Guarda gli eventi prima dei figli (passaggio Initial) ma li consuma solo quando il
+ * trascinamento supera la soglia: i tocchi nella fascia (es. ☰) arrivano ai pulsanti come sempre.
+ */
+private fun Modifier.apriDalBordo(attivo: Boolean, onOpen: () -> Unit): Modifier = pointerInput(attivo, onOpen) {
+    if (!attivo) return@pointerInput
+    val bordo = EDGE_ZONE.toPx()
+    val soglia = viewConfiguration.touchSlop
+    awaitEachGesture {
+        val giu = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
+        if (!inEdgeZone(giu.position.x, bordo)) return@awaitEachGesture
+        var aperto = false
+        while (true) {
+            val evento = awaitPointerEvent(PointerEventPass.Initial)
+            val dito = evento.changes.firstOrNull { it.id == giu.id } ?: break
+            if (!dito.pressed) break
+            if (aperto) {
+                // Il resto del gesto è del menu: i figli non lo vedono
+                dito.consume()
+                continue
+            }
+            val dx = dito.position.x - giu.position.x
+            val dy = dito.position.y - giu.position.y
+            when {
+                dx > soglia && dx > abs(dy) -> {
+                    dito.consume()
+                    aperto = true
+                    onOpen()
+                }
+                // Verso sinistra o in verticale: non è il menu, il gesto resta ai figli
+                dx < -soglia || abs(dy) > soglia -> break
+            }
+        }
     }
 }
 

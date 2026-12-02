@@ -83,6 +83,7 @@ import it.finanze.app.ui.components.Keypad
 import it.finanze.app.ui.components.TxKind
 import it.finanze.app.ui.components.TypeSelector
 import it.finanze.app.ui.components.badge
+import it.finanze.app.ui.components.noKindSwipe
 import it.finanze.app.ui.components.swipeToChangeKind
 import it.finanze.app.ui.components.vector
 import it.finanze.app.ui.theme.LocalReducedMotion
@@ -321,7 +322,8 @@ private fun CampoCosa(testo: String, onChange: (String) -> Unit) {
         cursorBrush = SolidColor(cs.primary),
         keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Sentences, imeAction = ImeAction.Done),
         keyboardActions = KeyboardActions(onDone = { focus.clearFocus() }),
-        modifier = Modifier.fillMaxWidth(),
+        // Le trascinate orizzontali sul campo spostano il cursore, non cambiano tipo
+        modifier = Modifier.fillMaxWidth().noKindSwipe(),
         decorationBox = { campo ->
             Row(
                 Modifier

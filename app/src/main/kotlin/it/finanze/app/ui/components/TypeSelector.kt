@@ -5,7 +5,10 @@ import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.snap
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
-import androidx.compose.foundation.gestures.detectHorizontalDragGestures
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.awaitHorizontalTouchSlopOrCancellation
+import androidx.compose.foundation.gestures.horizontalDrag
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Row
@@ -22,16 +25,24 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.composed
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.input.pointer.positionChange
+import androidx.compose.ui.input.pointer.positionChanged
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.positionInWindow
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.tooling.preview.Preview
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import it.finanze.app.ui.theme.LocalReducedMotion
@@ -57,23 +68,56 @@ fun nextKind(current: TxKind, deltaX: Float, threshold: Float): TxKind {
     return TxKind.entries.getOrNull(current.ordinal + passo) ?: current
 }
 
-/** Trascinando in orizzontale oltre 72 dp si passa al tipo adiacente. */
-fun Modifier.swipeToChangeKind(current: TxKind, onSelect: (TxKind) -> Unit): Modifier =
-    pointerInput(current, onSelect) {
-        val soglia = 72.dp.toPx()
-        var totale = 0f
-        detectHorizontalDragGestures(
-            onDragStart = { totale = 0f },
-            onDragEnd = {
-                val nuovo = nextKind(current, totale, soglia)
-                if (nuovo != current) onSelect(nuovo)
-            },
-            onHorizontalDrag = { change, dx ->
-                change.consume()
-                totale += dx
-            },
-        )
+/** Fascia lungo il bordo sinistro dello schermo riservata al menu laterale (e al "indietro" di sistema). */
+val EDGE_ZONE: Dp = 24.dp
+
+/** Vero se un tocco a [x] pixel dal bordo sinistro della finestra cade nella fascia di [edgePx] pixel. */
+fun inEdgeZone(x: Float, edgePx: Float): Boolean = x >= 0f && x < edgePx
+
+/**
+ * Trascinando in orizzontale oltre 72 dp si passa al tipo adiacente. I trascinamenti che iniziano
+ * nella fascia del bordo sinistro ([EDGE_ZONE]) non si toccano: sono del menu laterale.
+ */
+fun Modifier.swipeToChangeKind(current: TxKind, onSelect: (TxKind) -> Unit): Modifier = composed {
+    // Posizione dell'elemento nella finestra: il bordo si misura dallo schermo, non dall'elemento
+    var sinistra by remember { mutableFloatStateOf(0f) }
+    onGloballyPositioned { sinistra = it.positionInWindow().x }
+        .pointerInput(current, onSelect) {
+            val soglia = 72.dp.toPx()
+            val bordo = EDGE_ZONE.toPx()
+            awaitEachGesture {
+                val giu = awaitFirstDown(requireUnconsumed = false)
+                if (inEdgeZone(sinistra + giu.position.x, bordo)) return@awaitEachGesture
+                var totale = 0f
+                val inizio = awaitHorizontalTouchSlopOrCancellation(giu.id) { change, oltre ->
+                    change.consume()
+                    totale += oltre
+                } ?: return@awaitEachGesture
+                val finito = horizontalDrag(inizio.id) { change ->
+                    totale += change.positionChange().x
+                    change.consume()
+                }
+                if (finito) {
+                    val nuovo = nextKind(current, totale, soglia)
+                    if (nuovo != current) onSelect(nuovo)
+                }
+            }
+        }
+}
+
+/**
+ * Le trascinate su questo elemento non cambiano tipo (es. il campo "Cosa", dove spostano il
+ * cursore): dopo che l'elemento le ha gestite, i movimenti si segnano come consumati e
+ * [swipeToChangeKind] sul genitore li ignora.
+ */
+fun Modifier.noKindSwipe(): Modifier = pointerInput(Unit) {
+    awaitEachGesture {
+        do {
+            val evento = awaitPointerEvent(PointerEventPass.Main)
+            evento.changes.forEach { if (it.positionChanged()) it.consume() }
+        } while (evento.changes.any { it.pressed })
     }
+}
 
 /** Selettore a pillola Uscita / Entrata / Trasferimento; l'indicatore scivola con una molla. */
 @Composable
