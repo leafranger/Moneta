@@ -144,8 +144,15 @@ abstract class TransactionDao {
     @Query("SELECT * FROM transactions WHERE instr(',' || tagIds || ',', ',' || :tagId || ',') > 0")
     abstract suspend fun withTag(tagId: String): List<TransactionEntity>
 
-    /** Transazioni create sul telefono che il server non conosce ancora. */
-    @Query("SELECT * FROM transactions WHERE remoteId IS NULL AND syncStatus = 'pending'")
+    /**
+     * Transazioni create sul telefono, senza remoteId, il cui invio è già partito almeno una volta o ha
+     * esito sconosciuto: solo queste possono essere già sul server. Una spesa mai inviata no.
+     */
+    @Query(
+        "SELECT t.* FROM transactions t JOIN outbox o ON o.entityId = t.localId " +
+            "WHERE t.remoteId IS NULL AND t.syncStatus = 'pending' " +
+            "AND o.op = 'create_transaction' AND (o.attempts > 0 OR o.ambiguousSince IS NOT NULL)",
+    )
     abstract suspend fun unsentWithoutRemote(): List<TransactionEntity>
 
     @Query("DELETE FROM outbox WHERE entityId = :localId")
@@ -153,12 +160,14 @@ abstract class TransactionDao {
 
     /**
      * Applica le transazioni scaricate dal server: nuove → inserite; già presenti e `synced` →
-     * aggiornate mantenendo il localId; presenti con modifiche locali non inviate → lasciate stare
+     * aggiornate mantenendo localId e localUpdatedAt; presenti con modifiche locali non inviate → lasciate stare
      * (i conflitti li gestisce la sync in scrittura, fase 2).
      *
      * Una spesa del server con id sconosciuto che coincide con una di [unsent] (spese locali mai
      * confermate dal server, di solito per un invio senza risposta) non si inserisce: quella riga
-     * locale prende i dati del server, resta `synced` con lo stesso localId e esce dalla coda.
+     * locale prende i dati del server, resta `synced` con lo stesso localId e localUpdatedAt, ed esce dalla coda.
+     * localUpdatedAt non segue il pull: l'invio lo usa per sapere se una riga era già collegata prima
+     * di un esito sconosciuto (PushSync.candidates).
      * Le coppie si fanno in ordine di `time` e poi di `localUpdatedAt`; ogni riga locale si usa una volta.
      */
     @Transaction
@@ -173,11 +182,12 @@ abstract class TransactionDao {
                         insertLocal(item)
                     } else {
                         free.remove(local)
-                        save(item.copy(localId = local.localId))
+                        save(item.copy(localId = local.localId, localUpdatedAt = local.localUpdatedAt))
                         deleteOutboxOf(local.localId)
                     }
                 }
-                existing.syncStatus == SyncStatus.SYNCED -> save(item.copy(localId = existing.localId))
+                existing.syncStatus == SyncStatus.SYNCED ->
+                    save(item.copy(localId = existing.localId, localUpdatedAt = existing.localUpdatedAt))
                 else -> Unit
             }
         }
@@ -193,7 +203,7 @@ abstract class OutboxDao {
     @Query("DELETE FROM outbox WHERE id = :id")
     abstract suspend fun delete(id: Long)
 
-    @Query("SELECT * FROM outbox WHERE entityId = :entityId LIMIT 1")
+    @Query("SELECT * FROM outbox WHERE entityId = :entityId ORDER BY id LIMIT 1")
     abstract suspend fun byEntity(entityId: String): OutboxEntity?
 
     /** Righe ancora da inviare o in invio, nell'ordine di inserimento. */
@@ -205,6 +215,13 @@ abstract class OutboxDao {
 
     @Query("SELECT COUNT(*) FROM outbox WHERE op = :op AND status IN ('pending', 'processing')")
     abstract fun observeActiveCount(op: String): Flow<Int>
+
+    @Query("SELECT COUNT(*) FROM outbox WHERE status IN ('failed', 'needs_review')")
+    abstract suspend fun countProblems(): Int
+
+    /** Righe create_transaction in ogni stato, per mostrare in Movimenti invio in corso ed esito sconosciuto. */
+    @Query("SELECT * FROM outbox WHERE op = 'create_transaction' ORDER BY id")
+    abstract fun observeTransactionRows(): Flow<List<OutboxEntity>>
 
     /** Righe ferme per un errore o da controllare a mano. */
     @Query("SELECT * FROM outbox WHERE status IN ('failed', 'needs_review') ORDER BY id")

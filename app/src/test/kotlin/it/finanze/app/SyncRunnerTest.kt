@@ -5,6 +5,7 @@ import androidx.test.ext.junit.runners.AndroidJUnit4
 import it.finanze.app.FakeServer.Behaviour
 import it.finanze.app.data.local.FinanzeDatabase
 import it.finanze.app.data.local.LocalWriter
+import it.finanze.app.data.local.MetaKeys
 import it.finanze.app.data.local.NewTransaction
 import it.finanze.app.data.local.SyncStatus
 import it.finanze.app.sync.PullSync
@@ -24,6 +25,8 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.withTimeout
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
@@ -145,6 +148,22 @@ class SyncRunnerTest {
         assertEquals(1, server.addCalls)
         assertEquals(1, server.transactions.size)
         assertEquals(SyncState.Done(now), nuovo.state.value)
+    }
+
+    @Test
+    fun ultimoErroreSparisceConLaSpesaEliminata() = runBlocking {
+        server.onAdd = { Behaviour.Throw(EzbException.Api(200001, "rifiutata", 400)) }
+        val id = inCoda()
+        runner().run(force = true)
+        assertNotNull(db.metadataDao().get(MetaKeys.LAST_PUSH_ERROR))
+        runner().run(force = true)
+        // Finché la spesa in errore c'è, l'errore resta
+        assertNotNull(db.metadataDao().get(MetaKeys.LAST_PUSH_ERROR))
+
+        assertTrue(LocalWriter(db = { db }, clock = { now }).discard(id))
+        runner().run(force = true)
+
+        assertNull(db.metadataDao().get(MetaKeys.LAST_PUSH_ERROR))
     }
 
     @Test

@@ -35,6 +35,8 @@ class FakeServer(var now: Long = 0) : RemoteSource, RemoteWriter {
 
     var onAdd: suspend (TransactionCreateDto) -> Behaviour = { Behaviour.Ok }
     var onAddTag: suspend (name: String, groupId: String) -> Behaviour = { _, _ -> Behaviour.Ok }
+    /** Cosa fa il server con una ricerca per intervallo; solo Ok e Throw hanno senso. */
+    var onList: suspend () -> Behaviour = { Behaviour.Ok }
 
     var addCalls = 0
         private set
@@ -64,6 +66,8 @@ class FakeServer(var now: Long = 0) : RemoteSource, RemoteWriter {
 
     override suspend fun transactionsBetween(start: Long, end: Long): List<TransactionDto> {
         listCalls++
+        val behaviour = onList()
+        if (behaviour is Behaviour.Throw) throw behaviour.e
         return transactions.filter { it.time in start..end }
     }
 

@@ -122,7 +122,9 @@ class PushSync(
         if (current?.id != row.id || current.status !in ACTIVE) return Step.Next
         val tx = db.transactionDao().byLocalId(row.entityId) ?: return Step.Next
         // "Annulla" ancora aperto: se partisse, annullarla non la toglierebbe dal server
-        if (clock() - row.createdAt < holdSeconds()) return Step.Next
+        // createdAt è troncato al secondo: si aspetta un secondo in più, mai meno della conferma
+        val hold = holdSeconds()
+        if (hold > 0 && clock() - row.createdAt < hold + 1) return Step.Next
         for (tagId in tx.tagIds.split(",").filter { it.startsWith(LOCAL_TAG_PREFIX) }) {
             val tagRow = db.outboxDao().byEntity(tagId)
             if (tagRow?.status == OutboxStatus.FAILED) {
@@ -133,16 +135,18 @@ class PushSync(
             return Step.Next
         }
         val sent = markProcessing(row) ?: return Step.Next
+        // Esito sconosciuto da troppo: l'anti-duplicato del server potrebbe averla dimenticata
+        var searching = pastWindow(sent)
         val dto = try {
-            // Esito sconosciuto da troppo: l'anti-duplicato del server potrebbe averla dimenticata
-            val found = if (pastWindow(sent)) candidates(sent, tx) else emptyList()
+            val found = if (searching) candidates(sent, tx) else emptyList()
+            searching = false
             when (found.size) {
                 0 -> write.addTransaction(tx.toCreateDto(sent.clientSessionId ?: sent.entityId))
                 1 -> found.single()
                 else -> null
             }
         } catch (e: EzbException) {
-            return outcome(sent, "Spesa", e, round)
+            return outcome(sent, "Spesa", e, round, searching)
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
@@ -217,8 +221,18 @@ class PushSync(
         db.outboxDao().delete(row.id)
     }
 
-    /** Applica l'esito di una chiamata fallita (tabella degli esiti in §6.3). */
-    private suspend fun outcome(row: OutboxEntity, label: String, e: EzbException, round: Round): Step = when {
+    /**
+     * Applica l'esito di una chiamata fallita (tabella degli esiti in §6.3).
+     * Con [searching] è fallita la ricerca di una spesa con esito sconosciuto: un rifiuto non dice
+     * nulla sull'invio di prima, quindi conta come un errore temporaneo e mai come `failed`.
+     */
+    private suspend fun outcome(
+        row: OutboxEntity,
+        label: String,
+        e: EzbException,
+        round: Round,
+        searching: Boolean = false,
+    ): Step = when {
         e is EzbException.Network -> {
             save(ambiguous(row).copy(status = OutboxStatus.PENDING))
             Step.Stop(SyncState.Offline)
@@ -232,7 +246,7 @@ class PushSync(
             save(row.copy(status = OutboxStatus.PENDING))
             Step.Stop(SyncState.Error(e.message.orEmpty()))
         }
-        e is EzbException.UnexpectedResponse || (e is EzbException.Api && e.httpStatus >= 500) -> {
+        e is EzbException.UnexpectedResponse || (e is EzbException.Api && (e.httpStatus >= 500 || searching)) -> {
             val failures = row.transientFailures + 1
             val message = e.message.orEmpty()
             val counted = ambiguous(row).copy(transientFailures = failures)
@@ -266,8 +280,8 @@ class PushSync(
         return Step.Stop(SyncState.Error("Invio interrotto (${e.javaClass.simpleName})"))
     }
 
-    /** Esito sconosciuto: da quando, se non lo era già. */
-    private fun ambiguous(row: OutboxEntity) = row.copy(ambiguousSince = row.ambiguousSince ?: clock())
+    /** Esito sconosciuto: da quando la riga è partita (`processing`), se non lo era già. */
+    private fun ambiguous(row: OutboxEntity) = row.copy(ambiguousSince = row.ambiguousSince ?: row.updatedAt)
 
     /**
      * Rifiuto: riga (e spesa) `failed` con il motivo, che diventa anche l'ultimo errore dell'invio.

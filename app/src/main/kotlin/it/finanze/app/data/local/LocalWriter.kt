@@ -113,7 +113,10 @@ class LocalWriter(
         }
     }
 
-    /** Rimette in coda una spesa `failed` insieme ai negozi locali che non sono riusciti a partire. */
+    /**
+     * Rimette in coda una spesa `failed` insieme ai negozi locali che non sono riusciti a partire.
+     * L'esito sconosciuto resta: se un invio precedente potrebbe essere arrivato, prima si cerca sul server.
+     */
     suspend fun retry(localId: String): Boolean {
         val db = db() ?: return false
         return db.withTransaction {
@@ -141,14 +144,15 @@ class LocalWriter(
             val out = db.outboxDao().byEntity(localId)
             if (out == null || out.status != OutboxStatus.NEEDS_REVIEW) return@withTransaction false
             val now = clock()
-            db.outboxDao().update(requeued(out, now).copy(clientSessionId = newId()))
+            db.outboxDao().update(requeued(out, now).copy(clientSessionId = newId(), ambiguousSince = null))
             db.transactionDao().save(txRow.copy(syncStatus = SyncStatus.PENDING, localUpdatedAt = now))
             true
         }
     }
 
+    /** Di nuovo `pending`, con i contatori azzerati; l'ambiguità la decide chi chiama. */
     private fun requeued(row: OutboxEntity, now: Long) = row.copy(
-        status = OutboxStatus.PENDING, ambiguousSince = null, transientFailures = 0, updatedAt = now,
+        status = OutboxStatus.PENDING, transientFailures = 0, updatedAt = now,
     )
 
     private fun localTagIds(tx: TransactionEntity): List<String> =

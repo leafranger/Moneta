@@ -1,6 +1,7 @@
 package it.finanze.app.sync
 
 import it.finanze.app.data.local.FinanzeDatabase
+import it.finanze.app.data.local.MetaKeys
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -59,6 +60,9 @@ class SyncRunner(
         if (db.outboxDao().countActive() > 0) {
             val pushed = push.push()
             if (pushed is SyncState.TokenInvalid || pushed == SyncState.Offline) return pushed
+        } else if (db.outboxDao().countProblems() == 0) {
+            // Coda vuota e nessuna spesa ferma (es. l'ultima eliminata a mano): l'ultimo errore non vale più
+            db.metadataDao().delete(MetaKeys.LAST_PUSH_ERROR)
         }
         val last = db.metadataDao().get(PullSync.KEY_LAST_PULL)?.toLongOrNull()
         val now = clock()

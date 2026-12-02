@@ -12,6 +12,7 @@ import it.finanze.app.data.local.NewTransaction
 import it.finanze.app.data.local.OutboxStatus
 import it.finanze.app.data.local.SyncStatus
 import it.finanze.app.data.remote.toCreateDto
+import it.finanze.app.sync.PullSync
 import it.finanze.app.sync.PushSync
 import it.finanze.app.sync.SyncState
 import it.finanze.ezb.EzbException
@@ -231,7 +232,12 @@ class PushSyncTest {
         assertEquals(0, server.addCalls)
         assertEquals(OutboxStatus.PENDING, coda(id).status)
 
-        now += 4
+        // Annulla resta aperto fino a holdSeconds pieni: createdAt è troncato al secondo
+        now += 3
+        sync().push()
+        assertEquals(0, server.addCalls)
+
+        now += 1
         sync().push()
         assertEquals(1, server.addCalls)
         assertEquals(SyncStatus.SYNCED, riga(id).syncStatus)
@@ -411,6 +417,84 @@ class PushSyncTest {
         assertEquals(primaRemote, riga(prima).remoteId)
         assertEquals(SyncStatus.SYNCED, riga(id).syncStatus)
         assertTrue(riga(id).remoteId != primaRemote)
+    }
+
+    @Test
+    fun pullDopoLErroreNonRendeCandidateLeSpeseCollegate() = runBlocking {
+        server.onAdd = { Behaviour.Ok }
+        val prima = writer().save(spesa)!!
+        sync().push()
+        val primaRemote = riga(prima).remoteId!!
+
+        server.onAdd = { if (server.addCalls == 2) Behaviour.Throw(EzbException.Api(500001, "errore interno", 502)) else Behaviour.Ok }
+        now += 10
+        val id = writer().save(spesa)!!
+        assertTrue(sync().push() is SyncState.Error)
+        // Il giro di sincronizzazione scarica anche dopo un errore dell'invio
+        now += 20
+        assertEquals(SyncState.Done(now), PullSync(db, server, clock = { now }).pull())
+
+        now += 600
+        sync().push()
+
+        assertEquals(2, server.transactions.size)
+        assertEquals(primaRemote, db.transactionDao().byLocalId(prima)?.remoteId)
+        assertEquals(SyncStatus.SYNCED, riga(id).syncStatus)
+        assertTrue(riga(id).remoteId != primaRemote)
+    }
+
+    @Test
+    fun ricercaRifiutataNonDiventaErrore() = runBlocking {
+        server.onAdd = { if (server.addCalls == 1) Behaviour.Timeout else Behaviour.Ok }
+        val id = writer().save(spesa)!!
+        sync().push()
+        server.onList = { Behaviour.Throw(EzbException.Api(200001, "richiesta non valida", 400)) }
+
+        now += 600
+        for (volta in 1..2) {
+            assertTrue(sync().push() is SyncState.Error)
+            assertEquals(OutboxStatus.PENDING, coda(id).status)
+            assertEquals(SyncStatus.PENDING, riga(id).syncStatus)
+            assertEquals(volta, coda(id).transientFailures)
+            assertNotNull(db.metadataDao().get(MetaKeys.LAST_PUSH_ERROR))
+        }
+        sync().push()
+
+        assertEquals(OutboxStatus.NEEDS_REVIEW, coda(id).status)
+        assertEquals(1, server.addCalls)
+    }
+
+    @Test
+    fun riprovaCercaPrimaDiReinviare() = runBlocking {
+        server.onAdd = { if (server.addCalls == 1) Behaviour.SaveThenTimeout else Behaviour.Ok }
+        val id = writer().save(spesa)!!
+        sync().push()
+        val dubbio = coda(id).ambiguousSince!!
+        // In errore con l'esito dell'invio ancora sconosciuto (es. rifiuto dopo una ricerca vuota)
+        db.outboxDao().update(coda(id).copy(status = OutboxStatus.FAILED, lastError = "rifiutata"))
+        db.transactionDao().save(riga(id).copy(syncStatus = SyncStatus.FAILED))
+
+        assertTrue(writer().retry(id))
+        assertEquals(dubbio, coda(id).ambiguousSince)
+        server.restart()
+        now += 600
+        assertEquals(SyncState.Done(now), sync().push())
+
+        assertEquals(1, server.listCalls)
+        assertEquals(1, server.addCalls)
+        assertEquals(1, server.transactions.size)
+        assertEquals(server.transactions.single().id, riga(id).remoteId)
+    }
+
+    @Test
+    fun esitoSconosciutoDaQuandoEPartita() = runBlocking {
+        val partenza = now
+        server.onAdd = { now += 30; Behaviour.Throw(EzbException.Api(500001, "errore interno", 502)) }
+        val id = writer().save(spesa)!!
+
+        sync().push()
+
+        assertEquals(partenza, coda(id).ambiguousSince)
     }
 
     @Test

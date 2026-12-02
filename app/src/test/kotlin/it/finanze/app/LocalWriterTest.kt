@@ -189,6 +189,17 @@ class LocalWriterTest {
     }
 
     @Test
+    fun riprovaConservaLEsitoSconosciuto() = runBlocking {
+        writer.save(spesa)
+        impostaStato("L1", OutboxStatus.FAILED, ambiguousSince = 5)
+        assertTrue(writer.retry("L1"))
+        val r = riga("L1")
+        assertEquals(OutboxStatus.PENDING, r.status)
+        assertEquals(5L, r.ambiguousSince)
+        assertEquals(0, r.transientFailures)
+    }
+
+    @Test
     fun inviaComunqueCambiaId() = runBlocking {
         val w = sequenza("L1", "NUOVO")
         w.save(spesa)

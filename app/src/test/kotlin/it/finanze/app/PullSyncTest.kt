@@ -116,13 +116,17 @@ class PullSyncTest {
         assertEquals(2, db.transactionDao().count())
     }
 
-    private suspend fun salva(time: Long, cents: Long = 120, comment: String = ""): String =
-        LocalWriter(db = { db }, newId = { "L${idSeq++}" }, clock = { now }).save(
+    /** Spesa salvata sul telefono 100 s fa; con [inviata] l'invio è già partito una volta. */
+    private suspend fun salva(time: Long, cents: Long = 120, comment: String = "", inviata: Boolean = true): String {
+        val id = LocalWriter(db = { db }, newId = { "L${idSeq++}" }, clock = { now - 100 }).save(
             NewTransaction(
                 type = 3, categoryId = "1", sourceAccountId = "1", destinationAccountId = null, amountCents = cents,
                 tagIds = emptyList(), comment = comment, time = time, utcOffsetMinutes = 0,
             ),
         )!!
+        if (inviata) db.outboxDao().update(db.outboxDao().byEntity(id)!!.copy(attempts = 1))
+        return id
+    }
 
     private suspend fun righe() = db.transactionDao().observeRecent(1000).first()
 
@@ -135,6 +139,7 @@ class PullSyncTest {
         assertEquals(locale, r.localId)
         assertEquals(SyncStatus.SYNCED, r.syncStatus)
         assertEquals("900", r.remoteId)
+        assertEquals(now - 100, r.localUpdatedAt)
         assertNull(db.outboxDao().byEntity(locale))
         assertEquals(0, db.outboxDao().countActive())
     }
@@ -150,6 +155,35 @@ class PullSyncTest {
         assertEquals(a, r.getValue("900").localId)
         assertEquals(b, r.getValue("901").localId)
         assertEquals(0, db.outboxDao().countActive())
+    }
+
+    @Test
+    fun collegaSoloConEsitoSconosciuto() = runBlocking {
+        val locale = salva(now - 3600, inviata = false)
+        db.outboxDao().update(db.outboxDao().byEntity(locale)!!.copy(ambiguousSince = now - 50))
+        sync(FakeRemote(transactions = listOf(tx("900")))).pull()
+        assertEquals("900", righe().single().remoteId)
+    }
+
+    @Test
+    fun nonCollegaSpesaMaiInviata() = runBlocking {
+        val locale = salva(now - 3600, inviata = false)
+        sync(FakeRemote(transactions = listOf(tx("900")))).pull()
+        assertEquals(2, righe().size)
+        assertEquals(SyncStatus.PENDING, db.transactionDao().byLocalId(locale)!!.syncStatus)
+        assertEquals(1, db.outboxDao().countActive())
+    }
+
+    @Test
+    fun aggiornamentoConservaLOraLocale() = runBlocking {
+        db.transactionDao().insertLocal(
+            TransactionEntity("S", "900", 3, "1", now - 3600, 0, "1", null, 50, null, false, "", "", SyncStatus.SYNCED, null, 5),
+        )
+        sync(FakeRemote(transactions = listOf(tx("900")))).pull()
+        val r = righe().single()
+        assertEquals("S", r.localId)
+        assertEquals(120L, r.sourceAmount)
+        assertEquals(5L, r.localUpdatedAt)
     }
 
     @Test
