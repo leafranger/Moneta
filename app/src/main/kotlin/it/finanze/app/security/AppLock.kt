@@ -31,6 +31,11 @@ class AppLock(
     private val _locked = MutableStateFlow(true)
     val locked: StateFlow<Boolean> = _locked.asStateFlow()
 
+    private val _lockEpoch = MutableStateFlow(1)
+
+    /** Numero del blocco in corso: parte da 1 e cresce a ogni passaggio da sbloccata a bloccata. */
+    val lockEpoch: StateFlow<Int> = _lockEpoch.asStateFlow()
+
     private val _lockedByInactivity = MutableStateFlow(false)
 
     /** Vero se l'ultimo blocco è scattato per il tempo senza uso (primo piano o background). */
@@ -53,6 +58,7 @@ class AppLock(
         timer = null
         // Prima il motivo, così chi osserva il blocco lo trova già aggiornato
         _lockedByInactivity.value = byInactivity
+        if (!_locked.value) _lockEpoch.value++
         _locked.value = true
     }
 

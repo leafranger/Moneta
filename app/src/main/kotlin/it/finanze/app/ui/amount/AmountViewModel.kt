@@ -17,6 +17,7 @@ import it.finanze.app.domain.AmountInput
 import it.finanze.app.domain.IconKey
 import it.finanze.app.domain.Places
 import it.finanze.app.domain.QuickEntry
+import it.finanze.app.domain.categoryTypeFor
 import it.finanze.app.domain.iconFor
 import it.finanze.app.ui.components.TxKind
 import it.finanze.app.ui.formatCents
@@ -75,16 +76,6 @@ data class AmountChoices(
 /** Testo della conferma dopo il salvataggio, come in Inserisci: "Caffè · 2,50 €". */
 fun saveMessage(ui: AmountUi): String = "${ui.categoryName.orEmpty()} · ${formatCents(ui.input.cents)}"
 
-/** Cosa manca per salvare un importo già digitato; null se non manca nulla (o manca solo l'importo). */
-fun missingHint(ui: AmountUi): String? = when {
-    ui.missingData || ui.input.isZero -> null
-    ui.accountId == null -> "Scegli il conto nei Dettagli"
-    ui.categoryId == null -> "Scegli la categoria nei Dettagli"
-    ui.kind == TxKind.TRANSFER && (ui.destinationAccountId == null || ui.destinationAccountId == ui.accountId) ->
-        "Scegli il conto di arrivo nei Dettagli"
-    else -> null
-}
-
 private const val MAX_COMMENTO = 255
 private const val MAX_CHIP = 4
 private const val SEPARATORE_COPPIA = '>'
@@ -137,7 +128,7 @@ private class Dati(
 
     /** La categoria [id] se è una figlia visibile del tipo [kind]. */
     fun categoria(id: String?, kind: TxKind): CategoryEntity? =
-        id?.let { categoriaPerId[it] }?.takeIf { it.parentId != "0" && !it.hidden && it.type == kind.code }
+        id?.let { categoriaPerId[it] }?.takeIf { it.parentId != "0" && !it.hidden && it.type == categoryTypeFor(kind.code) }
 
     fun gruppi(kind: TxKind): List<CategoryGroup> = categorie
         .filter { categoria(it.id, kind) != null }

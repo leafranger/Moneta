@@ -85,14 +85,14 @@ class AmountViewModelTest {
         )
         db.categoryDao().replaceAll(
             listOf(
-                CategoryEntity("cibo", "0", "Cibo", 3, false, 0),
-                CategoryEntity("caffe", "cibo", "Caffè", 3, false, 1),
-                CategoryEntity("spesa", "cibo", "Spesa", 3, false, 2),
-                CategoryEntity("entrate", "0", "Entrate", 2, false, 3),
-                CategoryEntity("stip", "entrate", "Stipendio", 2, false, 4),
-                CategoryEntity("rimb", "entrate", "Rimborso", 2, false, 5),
-                CategoryEntity("giri", "0", "Giri", 4, false, 6),
-                CategoryEntity("giro", "giri", "Giroconto", 4, false, 7),
+                CategoryEntity("cibo", "0", "Cibo", 2, false, 0),
+                CategoryEntity("caffe", "cibo", "Caffè", 2, false, 1),
+                CategoryEntity("spesa", "cibo", "Spesa", 2, false, 2),
+                CategoryEntity("entrate", "0", "Entrate", 1, false, 3),
+                CategoryEntity("stip", "entrate", "Stipendio", 1, false, 4),
+                CategoryEntity("rimb", "entrate", "Rimborso", 1, false, 5),
+                CategoryEntity("giri", "0", "Giri", 3, false, 6),
+                CategoryEntity("giro", "giri", "Giroconto", 3, false, 7),
             ),
         )
         db.tagDao().replaceAll(
@@ -247,6 +247,26 @@ class AmountViewModelTest {
         vm.digita("0,0")
         assertFalse(vm.ui.value.canSave)
         assertEquals(5, db.transactionDao().count())
+    }
+
+    @Test
+    fun categorieDelTipoGiusto() = runTest {
+        semina()
+        db.metadataDao().put(MetaKeys.DEFAULT_ACCOUNT, "c1")
+        val vm = vm()
+        vm.attendi { it.accountId != null }
+        fun nomi() = vm.choices.value.categories.flatMap { g -> g.children.map { it.name } }
+        assertEquals(listOf("Caffè", "Spesa"), nomi())
+        vm.selectKind(TxKind.INCOME)
+        vm.attendi { it.kind == TxKind.INCOME }
+        assertEquals(listOf("Stipendio", "Rimborso"), nomi())
+        vm.selectKind(TxKind.TRANSFER)
+        vm.attendi { it.kind == TxKind.TRANSFER }
+        assertEquals(listOf("Giroconto"), nomi())
+        vm.setCategory("stip")
+        assertNull(vm.ui.value.categoryId)
+        vm.setCategory("giro")
+        assertEquals("giro", vm.ui.value.categoryId)
     }
 
     @Test

@@ -26,6 +26,7 @@ import androidx.fragment.app.FragmentActivity
 import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.viewmodel.compose.viewModel
 import it.finanze.app.data.local.FinanzeDatabase
+import it.finanze.app.security.AutoUnlock
 import it.finanze.app.security.SecretError
 import it.finanze.app.sync.PullWorker
 import it.finanze.app.ui.lock.KeyInvalidatedScreen
@@ -49,6 +50,9 @@ class MainActivity : FragmentActivity() {
 
     /** Mostra la schermata del token anche se ce n'è già uno (azione "Sostituisci token"). */
     private val replacingToken = mutableStateOf(false)
+
+    /** Vive nell'Activity, non nella composizione: l'impronta parte una sola volta per blocco. */
+    private val autoUnlock = AutoUnlock()
 
     /** Cambia a ogni sblocco o reset per far ricalcolare la schermata. */
     private val refresh = mutableIntStateOf(0)
@@ -90,12 +94,20 @@ class MainActivity : FragmentActivity() {
     private fun Root() {
         val locked by container.lock.locked.collectAsState()
         val perInattivita by container.lock.lockedByInactivity.collectAsState()
+        val lockEpoch by container.lock.lockEpoch.collectAsState()
         refresh.intValue // letto per ricomporre dopo sblocco, reset o nuovo token
         val db = container.database()
         when {
             keyInvalidated.value -> Safe { KeyInvalidatedScreen(onReset = ::reset) }
             !container.deviceIsSecure() -> Safe { NoSecureLockScreen(onRetry = { refresh.intValue++ }) }
             locked || db == null -> Safe {
+                // All'apertura del blocco parte da sola la richiesta di impronta o PIN (una volta per blocco)
+                LaunchedEffect(lockEpoch) {
+                    if (autoUnlock.shouldPrompt(lockEpoch)) {
+                        autoUnlock.onPrompted(lockEpoch)
+                        authenticate()
+                    }
+                }
                 LockScreen(
                     reason = lockReason(perInattivita, container.prefs.lockTimeoutSeconds),
                     onUnlock = { authenticate() },
