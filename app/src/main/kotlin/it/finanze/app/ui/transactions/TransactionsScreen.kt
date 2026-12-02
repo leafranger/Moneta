@@ -152,7 +152,9 @@ fun TransactionsScreen(vm: TransactionsViewModel, onOpenMenu: () -> Unit, modifi
             title = { Text("Eliminare questa spesa?") },
             text = {
                 val base = "Non è ancora stata inviata al server: non si potrà recuperare."
-                Text(if (row.status == RowStatus.REVIEW) "$base Se è già sul server, tornerà con la prossima sincronizzazione." else base)
+                // Con esito sconosciuto la spesa potrebbe essere già sul server: non è persa
+                val forseSulServer = row.status == RowStatus.REVIEW || row.maybeOnServer
+                Text(if (forseSulServer) "$base Se è già sul server, tornerà con la prossima sincronizzazione." else base)
             },
             confirmButton = {
                 TextButton(onClick = {
@@ -253,7 +255,15 @@ private fun DetailSheet(row: TxRow, onDismiss: () -> Unit, onDelete: () -> Unit,
                 ) { Text(if (row.status == RowStatus.ERROR) "Riprova" else "Invia comunque") }
             }
             if (row.status == RowStatus.PENDING || row.status == RowStatus.ERROR || row.status == RowStatus.REVIEW) {
-                OutlinedButton(onClick = onDelete, modifier = Modifier.padding(top = 4.dp).heightIn(min = 48.dp)) {
+                // In invio adesso non si può togliere: l'esito arriva a fine chiamata
+                if (row.sending) {
+                    Text("Invio in corso: si potrà eliminare tra poco.", style = MaterialTheme.typography.bodyMedium, color = cs.onSurfaceVariant)
+                }
+                OutlinedButton(
+                    onClick = onDelete,
+                    enabled = !row.sending,
+                    modifier = Modifier.padding(top = 4.dp).heightIn(min = 48.dp),
+                ) {
                     Icon(Icons.Rounded.Delete, contentDescription = null, modifier = Modifier.size(18.dp))
                     Text("Elimina", modifier = Modifier.padding(start = 8.dp))
                 }

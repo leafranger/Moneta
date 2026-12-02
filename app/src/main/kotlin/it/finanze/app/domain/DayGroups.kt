@@ -26,6 +26,10 @@ data class TxRow(
     val status: RowStatus,
     /** Motivo dell'errore o del dubbio, preso dalla riga di coda; null se la riga è a posto. */
     val error: String? = null,
+    /** La riga di coda è in invio adesso: non si può eliminare. */
+    val sending: Boolean = false,
+    /** Un invio precedente ha avuto esito sconosciuto: la spesa potrebbe essere già sul server. */
+    val maybeOnServer: Boolean = false,
 )
 
 /** Le righe di un giorno, con l'etichetta da mostrare ("Oggi", "Ieri", "lun 18", "18 nov"). */

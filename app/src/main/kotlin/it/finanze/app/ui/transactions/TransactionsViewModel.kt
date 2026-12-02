@@ -7,7 +7,8 @@ import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
 import it.finanze.app.data.local.FinanzeDatabase
 import it.finanze.app.data.local.LocalWriter
-import it.finanze.app.data.local.OutboxOp
+import it.finanze.app.data.local.OutboxEntity
+import it.finanze.app.data.local.OutboxStatus
 import it.finanze.app.data.local.TransactionEntity
 import it.finanze.app.domain.DayGroup
 import it.finanze.app.domain.IconKey
@@ -49,6 +50,8 @@ internal fun buildTxRow(
     nomiTag: Map<String, String>,
     luoghi: Set<String>,
     error: String? = null,
+    sending: Boolean = false,
+    maybeOnServer: Boolean = false,
 ): TxRow {
     val categoria = categorie[t.categoryId]
     val articolo = Items.itemOf(t.comment)
@@ -77,6 +80,8 @@ internal fun buildTxRow(
         positive = positivo,
         status = rowStatusOf(t.syncStatus),
         error = error,
+        sending = sending,
+        maybeOnServer = maybeOnServer,
     )
 }
 
@@ -118,13 +123,21 @@ class TransactionsViewModel(
         )
     }
 
-    // Motivo dell'errore di ogni spesa ferma, per localId
-    private val errori = db.outboxDao().observeProblems().map { righe ->
-        righe.filter { it.op == OutboxOp.CREATE_TRANSACTION && it.lastError != null }.associate { it.entityId to it.lastError }
-    }
+    // Riga di coda di ogni spesa non ancora sul server, per localId
+    private val code = db.outboxDao().observeTransactionRows().map { righe -> righe.associateBy { it.entityId } }
 
-    private val righe = combine(db.transactionDao().observeRecent(RECENTI), riferimenti, errori) { txs, rif, motivi ->
-        txs.map { buildTxRow(it, rif.categorie, rif.conti, rif.nomiTag, rif.luoghi, motivi[it.localId]) }
+    private val righe = combine(db.transactionDao().observeRecent(RECENTI), riferimenti, code) { txs, rif, coda ->
+        txs.map { t ->
+            val out: OutboxEntity? = coda[t.localId]
+            // Il motivo si mostra solo per le spese ferme (errore o da controllare)
+            val fermo = out?.status == OutboxStatus.FAILED || out?.status == OutboxStatus.NEEDS_REVIEW
+            buildTxRow(
+                t, rif.categorie, rif.conti, rif.nomiTag, rif.luoghi,
+                error = out?.lastError?.takeIf { fermo },
+                sending = out?.status == OutboxStatus.PROCESSING,
+                maybeOnServer = out?.ambiguousSince != null,
+            )
+        }
     }
 
     val ui: StateFlow<TransactionsUi> = combine(righe, filter, query, adesso) { rows, f, q, ora ->

@@ -22,7 +22,9 @@ import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -54,11 +56,12 @@ class TransactionsViewModelTest {
         }.groups.flatMap { it.rows }
 
     /** Una spesa ferma con la sua riga di coda nello stato dato. */
-    private suspend fun semina(stato: String, errore: String?) {
+    private suspend fun semina(stato: String, errore: String?, ambiguousSince: Long? = null) {
         db.transactionDao().insertLocal(tx("a", 0, 9).copy(syncStatus = stato))
         db.outboxDao().insert(
             it.finanze.app.data.local.OutboxEntity(
-                op = OutboxOp.CREATE_TRANSACTION, entityId = "a", status = stato, lastError = errore, createdAt = 1, updatedAt = 1,
+                op = OutboxOp.CREATE_TRANSACTION, entityId = "a", status = stato, lastError = errore,
+                ambiguousSince = ambiguousSince, createdAt = 1, updatedAt = 1,
             ),
         )
     }
@@ -94,6 +97,22 @@ class TransactionsViewModelTest {
         vm.sendAnyway("a")
         righe { it.any { r -> r.status == RowStatus.PENDING } }
         assertEquals(1, richieste)
+    }
+
+    @Test
+    fun inInvioSiVede() = runBlocking {
+        semina(OutboxStatus.PROCESSING, null)
+        val riga = righe { it.any { r -> r.sending } }.single()
+        assertEquals(RowStatus.PENDING, riga.status)
+        assertTrue(riga.sending)
+    }
+
+    @Test
+    fun inCodaConEsitoSconosciuto() = runBlocking {
+        semina(OutboxStatus.PENDING, null, ambiguousSince = 5)
+        val riga = righe { it.any { r -> r.maybeOnServer } }.single()
+        assertTrue(riga.maybeOnServer)
+        assertFalse(riga.sending)
     }
 
     @Test
