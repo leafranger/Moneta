@@ -47,6 +47,36 @@ class MigrationTest {
         db.close()
     }
 
+    @Test
+    fun da2a3MetteInCodaLePending() {
+        helper.createDatabase(DB, 2).apply {
+            execSQL(
+                "INSERT INTO transactions VALUES ('L1', NULL, 3, '11', 1796047500, 60, '21', NULL, 120, NULL, 0, '1,2', 'caffè', 'pending', NULL, 99)",
+            )
+            execSQL(
+                "INSERT INTO transactions VALUES ('L2', '77', 3, '11', 1796047500, 60, '21', NULL, 120, NULL, 0, '', '', 'synced', 'h', 50)",
+            )
+            execSQL("INSERT INTO tags VALUES ('31', 'Bar', '5', 0, 1)")
+            close()
+        }
+
+        val db = helper.runMigrationsAndValidate(DB, 3, true, FinanzeDatabase.MIGRATION_1_2, FinanzeDatabase.MIGRATION_2_3)
+
+        db.query("SELECT op, entityId, status, createdAt FROM outbox").use { c ->
+            assertEquals(1, c.count)
+            assertTrue(c.moveToFirst())
+            assertEquals("create_transaction", c.getString(0))
+            assertEquals("L1", c.getString(1))
+            assertEquals("pending", c.getString(2))
+            assertEquals(99L, c.getLong(3))
+        }
+        db.query("SELECT pending FROM tags WHERE id = '31'").use { c ->
+            assertTrue(c.moveToFirst())
+            assertEquals(0, c.getInt(0))
+        }
+        db.close()
+    }
+
     private companion object {
         const val DB = "migrazione-test.db"
     }

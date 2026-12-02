@@ -11,9 +11,9 @@ import net.zetetic.database.sqlcipher.SupportOpenHelperFactory
 @Database(
     entities = [
         AccountEntity::class, CategoryEntity::class, TagEntity::class, TagGroupEntity::class,
-        TemplateEntity::class, TransactionEntity::class, MetadataEntity::class,
+        TemplateEntity::class, TransactionEntity::class, MetadataEntity::class, OutboxEntity::class,
     ],
-    version = 2,
+    version = 3,
     exportSchema = true,
 )
 abstract class FinanzeDatabase : RoomDatabase() {
@@ -23,6 +23,7 @@ abstract class FinanzeDatabase : RoomDatabase() {
     abstract fun templateDao(): TemplateDao
     abstract fun transactionDao(): TransactionDao
     abstract fun metadataDao(): MetadataDao
+    abstract fun outboxDao(): OutboxDao
 
     companion object {
         const val FILE_NAME = "finanze.db"
@@ -35,6 +36,25 @@ abstract class FinanzeDatabase : RoomDatabase() {
             }
         }
 
+        /** Versione 3: coda di invio, negozi creati sul telefono, e le pending esistenti messe in coda. */
+        val MIGRATION_2_3 = object : Migration(2, 3) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE tags ADD COLUMN pending INTEGER NOT NULL DEFAULT 0")
+                db.execSQL(
+                    "CREATE TABLE IF NOT EXISTS outbox (id INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, " +
+                        "op TEXT NOT NULL, entityId TEXT NOT NULL, status TEXT NOT NULL, attempts INTEGER NOT NULL, " +
+                        "ambiguousSince INTEGER, transientFailures INTEGER NOT NULL, clientSessionId TEXT, " +
+                        "lastError TEXT, createdAt INTEGER NOT NULL, updatedAt INTEGER NOT NULL)",
+                )
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_outbox_entityId ON outbox (entityId)")
+                db.execSQL(
+                    "INSERT INTO outbox (op, entityId, status, attempts, transientFailures, createdAt, updatedAt) " +
+                        "SELECT 'create_transaction', localId, 'pending', 0, 0, localUpdatedAt, localUpdatedAt " +
+                        "FROM transactions WHERE syncStatus = 'pending' AND remoteId IS NULL",
+                )
+            }
+        }
+
         /**
          * Con [passphrase] apre il database cifrato con SQLCipher sul file [FILE_NAME].
          * Con null crea un database in memoria, senza cifratura: solo per i test.
@@ -42,13 +62,13 @@ abstract class FinanzeDatabase : RoomDatabase() {
         fun create(context: Context, passphrase: ByteArray?): FinanzeDatabase {
             if (passphrase == null) {
                 return Room.inMemoryDatabaseBuilder(context, FinanzeDatabase::class.java)
-                    .addMigrations(MIGRATION_1_2)
+                    .addMigrations(MIGRATION_1_2, MIGRATION_2_3)
                     .build()
             }
             System.loadLibrary("sqlcipher")
             return Room.databaseBuilder(context, FinanzeDatabase::class.java, FILE_NAME)
                 .openHelperFactory(SupportOpenHelperFactory(passphrase))
-                .addMigrations(MIGRATION_1_2)
+                .addMigrations(MIGRATION_1_2, MIGRATION_2_3)
                 .build()
         }
     }

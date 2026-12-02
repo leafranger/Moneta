@@ -5,6 +5,8 @@ import androidx.test.ext.junit.runners.AndroidJUnit4
 import it.finanze.app.data.local.AccountEntity
 import it.finanze.app.data.local.FinanzeDatabase
 import it.finanze.app.data.local.SyncStatus
+import it.finanze.app.data.local.TagEntity
+import it.finanze.app.data.local.TagGroupEntity
 import it.finanze.app.data.local.TransactionEntity
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
@@ -114,6 +116,23 @@ class DaosTest {
         assertEquals(1, dao.deletePending("A"))
         assertEquals(0, dao.deletePending("B"))
         assertEquals(0, dao.observePendingCount().first())
+    }
+
+    @Test
+    fun replaceAllTieneITagLocali() = runBlocking {
+        val dao = db.tagDao()
+        dao.insertLocal(TagEntity("local:a", "Bar Nuovo", "5", false, 0, pending = true))
+        dao.replaceAll(listOf(TagEntity("31", "Bar", "5", false, 1)), listOf(TagGroupEntity("5", "Negozi", 0)))
+        assertEquals(setOf("31", "local:a"), dao.observeAll().first().map { it.id }.toSet())
+    }
+
+    @Test
+    fun withTagTrovaSoloLaVoceIntera() = runBlocking {
+        val dao = db.transactionDao()
+        dao.insertLocal(tx("A", null, status = SyncStatus.PENDING).copy(tagIds = "1,local:a"))
+        dao.insertLocal(tx("B", null, status = SyncStatus.PENDING).copy(tagIds = "local:ab"))
+        dao.insertLocal(tx("C", null, status = SyncStatus.PENDING).copy(tagIds = "local:a"))
+        assertEquals(setOf("A", "C"), dao.withTag("local:a").map { it.localId }.toSet())
     }
 
     @Test

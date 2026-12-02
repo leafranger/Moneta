@@ -42,6 +42,8 @@ data class TagEntity(
     val groupId: String,
     val hidden: Boolean,
     val displayOrder: Int,
+    /** true per i negozi creati sul telefono e non ancora sul server (id con prefisso [LOCAL_TAG_PREFIX]). */
+    val pending: Boolean = false,
 )
 
 @Entity(tableName = "tag_groups")
@@ -101,6 +103,45 @@ data class MetadataEntity(
     @PrimaryKey val key: String,
     val value: String,
 )
+
+/** Prefisso dell'id di un tag creato sul telefono, prima che il server gliene dia uno. */
+const val LOCAL_TAG_PREFIX = "local:"
+
+/**
+ * Coda di invio: una riga per ogni operazione da portare sul server.
+ * [entityId] è il localId della transazione o l'id "local:<uuid>" del tag.
+ */
+@Entity(tableName = "outbox", indices = [Index("entityId")])
+data class OutboxEntity(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0,
+    /** Uno di [OutboxOp]. */
+    val op: String,
+    val entityId: String,
+    /** Uno di [OutboxStatus]. */
+    val status: String,
+    val attempts: Int = 0,
+    /** Da quando l'esito dell'invio è sconosciuto (millisecondi); null se noto. */
+    val ambiguousSince: Long? = null,
+    /** Esiti sconosciuti consecutivi non dovuti alla rete. */
+    val transientFailures: Int = 0,
+    /** Solo per create_transaction; null = si usa [entityId]. */
+    val clientSessionId: String? = null,
+    val lastError: String? = null,
+    val createdAt: Long,
+    val updatedAt: Long,
+)
+
+object OutboxOp {
+    const val CREATE_TAG = "create_tag"
+    const val CREATE_TRANSACTION = "create_transaction"
+}
+
+object OutboxStatus {
+    const val PENDING = "pending"
+    const val PROCESSING = "processing"
+    const val FAILED = "failed"
+    const val NEEDS_REVIEW = "needs_review"
+}
 
 /** Stati di sincronizzazione di una transazione (design §7). */
 object SyncStatus {

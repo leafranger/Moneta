@@ -43,7 +43,8 @@ abstract class CategoryDao {
 
 @Dao
 abstract class TagDao {
-    @Query("DELETE FROM tags") protected abstract suspend fun deleteTags()
+    /** I negozi creati sul telefono (pending) restano finché il server non li conferma. */
+    @Query("DELETE FROM tags WHERE pending = 0") protected abstract suspend fun deleteTags()
     @Query("DELETE FROM tag_groups") protected abstract suspend fun deleteGroups()
     @Insert protected abstract suspend fun insertTags(items: List<TagEntity>)
     @Insert protected abstract suspend fun insertGroups(items: List<TagGroupEntity>)
@@ -55,6 +56,15 @@ abstract class TagDao {
         insertGroups(groups)
         insertTags(tags)
     }
+
+    @Insert(onConflict = OnConflictStrategy.ABORT)
+    abstract suspend fun insertLocal(t: TagEntity)
+
+    @Query("SELECT * FROM tags WHERE id = :id")
+    abstract suspend fun byId(id: String): TagEntity?
+
+    @Query("DELETE FROM tags WHERE id = :id")
+    abstract suspend fun delete(id: String)
 
     @Query("SELECT * FROM tags ORDER BY displayOrder")
     abstract fun observeAll(): Flow<List<TagEntity>>
@@ -91,7 +101,7 @@ abstract class TransactionDao {
     @Query("SELECT COALESCE(SUM(sourceAmount), 0) FROM transactions WHERE type = 3 AND time BETWEEN :from AND :to")
     abstract fun observeExpenseSum(from: Long, to: Long): Flow<Long>
 
-    @Query("SELECT COUNT(*) FROM transactions WHERE syncStatus = 'pending'")
+    @Query("SELECT COUNT(*) FROM transactions WHERE syncStatus IN ('pending', 'processing')")
     abstract fun observePendingCount(): Flow<Int>
 
     /** Transazioni in uno degli stati indicati (es. errori o conflitti, per gli avvisi). */
@@ -121,7 +131,21 @@ abstract class TransactionDao {
     @Query("SELECT * FROM transactions WHERE remoteId = :remoteId")
     protected abstract suspend fun byRemoteId(remoteId: String): TransactionEntity?
 
-    @Update protected abstract suspend fun update(item: TransactionEntity)
+    @Update abstract suspend fun save(item: TransactionEntity)
+
+    @Query("SELECT * FROM transactions WHERE localId = :localId")
+    abstract suspend fun byLocalId(localId: String): TransactionEntity?
+
+    @Query("DELETE FROM transactions WHERE localId = :localId")
+    abstract suspend fun deleteByLocalId(localId: String)
+
+    /** Transazioni che hanno il tag nell'elenco CSV (voce intera, non parte di un altro id). */
+    @Query("SELECT * FROM transactions WHERE instr(',' || tagIds || ',', ',' || :tagId || ',') > 0")
+    abstract suspend fun withTag(tagId: String): List<TransactionEntity>
+
+    /** Transazioni create sul telefono che il server non conosce ancora. */
+    @Query("SELECT * FROM transactions WHERE remoteId IS NULL AND syncStatus = 'pending'")
+    abstract suspend fun unsentWithoutRemote(): List<TransactionEntity>
 
     /**
      * Applica le transazioni scaricate dal server: nuove → inserite; già presenti e `synced` →
@@ -134,11 +158,38 @@ abstract class TransactionDao {
             val existing = byRemoteId(requireNotNull(item.remoteId) { "Transazione dal server senza remoteId" })
             when {
                 existing == null -> insertLocal(item)
-                existing.syncStatus == SyncStatus.SYNCED -> update(item.copy(localId = existing.localId))
+                existing.syncStatus == SyncStatus.SYNCED -> save(item.copy(localId = existing.localId))
                 else -> Unit
             }
         }
     }
+}
+
+@Dao
+abstract class OutboxDao {
+    @Insert abstract suspend fun insert(e: OutboxEntity): Long
+
+    @Update abstract suspend fun update(e: OutboxEntity)
+
+    @Query("DELETE FROM outbox WHERE id = :id")
+    abstract suspend fun delete(id: Long)
+
+    @Query("SELECT * FROM outbox WHERE entityId = :entityId LIMIT 1")
+    abstract suspend fun byEntity(entityId: String): OutboxEntity?
+
+    /** Righe ancora da inviare o in invio, nell'ordine di inserimento. */
+    @Query("SELECT * FROM outbox WHERE status IN ('pending', 'processing') ORDER BY id")
+    abstract suspend fun active(): List<OutboxEntity>
+
+    @Query("SELECT COUNT(*) FROM outbox WHERE status IN ('pending', 'processing')")
+    abstract suspend fun countActive(): Int
+
+    @Query("SELECT COUNT(*) FROM outbox WHERE op = :op AND status IN ('pending', 'processing')")
+    abstract fun observeActiveCount(op: String): Flow<Int>
+
+    /** Righe ferme per un errore o da controllare a mano. */
+    @Query("SELECT * FROM outbox WHERE status IN ('failed', 'needs_review') ORDER BY id")
+    abstract fun observeProblems(): Flow<List<OutboxEntity>>
 }
 
 @Dao
