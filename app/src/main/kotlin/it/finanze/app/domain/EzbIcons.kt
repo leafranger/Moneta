@@ -103,10 +103,15 @@ object EzbIcons {
     fun key(iconId: String, categoryName: String): IconKey2 =
         perId[iconId.trim()] ?: iconFor(categoryName).toKey2()
 
-    /** Colore ARGB opaco da un esadecimale `RRGGBB` senza #; null se non è valido. */
+    private val esadecimale = Regex("[0-9a-fA-F]{6}")
+
+    /**
+     * Colore ARGB opaco da un esadecimale `RRGGBB` senza #; null se non è valido o se è
+     * `000000`, il valore predefinito di ezBookkeeping per "colore non scelto".
+     */
     fun color(hex: String): Long? {
         val pulito = hex.trim()
-        if (!pulito.matches(Regex("[0-9a-fA-F]{6}"))) return null
+        if (!pulito.matches(esadecimale) || pulito == "000000") return null
         return 0xFF000000L or pulito.toLong(16)
     }
 

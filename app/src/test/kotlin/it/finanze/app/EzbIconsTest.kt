@@ -57,5 +57,7 @@ class EzbIconsTest {
         assertNull(EzbIcons.color(""))
         assertNull(EzbIcons.color("zzz"))
         assertNull(EzbIcons.color("FF6B0"))
+        // "000000" è il predefinito di ezBookkeeping: colore non scelto
+        assertNull(EzbIcons.color("000000"))
     }
 }
