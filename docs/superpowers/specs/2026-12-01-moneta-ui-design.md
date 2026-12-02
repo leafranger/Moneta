@@ -358,3 +358,8 @@ Sostituisce il selettore a tutto schermo di §14.4. È un cassetto dal basso (`M
 - **Indietro:** ← o il tasto Indietro di Android dal livello 2 tornano al livello 1 (il contenuto scorre verso destra); dal livello 1 chiudono il cassetto.
 - **Ricerca:** con testo nel campo, il livello 1 mostra un unico elenco di sottocategorie trovate (nome della sottocategoria o della principale), ciascuna con la principale sotto il nome; tocco = scelta.
 - Il cassetto si apre al livello 1. Le principali nascoste o senza sottocategorie visibili non compaiono (come oggi `CategoryTree`).
+
+
+### 15.6 Riga sotto il "Cosa" (2026-12-02, dopo la terza prova)
+
+La striscia "Adesso · conto · Dettagli" è eliminata: il pulsante Salva finiva troppo in basso. Sotto il campo Cosa resta una sola riga: Categoria, Luogo (uscite; "Da → A" nei trasferimenti; assente nelle entrate) e un pulsante quadrato 52 dp con la matita ("Modifica dettagli") che apre il foglio dei Dettagli con tutto il modulo (quando, conto, note…).

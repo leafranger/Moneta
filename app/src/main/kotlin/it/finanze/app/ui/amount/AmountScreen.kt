@@ -27,14 +27,11 @@ import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowForward
-import androidx.compose.material.icons.rounded.AccountBalanceWallet
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.CloudDownload
 import androidx.compose.material.icons.rounded.Edit
-import androidx.compose.material.icons.rounded.Schedule
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Storefront
-import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -90,10 +87,10 @@ private fun segno(kind: TxKind): String = when (kind) {
 }
 
 /**
- * Movimento nuovo (spec §8.2, §14.2–14.3): tipo a colori, importo dal tastierino, "Cosa" con i
- * suggerimenti del negozio, Categoria e Luogo, Adesso · conto · Dettagli, Salva. Il selettore di
- * categoria si apre sopra la pagina (dalla riga Categoria, dai Dettagli o da Salva se manca la
- * categoria). Dopo il salvataggio chiama [onSaved] con il localId e il testo della conferma: la
+ * Movimento nuovo (spec §8.2, §14.2–14.3, §15): tipo a colori, importo dal tastierino, "Cosa" con i
+ * suggerimenti del negozio, una riga con Categoria, Luogo e la matita dei Dettagli, Salva. Il
+ * cassetto delle categorie si apre dalla riga Categoria, dai Dettagli o da Salva se manca la
+ * categoria. Dopo il salvataggio chiama [onSaved] con il localId e il testo della conferma: la
  * shell torna a Inserisci e mostra lì la conferma con "Annulla".
  */
 @Composable
@@ -162,12 +159,8 @@ fun AmountScreen(
                                 )
                                 TxKind.INCOME -> Unit
                             }
+                            PulsanteDettagli(onClick = { dettagli = true })
                         }
-                        RigaContesto(
-                            quando = if (ui.yesterday) "Ieri" else whenText(ui.time, vm.now(), vm.zone),
-                            conto = ui.accountName ?: "Conto",
-                            onClick = { dettagli = true },
-                        )
                     }
 
                     Spacer(Modifier.weight(1f))
@@ -374,32 +367,18 @@ private fun RowScope.Cella(onClick: () -> Unit, contenuto: @Composable RowScope.
     }
 }
 
-/** "Adesso · conto · Dettagli": ognuno apre il foglio dei Dettagli. */
+/** Matita: apre il foglio dei Dettagli con tutto il modulo (quando, conto, note…). */
 @Composable
-private fun RigaContesto(quando: String, conto: String, onClick: () -> Unit) {
-    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterHorizontally)) {
-        Contesto(Icons.Rounded.Schedule, quando, onClick)
-        Contesto(Icons.Rounded.AccountBalanceWallet, conto, onClick)
-        Contesto(Icons.Rounded.Tune, "Dettagli", onClick)
-    }
-}
-
-@Composable
-private fun Contesto(icon: ImageVector, testo: String, onClick: () -> Unit) {
+private fun PulsanteDettagli(onClick: () -> Unit) {
     Surface(
         onClick = onClick,
-        shape = RoundedCornerShape(8.dp),
+        shape = RoundedCornerShape(14.dp),
         color = MaterialTheme.colorScheme.surfaceContainer,
         contentColor = MaterialTheme.colorScheme.onSurfaceVariant,
-        modifier = Modifier.heightIn(min = 48.dp),
+        modifier = Modifier.size(52.dp),
     ) {
-        Row(
-            Modifier.padding(horizontal = 10.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(4.dp),
-        ) {
-            Icon(icon, contentDescription = null, modifier = Modifier.size(16.dp))
-            Text(testo, style = MaterialTheme.typography.labelMedium, maxLines = 1)
+        Box(contentAlignment = Alignment.Center) {
+            Icon(Icons.Rounded.Edit, contentDescription = "Modifica dettagli", modifier = Modifier.size(20.dp))
         }
     }
 }
