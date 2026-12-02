@@ -7,6 +7,9 @@ import it.finanze.app.data.local.AccountEntity
 import it.finanze.app.data.local.CategoryEntity
 import it.finanze.app.data.local.FinanzeDatabase
 import it.finanze.app.data.local.MetaKeys
+import it.finanze.app.data.local.OutboxEntity
+import it.finanze.app.data.local.OutboxOp
+import it.finanze.app.data.local.OutboxStatus
 import it.finanze.app.data.local.SyncStatus
 import it.finanze.app.data.local.TemplateEntity
 import it.finanze.app.data.local.TransactionEntity
@@ -25,6 +28,7 @@ import kotlinx.coroutines.withTimeout
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
@@ -145,6 +149,17 @@ class SettingsViewModelTest {
         db.transactionDao().insertLocal(tx("c", SyncStatus.CONFLICT))
         val ui = attendi { it.pending == 1 && it.problems == 2 }
         assertEquals(1, ui.pending)
+    }
+
+    @Test
+    fun ultimoErroreENegoziInCoda() = runTest {
+        val iniziale = attendi { true }
+        assertEquals(0, iniziale.pendingPlaces)
+        assertNull(iniziale.lastPushError)
+        db.outboxDao().insert(OutboxEntity(op = OutboxOp.CREATE_TAG, entityId = "local:1", status = OutboxStatus.PENDING, createdAt = 1, updatedAt = 1))
+        db.metadataDao().put(MetaKeys.LAST_PUSH_ERROR, "Spesa: server non raggiungibile")
+        val ui = attendi { it.pendingPlaces == 1 && it.lastPushError != null }
+        assertEquals("Spesa: server non raggiungibile", ui.lastPushError)
     }
 
     @Test

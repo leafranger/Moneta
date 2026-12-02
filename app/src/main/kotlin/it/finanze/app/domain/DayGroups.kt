@@ -10,7 +10,7 @@ import java.time.temporal.ChronoUnit
 import java.util.Locale
 
 /** Stato di sincronizzazione come lo vede l'elenco: solo ciò che non è a posto viene segnalato. */
-enum class RowStatus { OK, PENDING, ERROR, CONFLICT }
+enum class RowStatus { OK, PENDING, ERROR, REVIEW, CONFLICT }
 
 /** Filtro per tipo dell'elenco Movimenti. */
 enum class TxFilter { ALL, EXPENSE, INCOME, TRANSFER }
@@ -24,15 +24,18 @@ data class TxRow(
     val amountText: String,
     val positive: Boolean,
     val status: RowStatus,
+    /** Motivo dell'errore o del dubbio, preso dalla riga di coda; null se la riga è a posto. */
+    val error: String? = null,
 )
 
 /** Le righe di un giorno, con l'etichetta da mostrare ("Oggi", "Ieri", "lun 18", "18 nov"). */
 data class DayGroup(val label: String, val rows: List<TxRow>)
 
-/** synced → OK; pending/processing → PENDING; failed/needs_review → ERROR; conflict → CONFLICT. */
+/** synced → OK; pending/processing → PENDING; failed → ERROR; needs_review → REVIEW; conflict → CONFLICT. */
 fun rowStatusOf(syncStatus: String): RowStatus = when (syncStatus) {
     SyncStatus.PENDING, SyncStatus.PROCESSING -> RowStatus.PENDING
-    SyncStatus.FAILED, SyncStatus.NEEDS_REVIEW -> RowStatus.ERROR
+    SyncStatus.FAILED -> RowStatus.ERROR
+    SyncStatus.NEEDS_REVIEW -> RowStatus.REVIEW
     SyncStatus.CONFLICT -> RowStatus.CONFLICT
     else -> RowStatus.OK
 }

@@ -49,7 +49,7 @@ class DayGroupsTest {
         assertEquals(RowStatus.PENDING, rowStatusOf(SyncStatus.PENDING))
         assertEquals(RowStatus.PENDING, rowStatusOf(SyncStatus.PROCESSING))
         assertEquals(RowStatus.ERROR, rowStatusOf(SyncStatus.FAILED))
-        assertEquals(RowStatus.ERROR, rowStatusOf(SyncStatus.NEEDS_REVIEW))
+        assertEquals(RowStatus.REVIEW, rowStatusOf(SyncStatus.NEEDS_REVIEW))
         assertEquals(RowStatus.CONFLICT, rowStatusOf(SyncStatus.CONFLICT))
     }
 

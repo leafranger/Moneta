@@ -271,7 +271,7 @@ private fun Shell(
                             snackbar = conferma,
                         )
                         Tab.TRANSACTIONS -> TransactionsScreen(
-                            viewModel(factory = TransactionsViewModel.factory(db, container.writer)),
+                            viewModel(factory = TransactionsViewModel.factory(db, container.writer, onQueued = container::requestSync)),
                             onOpenMenu = apriMenu,
                         )
                         Tab.ANALYSIS -> AnalysisPlaceholder(onOpenMenu = apriMenu)

@@ -7,6 +7,7 @@ import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
 import it.finanze.app.data.local.FinanzeDatabase
 import it.finanze.app.data.local.LocalWriter
+import it.finanze.app.data.local.OutboxOp
 import it.finanze.app.data.local.TransactionEntity
 import it.finanze.app.domain.DayGroup
 import it.finanze.app.domain.IconKey
@@ -26,6 +27,7 @@ import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 
@@ -46,6 +48,7 @@ internal fun buildTxRow(
     conti: Map<String, String>,
     nomiTag: Map<String, String>,
     luoghi: Set<String>,
+    error: String? = null,
 ): TxRow {
     val categoria = categorie[t.categoryId]
     val articolo = Items.itemOf(t.comment)
@@ -73,6 +76,7 @@ internal fun buildTxRow(
         amountText = testo,
         positive = positivo,
         status = rowStatusOf(t.syncStatus),
+        error = error,
     )
 }
 
@@ -85,25 +89,42 @@ class TransactionsViewModel(
     private val writer: LocalWriter,
     private val clock: () -> Long,
     private val zone: ZoneId = ZoneId.of("Europe/Rome"),
+    private val onQueued: () -> Unit = {},
 ) : ViewModel() {
 
     private val filter = MutableStateFlow(TxFilter.ALL)
     private val query = MutableStateFlow("")
     private val adesso = MutableStateFlow(clock())
 
-    private val righe = combine(
-        db.transactionDao().observeRecent(RECENTI),
+    private class Riferimenti(
+        val categorie: Map<String, String>,
+        val conti: Map<String, String>,
+        val nomiTag: Map<String, String>,
+        val luoghi: Set<String>,
+    )
+
+    private val riferimenti = combine(
         db.categoryDao().observeAll(),
         db.accountDao().observeAll(),
         db.tagDao().observeAll(),
         db.tagDao().observeGroups(),
-    ) { txs, cats, accs, tags, groups ->
-        val categorie = cats.associate { it.id to it.name }
-        val conti = accs.associate { it.id to it.name }
-        val nomiTag = tags.associate { it.id to it.name }
+    ) { cats, accs, tags, groups ->
         val gruppoLuogo = Places.groupId(groups)
-        val luoghi = tags.filter { it.groupId == gruppoLuogo }.map { it.id }.toSet()
-        txs.map { buildTxRow(it, categorie, conti, nomiTag, luoghi) }
+        Riferimenti(
+            categorie = cats.associate { it.id to it.name },
+            conti = accs.associate { it.id to it.name },
+            nomiTag = tags.associate { it.id to it.name },
+            luoghi = tags.filter { it.groupId == gruppoLuogo }.map { it.id }.toSet(),
+        )
+    }
+
+    // Motivo dell'errore di ogni spesa ferma, per localId
+    private val errori = db.outboxDao().observeProblems().map { righe ->
+        righe.filter { it.op == OutboxOp.CREATE_TRANSACTION && it.lastError != null }.associate { it.entityId to it.lastError }
+    }
+
+    private val righe = combine(db.transactionDao().observeRecent(RECENTI), riferimenti, errori) { txs, rif, motivi ->
+        txs.map { buildTxRow(it, rif.categorie, rif.conti, rif.nomiTag, rif.luoghi, motivi[it.localId]) }
     }
 
     val ui: StateFlow<TransactionsUi> = combine(righe, filter, query, adesso) { rows, f, q, ora ->
@@ -130,9 +151,19 @@ class TransactionsViewModel(
         adesso.value = clock()
     }
 
-    /** Toglie una transazione ancora in coda (le altre non si possono eliminare da qui). */
+    /** Toglie dal telefono una spesa mai arrivata sul server: in coda, in errore o da controllare. */
     fun delete(localId: String) {
-        viewModelScope.launch { writer.undo(localId) }
+        viewModelScope.launch { writer.discard(localId) }
+    }
+
+    /** Rimette in coda una spesa in errore e chiede subito un invio. */
+    fun retry(localId: String) {
+        viewModelScope.launch { if (writer.retry(localId)) onQueued() }
+    }
+
+    /** "Invia comunque" per una spesa da controllare: riparte senza cercarla sul server. */
+    fun sendAnyway(localId: String) {
+        viewModelScope.launch { if (writer.sendAnyway(localId)) onQueued() }
     }
 
     companion object {
@@ -142,8 +173,9 @@ class TransactionsViewModel(
             writer: LocalWriter,
             clock: () -> Long = { System.currentTimeMillis() },
             zone: ZoneId = ZoneId.of("Europe/Rome"),
+            onQueued: () -> Unit = {},
         ): ViewModelProvider.Factory = viewModelFactory {
-            initializer { TransactionsViewModel(db, writer, clock, zone) }
+            initializer { TransactionsViewModel(db, writer, clock, zone, onQueued) }
         }
     }
 }

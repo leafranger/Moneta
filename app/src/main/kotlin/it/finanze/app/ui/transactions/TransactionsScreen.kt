@@ -30,6 +30,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -135,7 +136,13 @@ fun TransactionsScreen(vm: TransactionsViewModel, onOpenMenu: () -> Unit, modifi
     }
 
     selected?.let { row ->
-        DetailSheet(row, onDismiss = { selected = null }, onDelete = { daEliminare = row })
+        DetailSheet(
+            row,
+            onDismiss = { selected = null },
+            onDelete = { daEliminare = row },
+            onRetry = { vm.retry(row.tx.localId); selected = null },
+            onSendAnyway = { vm.sendAnyway(row.tx.localId); selected = null },
+        )
     }
 
     // La spesa in coda è l'unica copia: prima di eliminarla si chiede conferma
@@ -143,7 +150,10 @@ fun TransactionsScreen(vm: TransactionsViewModel, onOpenMenu: () -> Unit, modifi
         AlertDialog(
             onDismissRequest = { daEliminare = null },
             title = { Text("Eliminare questa spesa?") },
-            text = { Text("Non è ancora stata inviata al server: non si potrà recuperare.") },
+            text = {
+                val base = "Non è ancora stata inviata al server: non si potrà recuperare."
+                Text(if (row.status == RowStatus.REVIEW) "$base Se è già sul server, tornerà con la prossima sincronizzazione." else base)
+            },
             confirmButton = {
                 TextButton(onClick = {
                     vm.delete(row.tx.localId)
@@ -195,13 +205,14 @@ private fun TxRowItem(row: TxRow, onClick: () -> Unit) {
     }
 }
 
-/** "in coda", "errore" o "conflitto"; niente se la riga è a posto. */
+/** "in coda", "errore", "da controllare" o "conflitto"; niente se la riga è a posto. */
 @Composable
 private fun StatusLabel(status: RowStatus) {
     val (testo, colore) = when (status) {
         RowStatus.OK -> return
         RowStatus.PENDING -> "in coda" to MonetaColors.Waiting
         RowStatus.ERROR -> "errore" to MaterialTheme.colorScheme.error
+        RowStatus.REVIEW -> "da controllare" to MaterialTheme.colorScheme.error
         RowStatus.CONFLICT -> "conflitto" to MaterialTheme.colorScheme.error
     }
     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(3.dp)) {
@@ -212,7 +223,7 @@ private fun StatusLabel(status: RowStatus) {
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun DetailSheet(row: TxRow, onDismiss: () -> Unit, onDelete: () -> Unit) {
+private fun DetailSheet(row: TxRow, onDismiss: () -> Unit, onDelete: () -> Unit, onRetry: () -> Unit, onSendAnyway: () -> Unit) {
     val cs = MaterialTheme.colorScheme
     ModalBottomSheet(onDismissRequest = onDismiss, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
         Column(Modifier.fillMaxWidth().padding(horizontal = 24.dp).padding(bottom = 24.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -226,8 +237,23 @@ private fun DetailSheet(row: TxRow, onDismiss: () -> Unit, onDelete: () -> Unit)
             if (row.subtitle.isNotBlank()) Text(row.subtitle, style = MaterialTheme.typography.bodyLarge)
             if (row.tx.comment.isNotBlank()) Text(row.tx.comment, style = MaterialTheme.typography.bodyMedium, color = cs.onSurfaceVariant)
             StatusLabel(row.status)
-            if (row.status == RowStatus.PENDING) {
-                Button(onClick = onDelete, modifier = Modifier.padding(top = 12.dp).heightIn(min = 48.dp)) {
+            when (row.status) {
+                RowStatus.ERROR -> row.error?.let { Text(it, style = MaterialTheme.typography.bodyMedium, color = cs.error) }
+                RowStatus.REVIEW -> Text(
+                    "Potrebbe essere già sul server: controlla in Movimenti dopo la prossima sincronizzazione.",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = cs.error,
+                )
+                else -> Unit
+            }
+            if (row.status == RowStatus.ERROR || row.status == RowStatus.REVIEW) {
+                Button(
+                    onClick = if (row.status == RowStatus.ERROR) onRetry else onSendAnyway,
+                    modifier = Modifier.padding(top = 12.dp).heightIn(min = 48.dp),
+                ) { Text(if (row.status == RowStatus.ERROR) "Riprova" else "Invia comunque") }
+            }
+            if (row.status == RowStatus.PENDING || row.status == RowStatus.ERROR || row.status == RowStatus.REVIEW) {
+                OutlinedButton(onClick = onDelete, modifier = Modifier.padding(top = 4.dp).heightIn(min = 48.dp)) {
                     Icon(Icons.Rounded.Delete, contentDescription = null, modifier = Modifier.size(18.dp))
                     Text("Elimina", modifier = Modifier.padding(start = 8.dp))
                 }

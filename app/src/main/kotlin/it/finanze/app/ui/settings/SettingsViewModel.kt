@@ -9,6 +9,7 @@ import it.finanze.app.data.local.AccountEntity
 import it.finanze.app.data.local.CategoryEntity
 import it.finanze.app.data.local.FinanzeDatabase
 import it.finanze.app.data.local.MetaKeys
+import it.finanze.app.data.local.OutboxOp
 import it.finanze.app.data.local.SyncStatus
 import it.finanze.app.data.local.TagEntity
 import it.finanze.app.data.local.TagGroupEntity
@@ -44,6 +45,10 @@ data class SettingsUi(
     val lastPull: Long? = null,
     val pending: Int = 0,
     val problems: Int = 0,
+    /** Negozi nuovi ancora da creare sul server. */
+    val pendingPlaces: Int = 0,
+    /** Ultimo errore di invio, "spesa: motivo"; null se l'ultimo giro è andato bene. */
+    val lastPushError: String? = null,
 )
 
 private data class Preferenze(val lock: Int, val undo: Int, val ridotte: Boolean)
@@ -56,7 +61,7 @@ private data class Riferimenti(
     val accounts: List<AccountEntity>,
 )
 
-private data class Sync(val lastPull: Long?, val pending: Int, val problems: Int)
+private data class Sync(val lastPull: Long?, val pending: Int, val problems: Int, val pendingPlaces: Int, val lastPushError: String?)
 
 private fun csv(s: String?) = s.orEmpty().split(',').filter { it.isNotEmpty() }
 
@@ -99,7 +104,9 @@ class SettingsViewModel(
         meta.observe(PullSync.KEY_LAST_PULL),
         db.transactionDao().observePendingCount(),
         db.transactionDao().observeCountIn(ERROR_STATUSES + SyncStatus.CONFLICT),
-    ) { ultimo, inCoda, problemi -> Sync(ultimo?.toLongOrNull(), inCoda, problemi) }
+        db.outboxDao().observeActiveCount(OutboxOp.CREATE_TAG),
+        meta.observe(MetaKeys.LAST_PUSH_ERROR),
+    ) { ultimo, inCoda, problemi, negozi, errore -> Sync(ultimo?.toLongOrNull(), inCoda, problemi, negozi, errore) }
 
     val ui: StateFlow<SettingsUi> = combine(preferenze, riferimenti, scelte, storico, sync) { p, rif, (fissate, senzaTocco, predefinito), stor, s ->
         val adesso = clock() / 1000
@@ -130,6 +137,8 @@ class SettingsViewModel(
             lastPull = s.lastPull,
             pending = s.pending,
             problems = s.problems,
+            pendingPlaces = s.pendingPlaces,
+            lastPushError = s.lastPushError,
         )
     }.catch {
         // Database chiuso dal blocco: resta l'ultimo stato, la pagina se ne sta andando

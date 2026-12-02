@@ -1,5 +1,8 @@
 package it.finanze.app
 
+import it.finanze.app.data.local.SyncStatus
+import it.finanze.app.domain.RowStatus
+import it.finanze.app.domain.rowStatusOf
 import it.finanze.app.ui.transactions.buildTxRow
 import org.junit.Assert.assertEquals
 import org.junit.Test
@@ -20,6 +23,18 @@ class TxRowTest {
         val r = buildTxRow(tx("a", 1, 9, "bar"), categorie, conti, tag, luoghi)
         assertEquals("Caffè", r.title)
         assertEquals("Bar Centrale", r.subtitle)
+    }
+
+    @Test fun statiDellaRiga() {
+        assertEquals(RowStatus.REVIEW, rowStatusOf(SyncStatus.NEEDS_REVIEW))
+        assertEquals(RowStatus.ERROR, rowStatusOf(SyncStatus.FAILED))
+        assertEquals(RowStatus.PENDING, rowStatusOf(SyncStatus.PROCESSING))
+        assertEquals(RowStatus.PENDING, rowStatusOf(SyncStatus.PENDING))
+    }
+
+    @Test fun laRigaPortaIlMotivoDellErrore() {
+        val r = buildTxRow(tx("a", 1, 9, "bar"), categorie, conti, tag, luoghi, error = "Categoria non valida")
+        assertEquals("Categoria non valida", r.error)
     }
 
     @Test fun trasferimentoSottotitoloConti() {

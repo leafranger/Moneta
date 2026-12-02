@@ -120,6 +120,8 @@ fun SettingsScreen(
                 Voce("Stato", statusUi(syncState, ui.lastPull).message)
                 Voce("Ultimo aggiornamento", ui.lastPull?.let(::formatLocal) ?: "mai")
                 Voce("In coda", if (ui.pending == 0) "nessuna spesa da inviare" else "${ui.pending} da inviare")
+                if (ui.pendingPlaces > 0) Voce("Negozi in coda", "${ui.pendingPlaces} da creare sul server")
+                ui.lastPushError?.let { Voce("Ultimo errore", it) }
                 if (ui.problems > 0) Voce("Da controllare", "${ui.problems} movimenti in errore o in conflitto")
                 Button(onClick = onSyncNow, enabled = syncState != SyncState.Running, modifier = Modifier.padding(vertical = 8.dp)) {
                     Text("Sincronizza ora")
