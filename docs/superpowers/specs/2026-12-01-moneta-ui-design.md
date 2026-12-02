@@ -280,3 +280,50 @@ In fase 2 le schede non ancora pronte (Analisi) mostrano uno stato vuoto curato 
 ## 13. Domande aperte
 
 - Idee per dopo, non incluse: widget e scorciatoia sulla schermata home per le abituali; tema chiaro.
+
+
+## 14. Revisione dopo la prima prova sul telefono (2026-12-02)
+
+Decisioni dell'utente dopo aver provato la fase 2a sul Realme GT 2. **Dove questa sezione contraddice le precedenti, vale questa.**
+
+### 14.1 Colori per tipo di movimento
+
+L'utente ha scelto: **uscita = rosso**, **entrata = lime**, **trasferimento = viola**. Sostituisce l'anti-obiettivo "mai rosso sulle uscite" (§2, §5.5, §6.1): il rosso ora identifica il *tipo* uscita.
+
+| Tipo | Pieno (pulsante, indicatore, segno) | Testo su pieno | Testo importi su sfondo | Alone |
+| --- | --- | --- | --- | --- |
+| Uscita | `#D93A3F` | `#FFFFFF` (4,6:1) | `#FF7A7A` | `rgba(217,58,63,.28)` |
+| Entrata | `#C6F432` | `#0E0F0C` | `#C6F432` | `rgba(198,244,50,.20)` |
+| Trasferimento | `#7C4DFF` | `#FFFFFF` | `#A98BFF` | `rgba(124,77,255,.30)` |
+
+Il viola resta anche il colore del marchio (navigazione, selezioni non legate al tipo). Il rosso degli errori veri resta `error #F2B8B5` con icona e testo, distinto dal rosso del tipo uscita.
+
+### 14.2 Tipo riconoscibile nella schermata di inserimento
+
+In "+ Importo" (e nel selettore tipo di Inserisci): alone radiale in alto del colore del tipo, segno davanti all'importo (− uscita, + entrata, ⇄ trasferimento), indicatore del selettore e pulsante Salva del colore del tipo; il passaggio tra tipi è un'animazione di colore di 400 ms (dissolvenza con animazioni ridotte). Bozze: `2026-12-02-moneta-correzioni-bozze.html`, primo telefono.
+
+### 14.3 Nome dell'articolo ("Cosa")
+
+- Sotto l'importo c'è il campo **Cosa** (es. "Tè al limone", "Monster", "Giocata"), facoltativo, con i suggerimenti degli articoli comprati più spesso **in quel negozio**.
+- Sul server va nella **descrizione** del movimento (`comment`, max 255). Se l'utente aggiunge una nota nei Dettagli, la descrizione è `<Cosa> — <nota>`; l'articolo è il testo prima di " — ".
+- **Riconoscimento delle frequenze:** le abituali si raggruppano anche per articolo, confrontato senza distinguere maiuscole/minuscole e spazi ai bordi ("tè al limone" = "Tè al limone"). Esempi: "Tè al limone" al Bar Centrale, "Monster" alla H24, "Giocata" in associazione diventano tre abituali distinte. L'etichetta della tessera è l'articolo (scritto come l'ultima volta) e, sotto, il negozio.
+- La categoria si deduce da articolo + negozio (ultima usata per quella coppia), poi dal solo negozio.
+- In Movimenti il titolo della riga è l'articolo se c'è, altrimenti la categoria; sottotitolo: categoria · negozio.
+
+### 14.4 Categorie con icona e colore del server
+
+- Le categorie hanno icona e colore in ezBookkeeping (`icon`: id numerico del set Line Awesome definito in `src/consts/icon.ts` di ezBookkeeping; `color`: esadecimale senza #). Moneta li salva in locale (migrazione del database 1 → 2) e mostra l'icona Material Rounded equivalente su un quadrato arrotondato del colore della categoria; id sconosciuto → icona dedotta dal nome (§6 CategoryIcons) e colore `#6B6680`.
+- Il tipo della categoria sul server è 1 entrata, 2 uscita, 3 trasferimento (diverso dal tipo del movimento: 2, 3, 4).
+- **Selettore categoria** (bozze, terzo telefono): recenti in alto; categorie principali con icona e colore; tocco = si aprono le sottocategorie in griglia; tocco su una sottocategoria = scelta. Si apre dalla riga categoria, dai Dettagli e da Salva se la categoria manca (al posto della scritta "scegli la categoria nei Dettagli", eliminata).
+
+### 14.5 Dettagli
+
+Foglio che parte al 33% dell'altezza dall'alto, sfondo oscurato, ombra sul bordo superiore. Ordine: intestazione (tipo · importo, Cosa in grande, "Fatto"); Categoria; Dove; Quando (Adesso / Ieri / Scegli…); Conto (chip); Note. Ogni gruppo ha un'etichetta. Bozze: secondo telefono.
+
+### 14.6 Menu laterale
+
+L'icona Impostazioni in alto è sostituita da un **menu laterale** (`ModalNavigationDrawer`, icona ☰ in alto a sinistra in Inserisci, Movimenti, Analisi e Conti, oppure scorrimento dal bordo sinistro): intestazione con icona e stato di connessione; Impostazioni; Sincronizzazione (apre le Impostazioni alla sezione Sincronizzazione); Categorie, Negozi, Persone, Modello AI disattivati con "presto"; in fondo "Blocca ora". Bozze: quarto telefono.
+
+### 14.7 Sblocco
+
+Quando compare la schermata di blocco, la richiesta di impronta/PIN di sistema parte da sola (una volta per ogni blocco; se l'utente la annulla resta il pulsante).
