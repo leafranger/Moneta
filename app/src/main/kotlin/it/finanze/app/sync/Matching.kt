@@ -20,7 +20,6 @@ fun TransactionEntity.matches(dto: TransactionDto): Boolean =
         sourceAccountId == dto.sourceAccountId &&
         categoryId == dto.categoryId &&
         (destinationAccountId ?: "0") == (dto.destinationAccountId ?: "0") &&
-        (destinationAmount ?: 0L) == (dto.destinationAmount ?: 0L) &&
         abs(time - dto.time) <= TIME_TOLERANCE_S &&
         comment.trim().take(MAX_COMMENT) == dto.comment.trim().take(MAX_COMMENT)
 

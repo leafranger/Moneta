@@ -45,6 +45,12 @@ class MatchingTest {
     }
 
     @Test
+    fun importoArrivoNonConta() {
+        val server = dto().copy(destinationAmount = 120)
+        assertTrue(riga().matches(server))
+    }
+
+    @Test
     fun importoDiverso() = assertFalse(riga().matches(dto(importo = 121)))
 
     @Test
