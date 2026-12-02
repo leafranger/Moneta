@@ -26,7 +26,7 @@ import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.Mic
 import androidx.compose.material.icons.rounded.PhotoCamera
 import androidx.compose.material.icons.rounded.Repeat
-import androidx.compose.material.icons.rounded.Settings
+import androidx.compose.material.icons.rounded.Menu
 import androidx.compose.material3.Button
 import androidx.compose.material3.FilledIconButton
 import androidx.compose.material3.Icon
@@ -76,7 +76,7 @@ fun InsertScreen(
     vm: InsertViewModel,
     onOpenAmount: (QuickEntry?, TxKind) -> Unit,
     onOpenComingSoon: () -> Unit,
-    onOpenSettings: () -> Unit,
+    onOpenMenu: () -> Unit,
     offline: Boolean,
     modifier: Modifier = Modifier,
     snackbar: SaveSnackbarState = remember { SaveSnackbarState(vm.undoSeconds) },
@@ -115,7 +115,7 @@ fun InsertScreen(
                     .padding(horizontal = 16.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp),
             ) {
-                RigaStato(offline, ui.pending, onOpenSettings)
+                RigaStato(offline, ui.pending, onOpenMenu)
                 Totali(ui, vm.monthName())
                 TypeSelector(ui.kind, vm::selectKind)
                 Box(Modifier.weight(1f).fillMaxWidth()) {
@@ -156,8 +156,11 @@ fun InsertScreen(
 }
 
 @Composable
-private fun RigaStato(offline: Boolean, pending: Int, onOpenSettings: () -> Unit) {
+private fun RigaStato(offline: Boolean, pending: Int, onOpenMenu: () -> Unit) {
     Row(Modifier.fillMaxWidth().heightIn(min = 48.dp), verticalAlignment = Alignment.CenterVertically) {
+        IconButton(onClick = onOpenMenu) {
+            Icon(Icons.Rounded.Menu, contentDescription = "Menu", tint = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
         statusText(offline, pending)?.let { testo ->
             Icon(
                 if (offline) Icons.Rounded.CloudOff else Icons.Rounded.CloudUpload,
@@ -167,10 +170,6 @@ private fun RigaStato(offline: Boolean, pending: Int, onOpenSettings: () -> Unit
             )
             Spacer(Modifier.width(4.dp))
             Text(testo, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-        }
-        Spacer(Modifier.weight(1f))
-        IconButton(onClick = onOpenSettings) {
-            Icon(Icons.Rounded.Settings, contentDescription = "Impostazioni", tint = MaterialTheme.colorScheme.onSurfaceVariant)
         }
     }
 }

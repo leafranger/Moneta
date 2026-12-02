@@ -20,6 +20,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material.icons.rounded.Inbox
+import androidx.compose.material.icons.rounded.Menu
 import androidx.compose.material.icons.rounded.Schedule
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.SearchOff
@@ -70,7 +71,7 @@ private val FILTRI = listOf(
 
 /** Movimenti dal database locale (anche offline), per giorno, con filtri, ricerca e dettaglio in sola lettura. */
 @Composable
-fun TransactionsScreen(vm: TransactionsViewModel, modifier: Modifier = Modifier) {
+fun TransactionsScreen(vm: TransactionsViewModel, onOpenMenu: () -> Unit, modifier: Modifier = Modifier) {
     val ui by vm.ui.collectAsState()
     var searching by rememberSaveable { mutableStateOf(false) }
     var selected by remember { mutableStateOf<TxRow?>(null) }
@@ -86,9 +87,12 @@ fun TransactionsScreen(vm: TransactionsViewModel, modifier: Modifier = Modifier)
 
     Column(modifier.fillMaxSize()) {
         Row(
-            Modifier.fillMaxWidth().padding(start = 16.dp, end = 4.dp, top = 8.dp),
+            Modifier.fillMaxWidth().padding(start = 4.dp, end = 4.dp, top = 8.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
+            IconButton(onClick = onOpenMenu) {
+                Icon(Icons.Rounded.Menu, contentDescription = "Menu", tint = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
             Text("Movimenti", style = MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f))
             IconButton(onClick = {
                 searching = !searching

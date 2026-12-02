@@ -19,7 +19,7 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.AccountBalance
-import androidx.compose.material.icons.rounded.Settings
+import androidx.compose.material.icons.rounded.Menu
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -59,17 +59,17 @@ private fun seriesColor(index: Int): Color = MonetaColors.Series.getOrElse(index
  * e saldo. L'andamento a 6 mesi arriva in fase 4.
  */
 @Composable
-fun AccountsScreen(db: FinanzeDatabase, onOpenSettings: () -> Unit, modifier: Modifier = Modifier) {
+fun AccountsScreen(db: FinanzeDatabase, onOpenMenu: () -> Unit, modifier: Modifier = Modifier) {
     val riepilogo by remember(db) {
         db.accountDao().observeAll().map { summarize(it) }.catch { emit(summarize(emptyList())) }
     }.collectAsState(initial = summarize(emptyList()))
 
     Column(modifier.fillMaxSize().padding(horizontal = 16.dp)) {
         Row(Modifier.fillMaxWidth().padding(top = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-            PillTabs(SCHEDE, selected = 0, modifier = Modifier.weight(1f))
-            IconButton(onClick = onOpenSettings) {
-                Icon(Icons.Rounded.Settings, contentDescription = "Impostazioni", tint = MaterialTheme.colorScheme.onSurfaceVariant)
+            IconButton(onClick = onOpenMenu) {
+                Icon(Icons.Rounded.Menu, contentDescription = "Menu", tint = MaterialTheme.colorScheme.onSurfaceVariant)
             }
+            PillTabs(SCHEDE, selected = 0, modifier = Modifier.weight(1f))
         }
         if (riepilogo.accounts.isEmpty()) {
             Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {

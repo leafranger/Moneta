@@ -30,13 +30,17 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.positionInParent
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -65,9 +69,17 @@ fun SettingsScreen(
     onReplaceToken: () -> Unit,
     onWipe: () -> Unit,
     modifier: Modifier = Modifier,
+    scrollToSync: Boolean = false,
 ) {
     val ui by vm.ui.collectAsStateWithLifecycle()
     var confermaCancella by rememberSaveable { mutableStateOf(false) }
+    val scroll = rememberScrollState()
+    var sincronizzazioneY by remember { mutableStateOf<Int?>(null) }
+    // Aperta dal menu "Sincronizzazione": scorre alla sezione appena se ne conosce la posizione
+    LaunchedEffect(scrollToSync, sincronizzazioneY) {
+        val y = sincronizzazioneY
+        if (scrollToSync && y != null) scroll.scrollTo(y)
+    }
 
     Surface(modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
         Column(Modifier.fillMaxSize()) {
@@ -81,7 +93,7 @@ fun SettingsScreen(
             Column(
                 Modifier
                     .fillMaxSize()
-                    .verticalScroll(rememberScrollState())
+                    .verticalScroll(scroll)
                     .padding(horizontal = 16.dp)
                     .padding(bottom = 24.dp),
             ) {
@@ -109,7 +121,7 @@ fun SettingsScreen(
                 Voce("Annulla disponibile per", "${ui.undoSeconds} secondi")
                 Opzioni(UserPrefs.UNDO_OPTIONS, ui.undoSeconds, { "$it s" }, vm::setUndoSeconds)
 
-                Sezione("Sincronizzazione")
+                Sezione("Sincronizzazione", Modifier.onGloballyPositioned { sincronizzazioneY = it.positionInParent().y.toInt() })
                 Voce("Stato", statusUi(syncState, ui.lastPull).message)
                 Voce("Ultimo aggiornamento", ui.lastPull?.let(::formatLocal) ?: "mai")
                 Voce("In coda", if (ui.pending == 0) "nessuna spesa da inviare" else "${ui.pending} da inviare")
@@ -148,12 +160,12 @@ fun SettingsScreen(
 private fun etichettaBlocco(secondi: Int) = if (secondi < 60) "$secondi s" else "${secondi / 60} min"
 
 @Composable
-private fun Sezione(titolo: String) {
+private fun Sezione(titolo: String, modifier: Modifier = Modifier) {
     Text(
         titolo,
         style = MaterialTheme.typography.labelLarge,
         color = MonetaColors.Accent,
-        modifier = Modifier.padding(top = 24.dp, bottom = 4.dp),
+        modifier = modifier.padding(top = 24.dp, bottom = 4.dp),
     )
 }
 

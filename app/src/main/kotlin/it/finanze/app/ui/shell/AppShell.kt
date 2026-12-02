@@ -27,6 +27,9 @@ import androidx.compose.material.icons.rounded.AddCircle
 import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.Insights
 import androidx.compose.material3.Button
+import androidx.compose.material3.DrawerValue
+import androidx.compose.material3.ModalNavigationDrawer
+import androidx.compose.material3.rememberDrawerState
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -44,6 +47,7 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -69,6 +73,7 @@ import it.finanze.app.ui.components.SaveSnackbarState
 import it.finanze.app.ui.components.TxKind
 import it.finanze.app.ui.insert.InsertScreen
 import it.finanze.app.ui.insert.InsertViewModel
+import it.finanze.app.ui.insert.statusText
 import it.finanze.app.ui.settings.SettingsScreen
 import it.finanze.app.ui.settings.SettingsViewModel
 import it.finanze.app.ui.theme.LocalReducedMotion
@@ -91,7 +96,7 @@ enum class Tab(val label: String, val icon: ImageVector) {
 sealed interface Overlay {
     data class Amount(val prefill: QuickEntry?, val kind: TxKind) : Overlay
     /** Classe e non object: ogni apertura è un'istanza nuova, quindi un ViewModel nuovo. */
-    class Settings : Overlay
+    class Settings(val scrollToSync: Boolean = false) : Overlay
     data object ComingSoon : Overlay
 }
 
@@ -153,6 +158,13 @@ private fun Shell(
         db.transactionDao().observeCountIn(listOf(SyncStatus.CONFLICT)).catch { emit(0) }
     }.collectAsState(initial = 0)
     val avviso = alertFor(syncState, errori, conflitti)
+    val inCoda by remember(db) {
+        db.transactionDao().observePendingCount().catch { emit(0) }
+    }.collectAsState(initial = 0)
+
+    val drawerState = rememberDrawerState(DrawerValue.Closed)
+    val scope = rememberCoroutineScope()
+    val apriMenu: () -> Unit = { scope.launch { drawerState.open() } }
 
     // Un'unica conferma con "Annulla" per i salvataggi da Inserisci e da "+ Importo"
     val versionePrefs by container.prefs.changes.collectAsState()
@@ -163,9 +175,32 @@ private fun Shell(
         if (overlay != null) overlay = null else tab = Tab.INSERT
     }
 
-    val apriImpostazioni = { overlay = Overlay.Settings() }
+    // Dichiarato dopo l'altro: ha la precedenza e chiude prima il menu
+    BackHandler(enabled = drawerState.isOpen) { scope.launch { drawerState.close() } }
 
     Box(Modifier.fillMaxSize()) {
+        ModalNavigationDrawer(
+            drawerState = drawerState,
+            gesturesEnabled = overlay == null,
+            drawerContent = {
+                DrawerMenu(
+                    statoConnessione = statusText(syncState == SyncState.Offline, inCoda) ?: "online",
+                    pending = inCoda,
+                    onItem = { voce ->
+                        scope.launch { drawerState.close() }
+                        when (voce) {
+                            MenuItem.SETTINGS -> overlay = Overlay.Settings()
+                            MenuItem.SYNC -> overlay = Overlay.Settings(scrollToSync = true)
+                            else -> Unit
+                        }
+                    },
+                    onLock = {
+                        scope.launch { drawerState.close() }
+                        container.lock.lock()
+                    },
+                )
+            },
+        ) {
         Scaffold(
             containerColor = MaterialTheme.colorScheme.background,
             bottomBar = {
@@ -211,18 +246,20 @@ private fun Shell(
                             vm = viewModel(factory = InsertViewModel.factory(db, container.writer, container.prefs)),
                             onOpenAmount = { prefill, kind -> overlay = Overlay.Amount(prefill, kind) },
                             onOpenComingSoon = { overlay = Overlay.ComingSoon },
-                            onOpenSettings = apriImpostazioni,
+                            onOpenMenu = apriMenu,
                             offline = syncState == SyncState.Offline,
                             snackbar = conferma,
                         )
                         Tab.TRANSACTIONS -> TransactionsScreen(
                             viewModel(factory = TransactionsViewModel.factory(db, container.writer)),
+                            onOpenMenu = apriMenu,
                         )
-                        Tab.ANALYSIS -> AnalysisPlaceholder()
-                        Tab.ACCOUNTS -> AccountsScreen(db, onOpenSettings = apriImpostazioni)
+                        Tab.ANALYSIS -> AnalysisPlaceholder(onOpenMenu = apriMenu)
+                        Tab.ACCOUNTS -> AccountsScreen(db, onOpenMenu = apriMenu)
                     }
                 }
             }
+        }
         }
 
         // Pagine sopra le schede (e sopra la barra), con il loro spazio per le barre di sistema
@@ -261,6 +298,7 @@ private fun Shell(
                             onReplaceToken = { overlay = null; onReplaceToken() },
                             onWipe = onWipe,
                             modifier = Modifier.safeDrawingPadding(),
+                            scrollToSync = pagina.scrollToSync,
                         )
                     }
                 }
