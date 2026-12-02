@@ -1,7 +1,6 @@
 package it.finanze.app
 
 import android.content.Context
-import androidx.lifecycle.viewModelScope
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import it.finanze.app.data.local.AccountEntity
@@ -27,10 +26,8 @@ import java.time.ZoneOffset
 import java.time.ZonedDateTime
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
-import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
-import kotlinx.coroutines.test.resetMain
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.test.setMain
 import kotlinx.coroutines.withContext
@@ -60,14 +57,12 @@ class AmountViewModelTest {
     fun apri() {
         Dispatchers.setMain(UnconfinedTestDispatcher())
         db = FinanzeDatabase.create(ApplicationProvider.getApplicationContext<Context>(), passphrase = null)
+        // Aperto subito: la prima query non apre il database in concorrenza con i ViewModel
+        db.openHelper.writableDatabase
     }
 
     @After
-    fun chiudi() {
-        vms.forEach { it.viewModelScope.cancel() }
-        Dispatchers.resetMain()
-        db.close()
-    }
+    fun chiudi() = chiudiViewModelEDatabase(vms, db)
 
     private fun vm(prefill: QuickEntry? = null, kind: TxKind = TxKind.EXPENSE): AmountViewModel {
         val writer = LocalWriter(db = { db }, clock = { adesso })
@@ -141,8 +136,8 @@ class AmountViewModelTest {
         assertEquals("caffe", ui.categoryId)
         assertEquals("Caffè", ui.categoryName)
         vm.selectPlace("conad")
-        assertEquals("spesa", vm.ui.value.categoryId)
-        assertEquals("conad", vm.ui.value.selectedPlaceId)
+        assertEquals("spesa", vm.attendi { it.categoryId == "spesa" }.categoryId)
+        assertEquals("conad", vm.attendi { it.selectedPlaceId == "conad" }.selectedPlaceId)
     }
 
     @Test
@@ -162,16 +157,16 @@ class AmountViewModelTest {
         vm.digita("3")
         // Forno Rossi non ha storico: nessuna categoria, non si salva finché non la si sceglie
         vm.selectPlace("forno")
-        assertEquals("forno", vm.ui.value.selectedPlaceId)
-        assertNull(vm.ui.value.categoryId)
-        assertFalse(vm.ui.value.canSave)
+        assertEquals("forno", vm.attendi { it.selectedPlaceId == "forno" }.selectedPlaceId)
+        assertNull(vm.attendi { it.categoryId == null }.categoryId)
+        assertFalse(vm.attendi { !it.canSave }.canSave)
         // Una categoria scelta dall'utente resta, anche passando a un negozio con storico
         vm.setCategory("spesa")
         vm.selectPlace("bar")
-        assertEquals("spesa", vm.ui.value.categoryId)
+        assertEquals("spesa", vm.attendi { it.categoryId == "spesa" }.categoryId)
         vm.selectPlace("forno")
-        assertEquals("spesa", vm.ui.value.categoryId)
-        assertTrue(vm.ui.value.canSave)
+        assertEquals("spesa", vm.attendi { it.categoryId == "spesa" }.categoryId)
+        assertTrue(vm.attendi { it.canSave }.canSave)
     }
 
     @Test
@@ -183,15 +178,15 @@ class AmountViewModelTest {
         vm.digita("3")
         // Un secondo tocco sul negozio scelto lo toglie, e con lui la categoria che veniva da lì
         vm.selectPlace("bar")
-        assertNull(vm.ui.value.selectedPlaceId)
-        assertNull(vm.ui.value.categoryId)
-        assertFalse(vm.ui.value.canSave)
+        assertNull(vm.attendi { it.selectedPlaceId == null }.selectedPlaceId)
+        assertNull(vm.attendi { it.categoryId == null }.categoryId)
+        assertFalse(vm.attendi { !it.canSave }.canSave)
         // Scelta a mano nei Dettagli, invece, resta
         vm.selectPlace("bar")
         vm.setCategory("spesa")
         vm.selectPlace("bar")
-        assertNull(vm.ui.value.selectedPlaceId)
-        assertEquals("spesa", vm.ui.value.categoryId)
+        assertNull(vm.attendi { it.selectedPlaceId == null }.selectedPlaceId)
+        assertEquals("spesa", vm.attendi { it.categoryId == "spesa" }.categoryId)
     }
 
     @Test
@@ -202,7 +197,7 @@ class AmountViewModelTest {
         vm.attendi { it.places.isNotEmpty() }
         vm.digita("2,50")
         vm.setNote("x".repeat(300))
-        val ui = vm.ui.value
+        val ui = vm.attendi { it.note.length == 255 }
         assertTrue(ui.canSave)
         assertEquals("c1", ui.accountId) // il più usato negli ultimi 90 giorni
         assertEquals("PostePay", ui.accountName)
@@ -244,7 +239,7 @@ class AmountViewModelTest {
         assertFalse(ui.canSave)
         assertNull(vm.save())
         vm.digita("0,0")
-        assertFalse(vm.ui.value.canSave)
+        assertFalse(vm.attendi { !it.canSave }.canSave)
         assertEquals(5, db.transactionDao().count())
     }
 
@@ -263,9 +258,9 @@ class AmountViewModelTest {
         vm.attendi { it.kind == TxKind.TRANSFER }
         assertEquals(listOf("Giroconto"), nomi())
         vm.setCategory("stip")
-        assertNull(vm.ui.value.categoryId)
+        assertNull(vm.attendi { it.categoryId == null }.categoryId)
         vm.setCategory("giro")
-        assertEquals("giro", vm.ui.value.categoryId)
+        assertEquals("giro", vm.attendi { it.categoryId == "giro" }.categoryId)
     }
 
     @Test
@@ -277,15 +272,36 @@ class AmountViewModelTest {
         assertTrue(ui.places.isEmpty())
         assertNull(ui.categoryId)
         vm.digita("3")
-        assertFalse(vm.ui.value.canSave)
+        assertFalse(vm.attendi { !it.canSave }.canSave)
         assertNull(vm.save())
         // Solo categorie figlie del tipo giusto
         vm.setCategory("cibo")
-        assertNull(vm.ui.value.categoryId)
+        assertNull(vm.attendi { it.categoryId == null }.categoryId)
         vm.setCategory("stip")
-        assertNull(vm.ui.value.categoryId)
+        assertNull(vm.attendi { it.categoryId == null }.categoryId)
         vm.setCategory("caffe")
-        assertTrue(vm.ui.value.canSave)
+        assertTrue(vm.attendi { it.canSave }.canSave)
+    }
+
+    @Test
+    fun figliaDiPrincipaleNascostaNonSiSceglie() = runTest {
+        semina()
+        db.categoryDao().replaceAll(
+            listOf(
+                CategoryEntity("cibo", "0", "Cibo", 2, true, 0),
+                CategoryEntity("caffe", "cibo", "Caffè", 2, false, 1),
+                CategoryEntity("casa", "0", "Casa", 2, false, 2),
+                CategoryEntity("luce", "casa", "Luce", 2, false, 3),
+            ),
+        )
+        db.metadataDao().put(MetaKeys.DEFAULT_ACCOUNT, "c1")
+        val vm = vm()
+        vm.attendi { it.accountId != null }
+        assertEquals(listOf("Luce"), vm.choices.value.tree.flatMap { g -> g.children.map { it.name } })
+        vm.setCategory("caffe")
+        assertNull(vm.attendi { it.categoryId == null }.categoryId)
+        vm.setCategory("luce")
+        assertEquals("luce", vm.attendi { it.categoryId == "luce" }.categoryId)
     }
 
     @Test
@@ -298,7 +314,7 @@ class AmountViewModelTest {
         // 15 luglio, ora legale: +2 ore
         val luglio = ZonedDateTime.of(2026, 7, 15, 21, 0, 0, 0, roma).toEpochSecond()
         vm.setTime(luglio)
-        assertEquals(luglio, vm.ui.value.time)
+        assertEquals(luglio, vm.attendi { it.time == luglio }.time)
         vm.save()!!
         val riga = db.transactionDao().since(luglio).first { it.syncStatus == SyncStatus.PENDING }
         assertEquals(luglio, riga.time)
@@ -363,8 +379,8 @@ class AmountViewModelTest {
         assertEquals("stip", ui.selectedPlaceId)
         assertEquals("stip", ui.categoryId)
         vm.selectPlace("rimb")
-        assertEquals("rimb", vm.ui.value.categoryId)
-        assertEquals("rimb", vm.ui.value.selectedPlaceId)
+        assertEquals("rimb", vm.attendi { it.categoryId == "rimb" }.categoryId)
+        assertEquals("rimb", vm.attendi { it.selectedPlaceId == "rimb" }.selectedPlaceId)
         vm.digita("10")
         vm.save()!!
         val riga = db.transactionDao().since(adesso).single()
@@ -381,12 +397,12 @@ class AmountViewModelTest {
         vm.attendi { it.accountId != null }
         vm.digita("50")
         vm.setCategory("giro")
-        assertFalse(vm.ui.value.canSave)
+        assertFalse(vm.attendi { !it.canSave }.canSave)
         vm.setDestination("c1") // stesso conto: non vale
-        assertFalse(vm.ui.value.canSave)
+        assertFalse(vm.attendi { !it.canSave }.canSave)
         vm.setDestination("c2")
-        assertTrue(vm.ui.value.canSave)
-        assertEquals("c2", vm.ui.value.destinationAccountId)
+        assertTrue(vm.attendi { it.canSave }.canSave)
+        assertEquals("c2", vm.attendi { it.destinationAccountId == "c2" }.destinationAccountId)
         vm.save()!!
         val riga = db.transactionDao().since(adesso).single()
         assertEquals(4, riga.type)
@@ -417,7 +433,7 @@ class AmountViewModelTest {
         val ui = vm.attendi { it.missingData }
         assertTrue(ui.missingData)
         vm.digita("5")
-        assertFalse(vm.ui.value.canSave)
+        assertFalse(vm.attendi { !it.canSave }.canSave)
         assertNull(vm.save())
     }
 
@@ -437,7 +453,7 @@ class AmountViewModelTest {
         vm.digita("3,50")
         vm.setItem("Tè al limone")
         vm.setNote("senza zucchero")
-        assertEquals("Tè al limone · 3,50 €", saveMessage(vm.ui.value))
+        assertEquals("Tè al limone · 3,50 €", saveMessage(vm.attendi { it.note == "senza zucchero" }))
         vm.save()!!
         assertEquals("Tè al limone — senza zucchero", db.transactionDao().since(adesso).single().comment)
     }
@@ -453,16 +469,16 @@ class AmountViewModelTest {
         assertEquals(listOf("Caffè", "Tè al limone"), ui.itemSuggestions)
         // Stesso articolo scritto in un altro modo: la categoria dell'ultima volta in quel negozio
         vm.setItem(" tè al LIMONE")
-        assertEquals("spesa", vm.ui.value.categoryId)
-        assertEquals("Cibo", vm.ui.value.categoryParentName)
+        assertEquals("spesa", vm.attendi { it.categoryId == "spesa" }.categoryId)
+        assertEquals("Cibo", vm.attendi { it.categoryParentName == "Cibo" }.categoryParentName)
         // Articolo mai visto: torna la categoria del negozio
         vm.setItem("Cornetto")
-        assertEquals("caffe", vm.ui.value.categoryId)
+        assertEquals("caffe", vm.attendi { it.categoryId == "caffe" }.categoryId)
         // Cambiando negozio conta ancora l'articolo
         vm.setItem("Tè al limone")
         vm.selectPlace("conad")
-        assertEquals("spesa", vm.ui.value.categoryId)
-        assertTrue(vm.ui.value.itemSuggestions.isEmpty())
+        assertEquals("spesa", vm.attendi { it.categoryId == "spesa" }.categoryId)
+        assertTrue(vm.attendi { it.itemSuggestions.isEmpty() }.itemSuggestions.isEmpty())
     }
 
     @Test
@@ -474,12 +490,12 @@ class AmountViewModelTest {
         vm.attendi { it.places.isNotEmpty() }
         vm.setCategory("caffe")
         vm.setItem("Tè al limone")
-        assertEquals("caffe", vm.ui.value.categoryId)
+        assertEquals("caffe", vm.attendi { it.categoryId == "caffe" }.categoryId)
         // Anche cambiando tipo e tornando indietro la scelta riparte dai suggerimenti
         vm.selectKind(TxKind.INCOME)
         vm.selectKind(TxKind.EXPENSE)
-        assertEquals("spesa", vm.ui.value.categoryId)
-        assertEquals("Tè al limone", vm.ui.value.item)
+        assertEquals("spesa", vm.attendi { it.categoryId == "spesa" }.categoryId)
+        assertEquals("Tè al limone", vm.attendi { it.item == "Tè al limone" }.item)
     }
 
     @Test
@@ -493,10 +509,10 @@ class AmountViewModelTest {
         vm.setItem("Tè al limone")
         // Conad ha storico (Spesa) e anche l'articolo (Spesa): la scelta dell'utente resta
         vm.selectPlace("conad")
-        assertEquals("conad", vm.ui.value.selectedPlaceId)
-        assertEquals("caffe", vm.ui.value.categoryId)
+        assertEquals("conad", vm.attendi { it.selectedPlaceId == "conad" }.selectedPlaceId)
+        assertEquals("caffe", vm.attendi { it.categoryId == "caffe" }.categoryId)
         vm.selectPlace("bar")
-        assertEquals("caffe", vm.ui.value.categoryId)
+        assertEquals("caffe", vm.attendi { it.categoryId == "caffe" }.categoryId)
     }
 
     @Test
@@ -507,8 +523,8 @@ class AmountViewModelTest {
         vm.attendi { it.places.isNotEmpty() }
         vm.digita("4")
         vm.setYesterday()
-        assertTrue(vm.ui.value.yesterday)
-        assertNull(vm.ui.value.time)
+        assertTrue(vm.attendi { it.yesterday }.yesterday)
+        assertNull(vm.attendi { it.time == null }.time)
         vm.save()!!
         val riga = db.transactionDao().since(adesso - 86_400).first { it.syncStatus == SyncStatus.PENDING }
         assertEquals(ZonedDateTime.of(2026, 11, 30, 12, 0, 0, 0, roma).toEpochSecond(), riga.time)

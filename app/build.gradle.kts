@@ -1,4 +1,6 @@
 // App Android "Moneta": client di ezBookkeeping 2.2.0
+import java.time.Duration
+
 plugins {
     alias(libs.plugins.android.application)
     alias(libs.plugins.kotlin.android)
@@ -42,6 +44,11 @@ android {
 
 kotlin {
     jvmToolchain(17)
+}
+
+// Un test bloccato (coroutine o Room in attesa) fa fallire la build invece di appenderla
+tasks.withType<Test>().configureEach {
+    timeout.set(Duration.ofMinutes(5))
 }
 
 ksp {

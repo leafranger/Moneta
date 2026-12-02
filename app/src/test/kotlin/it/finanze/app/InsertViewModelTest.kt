@@ -1,7 +1,6 @@
 package it.finanze.app
 
 import android.content.Context
-import androidx.lifecycle.viewModelScope
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import it.finanze.app.data.local.AccountEntity
@@ -25,10 +24,8 @@ import java.time.ZoneId
 import java.time.ZonedDateTime
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
-import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
-import kotlinx.coroutines.test.resetMain
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.test.setMain
 import kotlinx.coroutines.withContext
@@ -65,15 +62,13 @@ class InsertViewModelTest {
         Dispatchers.setMain(UnconfinedTestDispatcher())
         val context = ApplicationProvider.getApplicationContext<Context>()
         db = FinanzeDatabase.create(context, passphrase = null)
+        // Aperto subito: la prima query non apre il database in concorrenza con i ViewModel
+        db.openHelper.writableDatabase
         prefs = UserPrefs(context.getSharedPreferences("test_inserisci", Context.MODE_PRIVATE))
     }
 
     @After
-    fun chiudi() {
-        vms.forEach { it.viewModelScope.cancel() }
-        Dispatchers.resetMain()
-        db.close()
-    }
+    fun chiudi() = chiudiViewModelEDatabase(vms, db)
 
     private fun vm(): InsertViewModel {
         val writer = LocalWriter(db = { db }, clock = { adesso / 1000 })
@@ -223,10 +218,11 @@ class InsertViewModelTest {
         spesa("o22", sec(2026, 10, 22, 0, 30), 4000)
         spesa("s30", sec(2026, 9, 30, 23, 0), 8000)
         adesso = ms(2026, 11, 21, 12, 0)
-        val ui = vm().attendi { it.monthCents != 0L }
+        val vm = vm()
+        val ui = vm.attendi { it.monthCents != 0L }
         assertEquals(300L, ui.monthCents)
         assertEquals(3000L, ui.prevMonthSameSpanCents)
-        assertEquals("novembre", vm().monthName())
+        assertEquals("novembre", vm.monthName())
     }
 
     @Test

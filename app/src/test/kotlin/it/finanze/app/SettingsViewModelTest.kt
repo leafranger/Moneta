@@ -1,7 +1,6 @@
 package it.finanze.app
 
 import android.content.Context
-import androidx.lifecycle.viewModelScope
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import it.finanze.app.data.local.AccountEntity
@@ -17,10 +16,8 @@ import it.finanze.app.ui.settings.SettingsViewModel
 import it.finanze.app.ui.settings.wipeWarning
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
-import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
-import kotlinx.coroutines.test.resetMain
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.test.setMain
 import kotlinx.coroutines.withContext
@@ -48,6 +45,8 @@ class SettingsViewModelTest {
         Dispatchers.setMain(UnconfinedTestDispatcher())
         val context = ApplicationProvider.getApplicationContext<Context>()
         db = FinanzeDatabase.create(context, passphrase = null)
+        // Aperto subito: la prima query non apre il database in concorrenza con il ViewModel
+        db.openHelper.writableDatabase
         val sp = context.getSharedPreferences("test_impostazioni", Context.MODE_PRIVATE)
         sp.edit().clear().commit()
         prefs = UserPrefs(sp)
@@ -55,11 +54,7 @@ class SettingsViewModelTest {
     }
 
     @After
-    fun chiudi() {
-        vm.viewModelScope.cancel()
-        Dispatchers.resetMain()
-        db.close()
-    }
+    fun chiudi() = chiudiViewModelEDatabase(listOf(vm), db)
 
     private suspend fun attendi(cond: (SettingsUi) -> Boolean): SettingsUi =
         withContext(Dispatchers.Default) { withTimeout(5_000) { vm.ui.first(cond) } }
@@ -113,6 +108,21 @@ class SettingsViewModelTest {
         assertEquals("t:1", db.metadataDao().get(MetaKeys.NO_DIRECT_SAVE))
         vm.setDirectSave(voce.key, true)
         attendi { it.entries.singleOrNull()?.directSave == true }
+    }
+
+    @Test
+    fun articoloConVirgolaFissatoESenzaTocco() = runTest {
+        semina()
+        (1..3).forEach { db.transactionDao().insertLocal(tx("p$it", it, 9, comment = "Pane, latte")) }
+        val voce = attendi { u -> u.entries.any { it.item == "Pane, latte" } }.entries.first { it.item == "Pane, latte" }
+        vm.togglePinned(voce.key)
+        vm.setDirectSave(voce.key, false)
+        val ui = attendi { u -> u.entries.any { it.key == voce.key && it.pinned && !it.directSave } }
+        val dopo = ui.entries.first { it.key == voce.key }
+        assertTrue(dopo.pinned)
+        assertFalse(dopo.directSave)
+        assertEquals(voce.key, db.metadataDao().get(MetaKeys.PINNED_QUICK))
+        assertEquals(voce.key, db.metadataDao().get(MetaKeys.NO_DIRECT_SAVE))
     }
 
     @Test
