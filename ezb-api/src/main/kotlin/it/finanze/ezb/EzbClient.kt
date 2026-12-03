@@ -27,6 +27,7 @@ import kotlinx.serialization.builtins.serializer
  */
 class EzbClient(config: EzbConfig, logger: ((String) -> Unit)? = null) {
 
+    private val baseUrl = config.baseUrl
     private val http = HttpCore(config, logger)
 
     /** `systems/version.json`: il result è una mappa con `version`, `commitHash`, `buildTime`. */
@@ -66,18 +67,32 @@ class EzbClient(config: EzbConfig, logger: ((String) -> Unit)? = null) {
         )
 
     /**
-     * Tutte le transazioni tra [startUnix] e [endUnix], in secondi Unix
+     * Tutte le transazioni tra [startUnix] e [endUnix], con le foto (`with_pictures=true`), in secondi Unix
      * (`TransactionListAllHandler` v2.2.0 li converte con GetMin/MaxTransactionTimeFromUnixTime).
      */
     suspend fun transactionsBetween(startUnix: Long, endUnix: Long): List<TransactionDto> =
         http.get(
             "transactions/list/all.json",
-            mapOf("start_time" to startUnix.toString(), "end_time" to endUnix.toString()),
+            mapOf("start_time" to startUnix.toString(), "end_time" to endUnix.toString(), "with_pictures" to "true"),
             ListSerializer(TransactionDto.serializer()),
         )
 
+    /** Una transazione, con le sue foto (`with_pictures=true`). */
     suspend fun transaction(id: String): TransactionDto =
-        http.get("transactions/get.json", mapOf("id" to id), TransactionDto.serializer())
+        http.get("transactions/get.json", mapOf("id" to id, "with_pictures" to "true"), TransactionDto.serializer())
+
+    /**
+     * Byte di una foto, dall'`originalUrl` di [PictureInfoDto] (assoluto o relativo al server).
+     * Accetta solo URL dello stesso host del server configurato: il token non va mai a un altro host.
+     * Attenzione (v2.2.0): la rotta delle foto non accetta i token API, vedi [PictureInfoDto].
+     */
+    suspend fun pictureBytes(url: String): ByteArray {
+        val target = requireNotNull(baseUrl.resolve(url)) { "URL della foto non valido" }
+        require(target.scheme == baseUrl.scheme && target.host == baseUrl.host && target.port == baseUrl.port) {
+            "La foto non è sul server configurato"
+        }
+        return http.getBytes(target)
+    }
 
     // --- Scritture: mai ritentate qui. Dopo EzbException.Network l'esito sul server è sconosciuto. ---
 

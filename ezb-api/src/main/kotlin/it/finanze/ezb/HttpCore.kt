@@ -8,6 +8,7 @@ import kotlinx.serialization.SerializationException
 import kotlinx.serialization.json.JsonElement
 import okhttp3.Call
 import okhttp3.Callback
+import okhttp3.HttpUrl
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.MultipartBody
 import okhttp3.OkHttpClient
@@ -69,6 +70,32 @@ internal class HttpCore(
             query.forEach { (k, v) -> addQueryParameter(k, v) }
         }.build()
         return execute(reads, Request.Builder().url(url).get().build(), resultSer)
+    }
+
+    /**
+     * Scarica un file binario (es. una foto) da [url], con le stesse credenziali delle altre chiamate.
+     * Una risposta JSON è l'errore del server nella sua busta.
+     */
+    suspend fun getBytes(url: HttpUrl): ByteArray {
+        val response = try {
+            reads.newCall(Request.Builder().url(url).get().build()).await()
+        } catch (e: IOException) {
+            throw EzbException.Network(e)
+        }
+        return response.use {
+            val contentType = it.header("Content-Type")
+            if (it.code == 401 || contentType?.contains("json", ignoreCase = true) == true) {
+                // Stessa interpretazione degli errori delle API: 401, success:false
+                decode(it, JsonElement.serializer())
+                throw EzbException.UnexpectedResponse(it.code, contentType)
+            }
+            if (!it.isSuccessful) throw EzbException.UnexpectedResponse(it.code, contentType)
+            try {
+                it.body?.bytes() ?: throw EzbException.UnexpectedResponse(it.code, contentType)
+            } catch (e: IOException) {
+                throw EzbException.Network(e)
+            }
+        }
     }
 
     suspend fun <T> postJson(

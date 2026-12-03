@@ -69,6 +69,14 @@ L'app evita i doppioni inviando `clientSessionId`. Funziona solo se il server ha
 2. Valore attuale in `compose.yaml` (`grep -in picture`).
 3. Dimensione massima consentita (`MaxTransactionPictureFileSize`) e formati accettati.
 
+Letto sul sorgente v2.2.0 per la fase 2b.2 (dettagli nel KDoc di `PictureInfoDto`):
+
+- Foto nelle risposte: `pictures` = lista di `{pictureId (stringa), originalUrl}`. `with_pictures=true` è accettato da `transactions/get.json` e da `transactions/list/all.json`.
+- `originalUrl` = `<RootUrl>pictures/<id>.<estensione>`; `?token=` (token di sola foto) è aggiunto solo per i token di tipo normale, **non per i token API**.
+- La rotta `/pictures/:fileName` legge il token solo dalla query e **rifiuta i token API**: con un token API le foto non si scaricano, restano visibili solo come presenti.
+- `transactions/modify.json`: `pictureIds` omesso toglie le foto, `geoLocation` omessa azzera la posizione; vanno sempre rimandati.
+- Codici d'errore: transazione inesistente 205001, nulla da aggiornare 200004.
+
 ## 4. Limite IP dei token API
 
 Facoltativo, solo da annotare: **non applicare**.

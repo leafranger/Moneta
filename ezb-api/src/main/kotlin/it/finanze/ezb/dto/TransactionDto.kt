@@ -8,10 +8,31 @@ enum class TxType(val code: Int) { MODIFY_BALANCE(1), INCOME(2), EXPENSE(3), TRA
 
 object TxTypeSerializer : IntCodeSerializer<TxType>("TxType", TxType.entries.toTypedArray(), { it.code })
 
+/** Posizione di una transazione (`TransactionGeoLocationResponse/Request`, v2.2.0). */
+@Serializable
+data class GeoLocationDto(val latitude: Double, val longitude: Double)
+
+/**
+ * Foto di una transazione (`TransactionPictureInfoBasicResponse`, v2.2.0): `pictureId` (stringa) e
+ * `originalUrl`. Stessa forma di [PictureDto], che ne nasconde l'URL dal `toString`.
+ *
+ * Fatti confermati sul sorgente v2.2.0:
+ * - `originalUrl` è `<RootUrl>pictures/<id>.<estensione>`; il server aggiunge `?token=` (token di sola
+ *   foto, derivato) **solo se la richiesta usa un token di tipo normale**. Con un token API il token manca.
+ * - La rotta `/pictures/:fileName` autentica solo con `?token=` nella query e **rifiuta i token API**
+ *   (`ErrCurrentInvalidTokenType`): con un token API i byte di una foto non si scaricano.
+ * - `with_pictures` è accettato da `transactions/get.json` e `transactions/list/all.json`; le foto escono
+ *   solo se il server ha le foto attive (`EnableTransactionPictures`).
+ * - `modify.json` con `pictureIds` omesso **toglie** le foto; con `geoLocation` omessa **azzera** la posizione:
+ *   ogni modifica deve rimandare entrambi i valori letti dal server.
+ * - Codici d'errore: transazione inesistente 205001, nulla da aggiornare 200004.
+ */
+typealias PictureInfoDto = PictureDto
+
 /**
  * Transazione come la restituisce il server (`TransactionInfoResponse`, v2.2.0).
  * Gli ID sono stringhe nel JSON (`json:"id,string"`) e restano stringhe qui: mai Long.
- * Importi in centesimi. Gli oggetti annidati (category, tags, pictures…) sono ignorati.
+ * Importi in centesimi. Gli oggetti annidati (category, tags…) sono ignorati; le foto e la posizione no.
  */
 @Serializable
 data class TransactionDto(
@@ -29,6 +50,8 @@ data class TransactionDto(
     val tagIds: List<String> = emptyList(),
     val comment: String = "",
     val editable: Boolean = false,
+    val pictures: List<PictureInfoDto> = emptyList(),
+    val geoLocation: GeoLocationDto? = null,
 )
 
 /**
@@ -69,4 +92,6 @@ data class TransactionModifyDto(
     val tagIds: List<String> = emptyList(),
     val pictureIds: List<String> = emptyList(),
     val comment: String = "",
+    /** Va sempre rimandata se la transazione ne ha una: omessa, il server la azzera. */
+    val geoLocation: GeoLocationDto? = null,
 )
