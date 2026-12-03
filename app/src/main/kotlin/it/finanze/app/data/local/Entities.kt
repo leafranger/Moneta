@@ -96,7 +96,25 @@ data class TransactionEntity(
     val syncStatus: String,
     val baseHash: String?,
     val localUpdatedAt: Long,
+    /** JSON di List<PictureInfoDto>, dal server: il telefono non le cambia mai, le rimanda a ogni modifica. */
+    val pictures: String = "[]",
+    val geoLatitude: Double? = null,
+    val geoLongitude: Double? = null,
+    /** Dal server: false se la transazione non si può modificare. */
+    val editable: Boolean = true,
+    /** Modifica del telefono non ancora confermata: uno di [LocalChange]; null se la riga è quella del server. */
+    val localChange: String? = null,
+    /** JSON del TransactionDto visto dal server al momento del conflitto. */
+    val serverSnapshot: String? = null,
+    /** Conflitto: il server ha cancellato la transazione. */
+    val serverDeleted: Boolean = false,
 )
+
+/** Modifica locale in attesa di conferma su una transazione già sul server. */
+object LocalChange {
+    const val MODIFY = "modify"
+    const val DELETE = "delete"
+}
 
 @Entity(tableName = "metadata")
 data class MetadataEntity(
@@ -134,6 +152,8 @@ data class OutboxEntity(
 object OutboxOp {
     const val CREATE_TAG = "create_tag"
     const val CREATE_TRANSACTION = "create_transaction"
+    const val MODIFY_TRANSACTION = "modify_transaction"
+    const val DELETE_TRANSACTION = "delete_transaction"
 }
 
 object OutboxStatus {
@@ -141,6 +161,7 @@ object OutboxStatus {
     const val PROCESSING = "processing"
     const val FAILED = "failed"
     const val NEEDS_REVIEW = "needs_review"
+    const val CONFLICT = "conflict"
 }
 
 /** Stati di sincronizzazione di una transazione (design §7). */

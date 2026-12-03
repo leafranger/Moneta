@@ -12,10 +12,16 @@ import it.finanze.ezb.dto.AccountDto
 import it.finanze.ezb.dto.CategoryDto
 import it.finanze.ezb.dto.TagDto
 import it.finanze.ezb.dto.TagGroupDto
+import it.finanze.ezb.dto.GeoLocationDto
+import it.finanze.ezb.dto.PictureDto
+import it.finanze.ezb.dto.PictureInfoDto
 import it.finanze.ezb.dto.TransactionCreateDto
+import it.finanze.ezb.dto.TransactionModifyDto
 import it.finanze.ezb.dto.TemplateDto
 import it.finanze.ezb.dto.TransactionDto
 import it.finanze.ezb.dto.TxType
+import kotlinx.serialization.builtins.ListSerializer
+import kotlinx.serialization.json.Json
 import java.security.MessageDigest
 
 /**
@@ -81,6 +87,10 @@ fun TransactionDto.toEntity(localId: String, now: Long) = TransactionEntity(
     syncStatus = SyncStatus.SYNCED,
     baseHash = baseHash(),
     localUpdatedAt = now,
+    pictures = pictures.toJson(),
+    geoLatitude = geoLocation?.latitude,
+    geoLongitude = geoLocation?.longitude,
+    editable = editable,
 )
 
 /**
@@ -106,17 +116,86 @@ fun TransactionEntity.toCreateDto(clientSessionId: String): TransactionCreateDto
     )
 }
 
+/** Richiesta di modifica per una riga già sul server: tag, foto e posizione restano quelli letti dal server. */
+fun TransactionEntity.toModifyDto(): TransactionModifyDto {
+    val tag = tagIds.split(",").filter { it.isNotEmpty() }
+    check(tag.none { it.startsWith(LOCAL_TAG_PREFIX) }) { "Tag ancora locale nella spesa $localId" }
+    return TransactionModifyDto(
+        id = checkNotNull(remoteId) { "Spesa $localId senza id sul server" },
+        type = TxType.entries.first { it.code == type },
+        categoryId = categoryId,
+        time = time,
+        utcOffset = utcOffset,
+        sourceAccountId = sourceAccountId,
+        destinationAccountId = destinationAccountId ?: "0",
+        sourceAmount = sourceAmount,
+        destinationAmount = destinationAmount ?: 0,
+        hideAmount = hideAmount,
+        tagIds = tag,
+        pictureIds = picturesList().map { it.pictureId },
+        comment = comment,
+        geoLocation = geoLocation(),
+    )
+}
+
+/** Foto della riga, come le ha date il server. */
+fun TransactionEntity.picturesList(): List<PictureInfoDto> =
+    Json.decodeFromString(ListSerializer(PictureDto.serializer()), pictures)
+
+/** La riga con i dati del server; localId, localUpdatedAt e lo stato di invio restano quelli di prima. */
+fun TransactionEntity.applyServer(dto: TransactionDto): TransactionEntity = copy(
+    remoteId = dto.id,
+    type = dto.type.code,
+    categoryId = dto.categoryId,
+    time = dto.time,
+    utcOffset = dto.utcOffset,
+    sourceAccountId = dto.sourceAccountId,
+    destinationAccountId = dto.destinationAccountId,
+    sourceAmount = dto.sourceAmount,
+    destinationAmount = dto.destinationAmount,
+    hideAmount = dto.hideAmount,
+    tagIds = dto.tagIds.toCsv(),
+    comment = dto.comment,
+    baseHash = dto.baseHash(),
+    pictures = dto.pictures.toJson(),
+    geoLatitude = dto.geoLocation?.latitude,
+    geoLongitude = dto.geoLocation?.longitude,
+    editable = dto.editable,
+)
+
 /**
- * Impronta SHA-256 dei campi modificabili. Due versioni con la stessa impronta sono la stessa
- * transazione per l'utente; i tag contano come insieme, non come ordine.
+ * Impronta SHA-256 dei campi modificabili, foto e posizione comprese. Due versioni con la stessa
+ * impronta sono la stessa transazione per l'utente; tag e foto contano come insieme, non come ordine.
  */
-fun TransactionDto.baseHash(): String {
+fun TransactionDto.baseHash(): String = canonicalHash(
+    type.code, categoryId, time, utcOffset, sourceAccountId, destinationAccountId, sourceAmount,
+    destinationAmount, hideAmount, tagIds, comment, pictures.map { it.pictureId }, geoLocation,
+)
+
+/** Stessa impronta di [TransactionDto.baseHash], calcolata sui campi della riga locale. */
+fun TransactionEntity.contentHash(): String = canonicalHash(
+    type, categoryId, time, utcOffset, sourceAccountId, destinationAccountId, sourceAmount,
+    destinationAmount, hideAmount, tagIds.split(",").filter { it.isNotEmpty() }, comment,
+    picturesList().map { it.pictureId }, geoLocation(),
+)
+
+private fun TransactionEntity.geoLocation(): GeoLocationDto? =
+    if (geoLatitude != null && geoLongitude != null) GeoLocationDto(geoLatitude, geoLongitude) else null
+
+private fun canonicalHash(
+    type: Int, categoryId: String, time: Long, utcOffset: Int, sourceAccountId: String,
+    destinationAccountId: String?, sourceAmount: Long, destinationAmount: Long?, hideAmount: Boolean,
+    tagIds: List<String>, comment: String, pictureIds: List<String>, geo: GeoLocationDto?,
+): String {
     val canonica = listOf(
-        type.code, categoryId, time, utcOffset, sourceAccountId, destinationAccountId ?: "0",
+        type, categoryId, time, utcOffset, sourceAccountId, destinationAccountId ?: "0",
         sourceAmount, destinationAmount ?: 0, hideAmount, tagIds.toCsv(), comment,
+        pictureIds.toCsv(), geo?.let { "${it.latitude},${it.longitude}" } ?: "",
     ).joinToString("|")
     return MessageDigest.getInstance("SHA-256").digest(canonica.toByteArray())
         .joinToString("") { "%02x".format(it) }
 }
+
+private fun List<PictureInfoDto>.toJson() = Json.encodeToString(ListSerializer(PictureDto.serializer()), this)
 
 private fun List<String>.toCsv() = sorted().joinToString(",")

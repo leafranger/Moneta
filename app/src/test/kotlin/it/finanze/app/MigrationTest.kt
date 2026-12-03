@@ -77,6 +77,34 @@ class MigrationTest {
         db.close()
     }
 
+    @Test
+    fun da3a4ConservaLeTransazioni() {
+        helper.createDatabase(DB, 3).apply {
+            execSQL(
+                "INSERT INTO transactions VALUES ('L2', '77', 3, '11', 1796047500, 60, '21', NULL, 120, NULL, 0, '1,2', 'caffè', 'synced', 'h', 50)",
+            )
+            close()
+        }
+
+        val db = helper.runMigrationsAndValidate(
+            DB, 4, true, FinanzeDatabase.MIGRATION_1_2, FinanzeDatabase.MIGRATION_2_3, FinanzeDatabase.MIGRATION_3_4,
+        )
+
+        db.query("SELECT remoteId, sourceAmount, tagIds, baseHash, pictures, editable, localChange, geoLatitude, serverDeleted FROM transactions WHERE localId = 'L2'").use { c ->
+            assertTrue(c.moveToFirst())
+            assertEquals("77", c.getString(0))
+            assertEquals(120L, c.getLong(1))
+            assertEquals("1,2", c.getString(2))
+            assertEquals("h", c.getString(3))
+            assertEquals("[]", c.getString(4))
+            assertEquals(1, c.getInt(5))
+            assertTrue(c.isNull(6))
+            assertTrue(c.isNull(7))
+            assertEquals(0, c.getInt(8))
+        }
+        db.close()
+    }
+
     private companion object {
         const val DB = "migrazione-test.db"
     }
