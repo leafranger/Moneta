@@ -105,28 +105,4 @@ class EzbClientReadTest {
             server.takeRequest().path,
         )
     }
-
-    @Test
-    fun byteDellaFotoConLeStesseCredenziali() = runBlocking {
-        server.enqueue(MockResponse().setHeader("Content-Type", "image/jpeg").setBody(okio.Buffer().write(byteArrayOf(1, 2, 3))))
-        val byte = client.pictureBytes(server.url("/pictures/77.jpg?token=x").toString())
-        assertEquals(listOf<Byte>(1, 2, 3), byte.toList())
-        val req = server.takeRequest()
-        assertEquals("/pictures/77.jpg?token=x", req.path)
-        assertEquals("Bearer tok", req.getHeader("Authorization"))
-    }
-
-    @Test
-    fun byteDellaFotoSoloDelloStessoHost() {
-        assertFailsWith<IllegalArgumentException> {
-            runBlocking { client.pictureBytes("https://altro.example.org/pictures/77.jpg") }
-        }
-        assertEquals(0, server.requestCount)
-    }
-
-    @Test
-    fun byteDellaFotoConErroreDelServer() {
-        server.enqueue(MockResponse().setHeader("Content-Type", "application/json").setBody("""{"success":false,"errorCode":202001,"errorMessage":"x"}"""))
-        assertFailsWith<EzbException.Api> { runBlocking { client.pictureBytes("/pictures/77.jpg") } }
-    }
 }

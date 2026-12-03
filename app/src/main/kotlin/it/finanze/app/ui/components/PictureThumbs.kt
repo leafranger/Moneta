@@ -3,6 +3,7 @@ package it.finanze.app.ui.components
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -37,16 +38,18 @@ internal fun fotoVisibili(count: Int): Pair<Int, Int?> {
 fun PictureThumbs(count: Int) {
     val (visibili, altre) = fotoVisibili(count)
     val cs = MaterialTheme.colorScheme
-    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-        repeat(visibili) {
-            Box(
-                Modifier.size(54.dp).background(cs.surfaceContainerHigh, RoundedCornerShape(12.dp)),
-                contentAlignment = Alignment.Center,
-            ) {
-                Icon(Icons.Rounded.Image, contentDescription = null, tint = cs.onSurfaceVariant, modifier = Modifier.size(24.dp))
+    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+            repeat(visibili) {
+                Box(
+                    Modifier.size(54.dp).background(cs.surfaceContainerHigh, RoundedCornerShape(12.dp)),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Icon(Icons.Rounded.Image, contentDescription = null, tint = cs.onSurfaceVariant, modifier = Modifier.size(24.dp))
+                }
             }
+            altre?.let { Text("+$it", style = MaterialTheme.typography.bodyMedium, color = cs.onSurfaceVariant) }
         }
-        altre?.let { Text("+$it", style = MaterialTheme.typography.bodyMedium, color = cs.onSurfaceVariant) }
         Text("Visibili nella web UI", style = MaterialTheme.typography.bodySmall, color = cs.onSurfaceVariant)
     }
 }

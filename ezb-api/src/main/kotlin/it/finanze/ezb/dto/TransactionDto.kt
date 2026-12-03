@@ -20,7 +20,8 @@ data class GeoLocationDto(val latitude: Double, val longitude: Double)
  * - `originalUrl` è `<RootUrl>pictures/<id>.<estensione>`; il server aggiunge `?token=` (token di sola
  *   foto, derivato) **solo se la richiesta usa un token di tipo normale**. Con un token API il token manca.
  * - La rotta `/pictures/:fileName` autentica solo con `?token=` nella query e **rifiuta i token API**
- *   (`ErrCurrentInvalidTokenType`): con un token API i byte di una foto non si scaricano.
+ *   (`ErrCurrentInvalidTokenType`): con un token API i byte di una foto non si scaricano. Per questo l'app
+ *   non ha un download delle foto: le mostra come segnaposto.
  * - `with_pictures` è accettato da `transactions/get.json` e `transactions/list/all.json`; le foto escono
  *   solo se il server ha le foto attive (`EnableTransactionPictures`).
  * - `modify.json` con `pictureIds` omesso **toglie** le foto; con `geoLocation` omessa **azzera** la posizione:
