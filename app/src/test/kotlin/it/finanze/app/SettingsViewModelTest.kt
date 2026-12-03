@@ -90,6 +90,17 @@ class SettingsViewModelTest {
     }
 
     @Test
+    fun interruttoreFuso() = runTest {
+        assertFalse(attendi { true }.showTimeZone)
+        vm.setShowTimeZone(true)
+        assertTrue(prefs.showTimeZone)
+        assertTrue(attendi { it.showTimeZone }.showTimeZone)
+        vm.setShowTimeZone(false)
+        assertFalse(prefs.showTimeZone)
+        attendi { !it.showTimeZone }
+    }
+
+    @Test
     fun fissaESbloccaUnAbituale() = runTest {
         semina()
         val voce = attendi { it.entries.isNotEmpty() }.entries.single()

@@ -115,6 +115,7 @@ fun SettingsScreen(
                 }
                 Voce("Annulla disponibile per", "${ui.undoSeconds} secondi")
                 Opzioni(UserPrefs.UNDO_OPTIONS, ui.undoSeconds, { "$it s" }, vm::setUndoSeconds)
+                RigaInterruttore("Mostra il fuso orario nei moduli", "nella modifica e nei Dettagli", ui.showTimeZone, vm::setShowTimeZone)
 
                 Sezione("Sincronizzazione", Modifier.onGloballyPositioned { sincronizzazioneY = it.positionInParent().y.toInt() })
                 Voce("Stato", statusUi(syncState, ui.lastPull).message)

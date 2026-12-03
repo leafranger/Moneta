@@ -13,6 +13,7 @@ import it.finanze.app.ui.shell.Overlay
 import it.finanze.app.ui.shell.ShellState
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertNotSame
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertSame
@@ -82,6 +83,20 @@ class ShellStateTest {
         // La vecchia esce dalla composizione solo dopo la sua animazione
         stato.release(ShellState.PAGINA, vecchia)
         assertFalse(nuova.chiuso)
+    }
+
+    @Test
+    fun overlayEditNuovoViewModelAOgniApertura() {
+        val stato = ShellState()
+        val prima = Overlay.Edit("a")
+        val seconda = Overlay.Edit("a")
+        // Come Settings: due aperture della stessa transazione sono pagine diverse
+        assertNotEquals(prima, seconda)
+        val vm = sonda(stato.storeFor(ShellState.PAGINA, prima))
+        val nuovo = sonda(stato.storeFor(ShellState.PAGINA, seconda))
+        assertTrue(vm.chiuso)
+        assertNotSame(vm, nuovo)
+        assertEquals("a", seconda.localId)
     }
 
     @Test

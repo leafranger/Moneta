@@ -39,6 +39,8 @@ data class SettingsUi(
     val lockSeconds: Int,
     val undoSeconds: Int,
     val reducedMotion: Boolean,
+    /** Riga del fuso orario nei moduli (spenta di serie). */
+    val showTimeZone: Boolean = false,
     val entries: List<QuickEntry> = emptyList(),
     val accounts: List<AccountEntity> = emptyList(),
     val defaultAccountId: String? = null,
@@ -51,7 +53,7 @@ data class SettingsUi(
     val lastPushError: String? = null,
 )
 
-private data class Preferenze(val lock: Int, val undo: Int, val ridotte: Boolean)
+private data class Preferenze(val lock: Int, val undo: Int, val ridotte: Boolean, val fuso: Boolean)
 
 private data class Riferimenti(
     val categories: List<CategoryEntity>,
@@ -78,7 +80,7 @@ class SettingsViewModel(
 
     private val meta = db.metadataDao()
 
-    private val preferenze = prefs.changes.map { Preferenze(prefs.lockTimeoutSeconds, prefs.undoSeconds, prefs.reducedMotion) }
+    private val preferenze = prefs.changes.map { Preferenze(prefs.lockTimeoutSeconds, prefs.undoSeconds, prefs.reducedMotion, prefs.showTimeZone) }
 
     private val riferimenti = combine(
         db.categoryDao().observeAll(),
@@ -131,6 +133,7 @@ class SettingsViewModel(
             lockSeconds = p.lock,
             undoSeconds = p.undo,
             reducedMotion = p.ridotte,
+            showTimeZone = p.fuso,
             entries = voci,
             accounts = rif.accounts.filterNot { it.hidden },
             defaultAccountId = predefinito,
@@ -145,7 +148,7 @@ class SettingsViewModel(
     }.stateIn(
         viewModelScope,
         SharingStarted.Eagerly,
-        SettingsUi(prefs.lockTimeoutSeconds, prefs.undoSeconds, prefs.reducedMotion),
+        SettingsUi(prefs.lockTimeoutSeconds, prefs.undoSeconds, prefs.reducedMotion, prefs.showTimeZone),
     )
 
     fun setLockTimeout(seconds: Int) {
@@ -158,6 +161,10 @@ class SettingsViewModel(
 
     fun setReducedMotion(enabled: Boolean) {
         prefs.reducedMotion = enabled
+    }
+
+    fun setShowTimeZone(v: Boolean) {
+        prefs.showTimeZone = v
     }
 
     /** Fissa l'abituale in fondo alle fissate, o la sblocca se lo era già. */
