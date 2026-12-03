@@ -211,9 +211,9 @@ class PushSync(
 
     /**
      * La spesa è sul server: scrive remoteId, `synced` e l'impronta, e toglie la riga di coda.
-     * Una copia `synced` con lo stesso remoteId viene tolta. Difensivo: dopo una ricerca non succede
-     * (le candidate non hanno righe locali) e il pull collega le spese con esito sconosciuto; resta per un
-     * download fuori dal giro di sync (es. la prova del token) mentre la spesa è `processing`, che il pull non collega.
+     * Una copia `synced` con lo stesso remoteId viene tolta. Solo difensivo: dopo una ricerca non succede
+     * (le candidate non hanno righe locali), e il pull, sempre sotto lo stesso Mutex dell'invio, collega
+     * da sé le spese già partite o con esito sconosciuto invece di scaricarne una copia.
      */
     private suspend fun link(row: OutboxEntity, tx: TransactionEntity, dto: TransactionDto) = db.withTransaction {
         db.transactionDao().deleteSyncedByRemoteIds(listOf(dto.id))

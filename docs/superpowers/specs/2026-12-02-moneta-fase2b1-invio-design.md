@@ -130,9 +130,11 @@ Un negozio rifiutato (`failed`) non ha una riga propria in Movimenti. Le spese c
 
 **Pull e spese non ancora confermate.**
 - Se un pull scarica una transazione nuova, cioè con un `remoteId` sconosciuto, che corrisponde con gli stessi criteri a una spesa locale senza `remoteId` che può essere già sul server, la collega invece di inserirla come riga nuova. Così il telefono non mostra la stessa spesa due volte e la coda si risolve da sé. Può essere già sul server una spesa:
-  - `pending` il cui invio è già partito almeno una volta (`attempts` > 0);
-  - con esito sconosciuto (`ambiguousSince`) in qualunque stato fermo, anche `failed` o `needs_review` in attesa di Riprova.
-  - Non si collegano una spesa mai inviata, una rifiutata senza esito sconosciuto, né una `processing`: quella la collega l'invio in corso, che toglie un'eventuale copia `synced` con lo stesso `remoteId` (caso difensivo, es. la prova del token che scarica fuori dal giro di sync).
+  - `pending` o `processing` il cui invio è già partito almeno una volta (`attempts` > 0);
+  - con esito sconosciuto (`ambiguousSince`) in qualunque stato, anche `failed` o `needs_review` in attesa di Riprova.
+  - Non si collegano una spesa mai inviata né una rifiutata senza esito sconosciuto.
+- Ogni download, compresa la prova di un token nuovo, passa dallo stesso Mutex dei giri di sync (`syncGate`): un pull non vede mai un invio in corso, quindi una riga `processing` è un invio interrotto (blocco, app chiusa) e si collega come le altre.
+- Il pull collega anche una spesa `needs_review` o `failed` con esito sconosciuto quando trova una copia identica sul server: la spesa esce da "da controllare" senza che l'utente scelga. È un compromesso voluto (*scelta di Claude*): la copia è con ogni probabilità proprio quella spesa, e lasciarla come riga a parte farebbe reinviare un doppione dopo Riprova.
 - Il pull non cambia `localUpdatedAt` delle righe `synced` che aggiorna né di quelle che collega.
 - Se le corrispondenze sono più di una (due caffè uguali nello stesso minuto), le coppie si formano in ordine di ora e di creazione: spese identiche in tutti i campi sono intercambiabili. *Scelta di Claude.*
 - Serve a chiudere il caso in cui una spesa salvata dal server ma non ancora marcata come ambigua venga scaricata come riga a parte, e poi reinviata.

@@ -486,7 +486,9 @@ class PushSyncTest {
         assertEquals(dubbio, coda(y).ambiguousSince)
         server.onAdd = { Behaviour.Ok }
         now += 600
+        val ricerche = server.listCalls
         assertEquals(SyncState.Done(now), sync().push())
+        assertEquals(ricerche + 1, server.listCalls)
 
         assertEquals(2, server.transactions.size)
         assertEquals(xRemote, riga(x).remoteId)
@@ -547,6 +549,27 @@ class PushSyncTest {
         sync().push()
 
         assertEquals(partenza, coda(id).ambiguousSince)
+    }
+
+    @Test
+    fun pullDiUnaSpesaInterrottaNonDuplica() = runBlocking {
+        server.onAdd = { if (server.addCalls == 1) Behaviour.SaveThenTimeout else Behaviour.Ok }
+        val id = writer().save(spesa)!!
+        sync().push()
+        // Il server l'ha salvata, ma il blocco ha fermato l'invio: la riga è rimasta processing
+        db.outboxDao().update(coda(id).copy(status = OutboxStatus.PROCESSING, ambiguousSince = null))
+        db.transactionDao().save(riga(id).copy(syncStatus = SyncStatus.PROCESSING))
+        now += 20
+        PullSync(db, server, clock = { now }).pull()
+
+        server.restart()
+        now += 600
+        sync().push()
+
+        assertEquals(1, server.transactions.size)
+        assertEquals(1, db.transactionDao().count())
+        assertEquals(server.transactions.single().id, riga(id).remoteId)
+        assertEquals(SyncStatus.SYNCED, riga(id).syncStatus)
     }
 
     @Test

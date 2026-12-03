@@ -24,6 +24,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import it.finanze.app.security.tokenFingerprint as fingerprintOf
 
 /**
@@ -108,10 +109,13 @@ class AppContainer(private val context: Context, scope: CoroutineScope) {
         runner = null
     }
 
-    /** Prova un token candidato con un download vero, senza salvarlo. */
-    suspend fun tryToken(candidate: String): SyncState {
-        val database = database() ?: return SyncState.Error("App bloccata")
-        return PullSync(database, EzbRemoteSource(EzbClient(EzbConfigs.lan(candidate)))).pull()
+    /**
+     * Prova un token candidato con un download vero, senza salvarlo.
+     * In fila con i giri di sync (stesso Mutex): un pull non deve mai vedere un invio in corso.
+     */
+    suspend fun tryToken(candidate: String): SyncState = syncGate.withLock {
+        val database = database() ?: return@withLock SyncState.Error("App bloccata")
+        PullSync(database, EzbRemoteSource(EzbClient(EzbConfigs.lan(candidate)))).pull()
     }
 
     /**
