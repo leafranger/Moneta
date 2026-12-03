@@ -76,6 +76,7 @@ class PullSyncTest {
             failOnTransactions?.let { throw it }
             return transactions
         }
+        override suspend fun transaction(id: String) = transactions.firstOrNull { it.id == id }
     }
 
     private fun sync(remote: RemoteSource) = PullSync(db, remote, clock = { now }, newId = { "L${idSeq++}" })

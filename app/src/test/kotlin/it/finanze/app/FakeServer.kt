@@ -2,6 +2,7 @@ package it.finanze.app
 
 import it.finanze.app.data.remote.RemoteSource
 import it.finanze.app.data.remote.RemoteWriter
+import it.finanze.app.data.remote.baseHash
 import it.finanze.ezb.EzbException
 import it.finanze.ezb.dto.AccountDto
 import it.finanze.ezb.dto.CategoryDto
@@ -11,6 +12,7 @@ import it.finanze.ezb.dto.TemplateDto
 import it.finanze.ezb.dto.TemplateType
 import it.finanze.ezb.dto.TransactionCreateDto
 import it.finanze.ezb.dto.TransactionDto
+import it.finanze.ezb.dto.TransactionModifyDto
 import java.net.SocketTimeoutException
 
 /**
@@ -37,12 +39,25 @@ class FakeServer(var now: Long = 0) : RemoteSource, RemoteWriter {
     var onAddTag: suspend (name: String, groupId: String) -> Behaviour = { _, _ -> Behaviour.Ok }
     /** Cosa fa il server con una ricerca per intervallo; solo Ok e Throw hanno senso. */
     var onList: suspend () -> Behaviour = { Behaviour.Ok }
+    /** Cosa fa il server con la lettura di una transazione; solo Ok e Throw hanno senso. */
+    var onGet: suspend (id: String) -> Behaviour = { Behaviour.Ok }
+    var onModify: suspend (TransactionModifyDto) -> Behaviour = { Behaviour.Ok }
+    var onDelete: suspend (id: String) -> Behaviour = { Behaviour.Ok }
+
+    /** Richieste di modifica ricevute, nell'ordine. */
+    val modifyRequests = mutableListOf<TransactionModifyDto>()
 
     var addCalls = 0
         private set
     var tagCalls = 0
         private set
     var listCalls = 0
+        private set
+    var getCalls = 0
+        private set
+    var modifyCalls = 0
+        private set
+    var deleteCalls = 0
         private set
 
     /** Chiamate di scrittura in corso adesso, e il massimo raggiunto. */
@@ -69,6 +84,71 @@ class FakeServer(var now: Long = 0) : RemoteSource, RemoteWriter {
         val behaviour = onList()
         if (behaviour is Behaviour.Throw) throw behaviour.e
         return transactions.filter { it.time in start..end }
+    }
+
+    override suspend fun transaction(id: String): TransactionDto? {
+        getCalls++
+        val behaviour = onGet(id)
+        if (behaviour is Behaviour.Throw) throw behaviour.e
+        // Come EzbRemoteSource: "transazione inesistente" diventa null
+        return try {
+            stored(id)
+        } catch (e: EzbException.Api) {
+            if (e.isNotFound) null else throw e
+        }
+    }
+
+    override suspend fun modifyTransaction(req: TransactionModifyDto): TransactionDto = writing {
+        modifyCalls++
+        modifyRequests += req
+        val behaviour = onModify(req)
+        if (behaviour is Behaviour.Throw) throw behaviour.e
+        if (behaviour == Behaviour.Timeout) throw timeout()
+        val old = stored(req.id)
+        val updated = old.copy(
+            type = req.type,
+            categoryId = req.categoryId,
+            time = req.time,
+            utcOffset = req.utcOffset,
+            sourceAccountId = req.sourceAccountId,
+            destinationAccountId = req.destinationAccountId,
+            sourceAmount = req.sourceAmount,
+            destinationAmount = req.destinationAmount,
+            hideAmount = req.hideAmount,
+            tagIds = req.tagIds,
+            comment = req.comment,
+            // Come il server vero: le foto non elencate si staccano, la posizione omessa si azzera
+            pictures = old.pictures.filter { it.pictureId in req.pictureIds },
+            geoLocation = req.geoLocation,
+        )
+        if (updated.baseHash() == old.baseHash()) throw EzbException.Api(NOTHING_WILL_BE_UPDATED, "nulla da aggiornare", 400)
+        replace(updated)
+        if (behaviour == Behaviour.SaveThenTimeout) throw timeout()
+        updated
+    }
+
+    override suspend fun deleteTransaction(id: String): Unit = writing {
+        deleteCalls++
+        val behaviour = onDelete(id)
+        if (behaviour is Behaviour.Throw) throw behaviour.e
+        if (behaviour == Behaviour.Timeout) throw timeout()
+        transactions.remove(stored(id))
+        if (behaviour == Behaviour.SaveThenTimeout) throw timeout()
+    }
+
+    /** Modifica fatta dalla web UI, senza passare dal telefono. */
+    fun editOnServer(id: String, change: (TransactionDto) -> TransactionDto) = replace(change(transactions.single { it.id == id }))
+
+    /** Cancellazione fatta dalla web UI. */
+    fun deleteOnServer(id: String) {
+        transactions.removeAll { it.id == id }
+    }
+
+    private fun stored(id: String): TransactionDto =
+        transactions.firstOrNull { it.id == id } ?: throw EzbException.Api(TRANSACTION_NOT_FOUND, "transazione inesistente", 400)
+
+    private fun replace(dto: TransactionDto) {
+        transactions[transactions.indexOfFirst { it.id == dto.id }] = dto
     }
 
     override suspend fun addTransaction(req: TransactionCreateDto): TransactionDto = writing {
@@ -133,5 +213,7 @@ class FakeServer(var now: Long = 0) : RemoteSource, RemoteWriter {
 
     companion object {
         const val DEDUP_SECONDS = 300L
+        const val TRANSACTION_NOT_FOUND = 205001
+        const val NOTHING_WILL_BE_UPDATED = 200004
     }
 }

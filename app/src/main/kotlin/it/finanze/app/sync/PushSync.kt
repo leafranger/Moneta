@@ -13,16 +13,20 @@ import it.finanze.app.data.local.TransactionEntity
 import it.finanze.app.data.remote.RemoteSource
 import it.finanze.app.data.remote.RemoteWriter
 import it.finanze.app.data.remote.baseHash
+import it.finanze.app.data.remote.contentHash
 import it.finanze.app.data.remote.toCreateDto
 import it.finanze.app.data.remote.toEntity
+import it.finanze.app.data.remote.toModifyDto
 import it.finanze.ezb.EzbException
 import it.finanze.ezb.dto.TagDto
 import it.finanze.ezb.dto.TransactionDto
+import kotlinx.serialization.json.Json
 import java.io.IOException
 import kotlin.coroutines.cancellation.CancellationException
 
 /**
- * Porta sul server la coda di invio (design §6.3), riga per riga in ordine di id.
+ * Porta sul server la coda di invio (design §6.3): prima i negozi nuovi, poi le creazioni, poi modifiche e
+ * cancellazioni, e dentro ogni gruppo in ordine di id.
  * Ogni riga passa a `processing` con una scrittura propria prima della chiamata; l'esito si scrive
  * in una transazione del database, quindi un blocco a metà non lascia dati mezzi scritti.
  *
@@ -62,16 +66,24 @@ class PushSync(
     private suspend fun drain(): SyncState {
         resumeInterrupted()
         val round = Round()
-        for (row in db.outboxDao().active()) {
+        for (row in db.outboxDao().active().sortedWith(compareBy({ opOrder(it.op) }, { it.id }))) {
             val step = when (row.op) {
                 OutboxOp.CREATE_TAG -> pushTag(row, round)
                 OutboxOp.CREATE_TRANSACTION -> pushTransaction(row, round)
+                OutboxOp.MODIFY_TRANSACTION, OutboxOp.DELETE_TRANSACTION -> pushChange(row, round)
                 else -> Step.Next
             }
             if (step is Step.Stop) return step.state
         }
         if (!round.errors && db.outboxDao().countActive() == 0) db.metadataDao().delete(MetaKeys.LAST_PUSH_ERROR)
         return SyncState.Done(clock())
+    }
+
+    /** Prima i negozi (le spese li usano), poi le creazioni, poi il resto. */
+    private fun opOrder(op: String): Int = when (op) {
+        OutboxOp.CREATE_TAG -> 0
+        OutboxOp.CREATE_TRANSACTION -> 1
+        else -> 2
     }
 
     /**
@@ -125,15 +137,7 @@ class PushSync(
         // createdAt è troncato al secondo: si aspetta un secondo in più, mai meno della conferma
         val hold = holdSeconds()
         if (hold > 0 && clock() - row.createdAt < hold + 1) return Step.Next
-        for (tagId in tx.tagIds.split(",").filter { it.startsWith(LOCAL_TAG_PREFIX) }) {
-            val tagRow = db.outboxDao().byEntity(tagId)
-            if (tagRow?.status == OutboxStatus.FAILED) {
-                val name = db.tagDao().byId(tagId)?.name.orEmpty()
-                fail(current, "Spesa", placeRejected(name, tagRow.lastError.orEmpty()), round)
-            }
-            // Negozio ancora in coda: la spesa aspetta, senza contare come errore
-            return Step.Next
-        }
+        if (waitsForPlaces(current, tx, round)) return Step.Next
         val sent = markProcessing(row) ?: return Step.Next
         // Esito sconosciuto da troppo: l'anti-duplicato del server potrebbe averla dimenticata
         var searching = pastWindow(sent)
@@ -159,6 +163,104 @@ class PushSync(
         }
         try {
             link(sent, tx, dto)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            return interrupted(sent, e, mayHaveArrived = true)
+        }
+        return Step.Next
+    }
+
+    /**
+     * Vero se la spesa usa un negozio non ancora sul server: aspetta senza contare come errore, oppure,
+     * se il negozio è stato rifiutato, la sua riga di coda [row] diventa `failed`.
+     */
+    private suspend fun waitsForPlaces(row: OutboxEntity, tx: TransactionEntity, round: Round): Boolean {
+        val tagId = tx.tagIds.split(",").firstOrNull { it.startsWith(LOCAL_TAG_PREFIX) } ?: return false
+        val tagRow = db.outboxDao().byEntity(tagId)
+        if (tagRow?.status == OutboxStatus.FAILED) {
+            val name = db.tagDao().byId(tagId)?.name.orEmpty()
+            fail(row, "Spesa", placeRejected(name, tagRow.lastError.orEmpty()), round)
+        }
+        return true
+    }
+
+    /**
+     * Modifica o cancellazione di una transazione già sul server (§6.3). Prima rilegge la transazione:
+     * se nel frattempo è cambiata sul server non invia nulla e segna un conflitto; se ha già l'impronta della
+     * riga locale, la modifica è già arrivata (es. ritentativo dopo un timeout) e non si rimanda.
+     */
+    private suspend fun pushChange(row: OutboxEntity, round: Round): Step {
+        val current = db.outboxDao().byEntity(row.entityId)
+        if (current?.id != row.id || current.status !in ACTIVE) return Step.Next
+        val deleting = row.op == OutboxOp.DELETE_TRANSACTION
+        val label = if (deleting) "Eliminazione" else "Modifica"
+        val before = db.transactionDao().byLocalId(row.entityId) ?: return Step.Next
+        if (!deleting && waitsForPlaces(current, before, round)) return Step.Next
+        val sent = markProcessing(row) ?: return Step.Next
+        // Con la riga processing il telefono non la cambia più: si legge la versione da inviare
+        val tx = db.transactionDao().byLocalId(row.entityId) ?: return Step.Next
+        val remoteId = tx.remoteId
+        if (remoteId == null) {
+            fail(sent, label, "Transazione senza id sul server", round)
+            return Step.Next
+        }
+        val server = try {
+            read.transaction(remoteId)
+        } catch (e: EzbException) {
+            return outcome(sent, label, e, round)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            return interrupted(sent, e, mayHaveArrived = false)
+        }
+        val serverHash = server?.baseHash()
+        val arrived = serverHash != null && serverHash == tx.contentHash()
+        try {
+            when {
+                server == null && deleting -> removeDeleted(sent, tx)
+                server == null -> conflict(sent, tx, null)
+                arrived && !deleting -> confirmModify(sent, tx, server.baseHash())
+                !arrived && tx.baseHash != null && serverHash != tx.baseHash -> conflict(sent, tx, server)
+                else -> return sendChange(sent, tx, server, label, round)
+            }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            return interrupted(sent, e, mayHaveArrived = false)
+        }
+        return Step.Next
+    }
+
+    /** Invia la modifica o la cancellazione, dopo il controllo di [pushChange]. */
+    private suspend fun sendChange(
+        sent: OutboxEntity,
+        tx: TransactionEntity,
+        server: TransactionDto,
+        label: String,
+        round: Round,
+    ): Step {
+        val deleting = sent.op == OutboxOp.DELETE_TRANSACTION
+        val modified = try {
+            if (deleting) {
+                write.deleteTransaction(server.id)
+                null
+            } else {
+                write.modifyTransaction(tx.toModifyDto())
+            }
+        } catch (e: EzbException) {
+            val api = e as? EzbException.Api
+            // Nulla da aggiornare: il server ha già questa versione. Già cancellata: la cancellazione è fatta.
+            val done = api != null && (if (deleting) api.isNotFound else api.isNothingWillBeUpdated)
+            if (!done) return outcome(sent, label, e, round)
+            if (deleting) null else server
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            return interrupted(sent, e, mayHaveArrived = e is IOException)
+        }
+        try {
+            if (deleting) removeDeleted(sent, tx) else confirmModify(sent, tx, checkNotNull(modified).baseHash())
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
@@ -219,6 +321,41 @@ class PushSync(
         db.transactionDao().deleteSyncedByRemoteIds(listOf(dto.id))
         db.transactionDao().save(tx.copy(remoteId = dto.id, syncStatus = SyncStatus.SYNCED, baseHash = dto.baseHash()))
         db.outboxDao().delete(row.id)
+    }
+
+    /**
+     * La modifica è sul server: la riga diventa `synced` con l'impronta [hash] e la riga di coda si toglie.
+     * Si tengono i dati locali, foto e posizione comprese, uguali a quelli inviati.
+     */
+    private suspend fun confirmModify(row: OutboxEntity, tx: TransactionEntity, hash: String) = db.withTransaction {
+        db.transactionDao().save(
+            tx.copy(
+                syncStatus = SyncStatus.SYNCED, baseHash = hash, localChange = null,
+                serverSnapshot = null, serverDeleted = false,
+            ),
+        )
+        db.outboxDao().delete(row.id)
+    }
+
+    /** La transazione non è più sul server: si toglie dal telefono con la sua riga di coda. */
+    private suspend fun removeDeleted(row: OutboxEntity, tx: TransactionEntity) = db.withTransaction {
+        db.transactionDao().deleteByLocalId(tx.localId)
+        db.outboxDao().delete(row.id)
+    }
+
+    /**
+     * Conflitto con il server: la riga di coda resta ferma (`conflict`) e la transazione tiene la versione
+     * del server vista ora ([server]; null se il server l'ha cancellata). Non è un errore dell'invio.
+     */
+    private suspend fun conflict(row: OutboxEntity, tx: TransactionEntity, server: TransactionDto?) = db.withTransaction {
+        db.outboxDao().update(row.copy(status = OutboxStatus.CONFLICT, updatedAt = clock()))
+        db.transactionDao().save(
+            tx.copy(
+                syncStatus = SyncStatus.CONFLICT,
+                serverSnapshot = server?.let { Json.encodeToString(TransactionDto.serializer(), it) },
+                serverDeleted = server == null,
+            ),
+        )
     }
 
     /**
@@ -311,7 +448,7 @@ class PushSync(
      */
     private suspend fun save(row: OutboxEntity) = db.withTransaction {
         db.outboxDao().update(row.copy(updatedAt = clock()))
-        if (row.op == OutboxOp.CREATE_TRANSACTION) {
+        if (row.op in TRANSACTION_OPS) {
             val tx = db.transactionDao().byLocalId(row.entityId)
             if (tx != null) db.transactionDao().save(tx.copy(syncStatus = row.status))
         }
@@ -323,5 +460,7 @@ class PushSync(
         const val MAX_TRANSIENT = 3
         private const val MAYBE_SENT = "Potrebbe essere già sul server"
         private val ACTIVE = listOf(OutboxStatus.PENDING, OutboxStatus.PROCESSING)
+        private val TRANSACTION_OPS =
+            listOf(OutboxOp.CREATE_TRANSACTION, OutboxOp.MODIFY_TRANSACTION, OutboxOp.DELETE_TRANSACTION)
     }
 }
