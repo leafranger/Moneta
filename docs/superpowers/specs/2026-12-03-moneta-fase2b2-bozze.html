@@ -1,0 +1,152 @@
+<!DOCTYPE html><html lang="it"><head><meta charset="utf-8"><title>Moneta — fase 2b.2, bozze approvate</title>
+<style>body{background:#1a1820;color:#eee;font-family:Sora,sans-serif;padding:24px}.subtitle{color:#aaa}.cards{display:flex;gap:20px;flex-wrap:wrap;justify-content:center}.card-body h3{margin:6px 0}</style></head><body>
+<style>
+@import url('https://fonts.googleapis.com/css2?family=Sora:wght@400;500;600;700&display=swap');
+@import url('https://fonts.googleapis.com/css2?family=Material+Symbols+Rounded:opsz,wght,FILL,GRAD@20..48,400,0..1,0&display=block');
+.ms{font-family:'Material Symbols Rounded';font-size:20px;line-height:1;display:inline-block;vertical-align:middle}
+.phones{display:flex;gap:28px;flex-wrap:wrap;justify-content:center;margin:18px 0}
+.col{display:flex;flex-direction:column;align-items:center;gap:10px;max-width:320px}
+.col p{font-size:13px;margin:0;text-align:center}
+.ph{--bg:#0F0D14;--s0:#16131D;--s1:#1C1925;--s2:#262131;--on:#F3F1F8;--mut:#9C96AB;--pri:#7C4DFF;--pril:#A98BFF;--pric:#3A2780;--sec:#C6F432;--red:#D93A3F;--redt:#FF7A7A;--warn:#F5B83D;--al:#3A1F12;--alt:#FFD9C7;
+position:relative;width:312px;height:660px;border-radius:36px;padding:14px 16px;box-sizing:border-box;overflow:hidden;display:flex;flex-direction:column;gap:10px;font-family:Sora,sans-serif;font-variant-numeric:tabular-nums;background:var(--bg);color:var(--on);box-shadow:0 20px 50px rgba(0,0,0,.4);font-size:13px}
+.top{display:flex;align-items:center;gap:10px;font-weight:600;font-size:15px}
+.top .sp{flex:1}
+.mut{color:var(--mut)}
+.big{font-size:40px;font-weight:700;letter-spacing:-.03em;color:var(--redt);text-align:center;margin-top:6px}
+.chips{display:flex;gap:6px;flex-wrap:wrap}
+.chip{padding:6px 10px;border-radius:10px;background:var(--s1);font-size:12px}
+.chip.on{background:var(--pric);color:#E6DDFF}
+.field{background:var(--s1);border-radius:14px;padding:10px 12px;display:flex;align-items:center;gap:10px}
+.field .t{flex:1}.field .t small{display:block;color:var(--mut);font-size:11px}
+.btn{height:50px;border-radius:16px;background:var(--red);color:#fff;font-weight:600;display:flex;align-items:center;justify-content:center;gap:6px;margin-top:auto}
+.btn2{height:44px;border-radius:14px;background:var(--s1);display:flex;align-items:center;justify-content:center;gap:6px;font-weight:600;flex:1}
+.row{display:flex;gap:8px}
+.sheet{position:absolute;left:0;right:0;bottom:0;top:120px;background:var(--s0);border-radius:24px 24px 0 0;padding:10px 16px;display:flex;flex-direction:column;gap:8px}
+.grab{width:36px;height:4px;border-radius:2px;background:var(--s2);margin:0 auto 4px}
+.lbl{font-size:11px;color:var(--mut);text-transform:uppercase;letter-spacing:.06em;margin-top:4px}
+.dim{position:absolute;inset:0;background:rgba(0,0,0,.45)}
+.banner{background:var(--al);color:var(--alt);border-radius:12px;padding:8px 12px;display:flex;align-items:center;gap:8px;font-size:12px}
+.banner b{margin-left:auto;font-weight:700}
+.pic{width:54px;height:54px;border-radius:10px;background:linear-gradient(135deg,#2F2A3B,#4A4458);display:flex;align-items:center;justify-content:center;color:var(--mut)}
+.tog{width:34px;height:20px;border-radius:10px;background:var(--s2);position:relative}.tog:after{content:"";position:absolute;left:3px;top:3px;width:14px;height:14px;border-radius:50%;background:var(--mut)}
+table.cmp{width:100%;border-collapse:collapse;font-size:12px}
+table.cmp th{font-weight:600;color:var(--mut);text-align:left;padding:6px 4px;font-size:11px}
+table.cmp td{padding:8px 4px;border-top:1px solid var(--s2);vertical-align:top}
+table.cmp td.d{background:rgba(245,184,61,.10);color:var(--warn)}
+.card{background:var(--s1);border-radius:14px;padding:10px 12px;display:flex;flex-direction:column;gap:3px}
+.card h4{margin:0 0 4px;font-size:12px;color:var(--mut);font-weight:600}
+.card .d{color:var(--warn)}
+.keep{height:40px;border-radius:12px;background:var(--pri);color:#fff;display:flex;align-items:center;justify-content:center;font-weight:600;font-size:12.5px;flex:1}
+.keep.alt{background:var(--s2);color:var(--on)}
+</style><style>
+.ci{width:28px;display:flex;justify-content:center}
+.ci .ms{font-size:24px;font-variation-settings:'FILL' 1}
+.li{display:flex;align-items:center;gap:12px;padding:8px 2px}
+.li .t{flex:1;min-width:0}.li .t div{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.li .t small{display:block;color:var(--mut);font-size:11.5px}
+.li .a{text-align:right;font-weight:600}.li .a small{display:block;color:var(--mut);font-weight:400;font-size:11px}
+.day{font-size:11px;color:var(--mut);display:flex;justify-content:space-between;margin-top:6px}
+.info{display:flex;align-items:center;gap:12px;padding:7px 0;border-top:1px solid var(--s1)}
+.info .ms{color:var(--mut);font-size:19px}.info .k{color:var(--mut);font-size:11px;display:block}
+.del{height:44px;border-radius:14px;background:#D93A3F;color:#fff;display:flex;align-items:center;justify-content:center;gap:6px;font-weight:600;flex:1}
+.dlg{position:absolute;left:24px;right:24px;top:220px;background:var(--s2);border-radius:24px;padding:20px;display:flex;flex-direction:column;gap:10px;z-index:3}
+.fr{display:flex;align-items:center;gap:12px;padding:9px 0;border-bottom:1px solid var(--s1)}
+.fr .t{flex:1}.fr .t small{display:block;color:var(--mut);font-size:11px}
+</style>
+<h2>Movimenti e dettaglio, rivisti</h2>
+<p class="subtitle">Icona e colore della categoria del server, senza cerchio (come nel selettore di categorie). Riga: "Cosa" o categoria; sotto negozio · conto; a destra importo e ora.</p>
+<div class="phones">
+ <div class="col"><div class="ph"><div class="mut" style="display:flex;justify-content:space-between;font-size:11px"><span>9:41</span><span><span class="ms" style="font-size:14px">wifi</span></span></div>
+  <div class="top"><span class="ms">menu</span>Movimenti</div>
+  <div class="day"><span>Ieri</span><span>−31,30 €</span></div>
+  <div class="li"><span class="ci"><span class="ms" style="color:#E8833A">local_pizza</span></span><div class="t"><div>Pizza margherita</div><small>Da Michele · Carta</small></div><div class="a" style="color:var(--redt)">−9,50<small>20:14</small></div></div>
+  <div class="li"><span class="ci"><span class="ms" style="color:#3DBE7A">shopping_cart</span></span><div class="t"><div>Spesa</div><small>Esselunga · Carta</small></div><div class="a" style="color:var(--redt)">−21,80<small>18:02</small></div></div>
+  <div class="day"><span>Lunedì 1 dicembre</span><span>+1.850,00 €</span></div>
+  <div class="li"><span class="ci"><span class="ms" style="color:#C6F432">payments</span></span><div class="t"><div>Stipendio</div><small>Conto corrente</small></div><div class="a" style="color:var(--sec)">+1.850,00<small>09:00</small></div></div>
+  <div class="li"><span class="ci"><span class="ms" style="color:#A98BFF">sync_alt</span></span><div class="t"><div>Ricarica</div><small>Conto corrente → Satispay</small></div><div class="a" style="color:var(--pril)">50,00<small>08:40</small></div></div>
+  <div class="li"><span class="ci"><span class="ms" style="color:#B07A4F">local_cafe</span></span><div class="t"><div>Caffè</div><small>Bar Roma · Contanti</small></div><div class="a" style="color:var(--redt)">−1,20<small style="color:var(--warn)">in coda</small></div></div>
+ </div><p><b>1 · Elenco</b><br><span class="mut">Totale del giorno a destra dell'intestazione.</span></p></div>
+
+ <div class="col"><div class="ph"><div class="mut" style="display:flex;justify-content:space-between;font-size:11px"><span>9:41</span><span><span class="ms" style="font-size:14px">wifi</span></span></div>
+  <div class="top"><span class="ms">menu</span>Movimenti</div>
+  <div class="dim"></div>
+  <div class="sheet" style="top:96px">
+   <div class="grab"></div>
+   <div style="display:flex;align-items:center;gap:12px"><span class="ci"><span class="ms" style="color:#E8833A">local_pizza</span></span><div style="flex:1"><div style="font-weight:600">Pizza margherita</div><div class="mut" style="font-size:12px">Uscita</div></div></div>
+   <div style="font-size:32px;font-weight:700;color:var(--redt);letter-spacing:-.02em">−9,50 €</div>
+   <div class="info"><span class="ms">category</span><div><span class="k">Categoria</span>Ristorante › Pizzeria</div></div>
+   <div class="info"><span class="ms">storefront</span><div><span class="k">Negozio</span>Da Michele</div></div>
+   <div class="info"><span class="ms">credit_card</span><div><span class="k">Conto</span>Carta</div></div>
+   <div class="info"><span class="ms">schedule</span><div><span class="k">Quando</span>Ieri, 20:14</div></div>
+   <div class="info"><span class="ms">sell</span><div class="chips"><span class="chip">cena</span><span class="chip">amici</span></div></div>
+   <div class="info"><span class="ms">image</span><div class="pic" style="width:44px;height:44px"><span class="ms">image</span></div></div>
+   <div class="row" style="margin-top:auto"><div class="del"><span class="ms">delete</span>Elimina</div><div class="btn2" style="background:var(--pri)"><span class="ms">edit</span>Modifica</div></div>
+  </div>
+ </div><p><b>2 · Dettaglio</b><br><span class="mut">Una riga per informazione, con icona ed etichetta. Mostrate solo quelle che ci sono. Elimina rosso.</span></p></div>
+
+ <div class="col"><div class="ph"><div class="mut" style="display:flex;justify-content:space-between;font-size:11px"><span>9:41</span><span><span class="ms" style="font-size:14px">wifi</span></span></div>
+  <div class="top"><span class="ms">menu</span>Movimenti</div>
+  <div class="dim" style="z-index:2;background:rgba(0,0,0,.6)"></div>
+  <div class="dlg"><div style="font-size:17px;font-weight:600">Eliminare «Pizza margherita»?</div>
+   <div class="mut">−9,50 € · ieri 20:14. Verrà cancellata anche dal server.</div>
+   <div class="row" style="justify-content:flex-end;gap:16px;margin-top:6px"><span style="color:var(--pril);font-weight:600">Annulla</span><span style="color:#FF7A7A;font-weight:600">Elimina</span></div></div>
+ </div><p><b>3 · Conferma</b></p></div>
+</div>
+
+<h2 style="margin-top:30px">Modifica: subito il modulo completo</h2>
+<p class="subtitle">Modifica apre questo. Ogni riga si tocca per cambiarla. L'importo apre lo stesso tastierino di "+ Importo"; categoria e negozio aprono gli stessi selettori.</p>
+<div class="phones">
+ <div class="col"><div class="ph"><div class="mut" style="display:flex;justify-content:space-between;font-size:11px"><span>9:41</span><span><span class="ms" style="font-size:14px">wifi</span></span></div>
+  <div class="top"><span class="ms">close</span><span class="sp">Modifica</span><span style="color:var(--pril);font-weight:600">Salva</span></div>
+  <div class="chips" style="justify-content:center"><span class="chip on" style="background:#D93A3F;color:#fff">Uscita</span><span class="chip">Entrata</span><span class="chip">Trasferimento</span></div>
+  <div class="big" style="margin:2px 0 4px">9,50 €</div>
+  <div style="overflow:hidden;flex:1">
+  <div class="fr"><span class="ms mut">edit_note</span><div class="t">Pizza margherita<small>Cosa</small></div></div>
+  <div class="fr"><span class="ci"><span class="ms" style="color:#E8833A">local_pizza</span></span><div class="t">Pizzeria<small>Categoria · Ristorante</small></div><span class="ms mut">chevron_right</span></div>
+  <div class="fr"><span class="ms mut">storefront</span><div class="t">Da Michele<small>Negozio</small></div><span class="ms mut">chevron_right</span></div>
+  <div class="fr"><span class="ms mut">credit_card</span><div class="t">Carta<small>Conto</small></div><span class="ms mut">expand_more</span></div>
+  <div class="fr"><span class="ms mut">schedule</span><div class="t">Ieri, 20:14<small>Quando · Europe/Rome</small></div></div>
+  <div class="fr"><span class="ms mut">sell</span><div class="chips"><span class="chip on">cena</span><span class="chip on">amici</span><span class="chip">+ tag</span></div></div>
+  <div class="fr"><span class="ms mut">notes</span><div class="t mut">Aggiungi una nota…</div></div>
+  <div class="fr"><span class="ms mut">visibility_off</span><div class="t">Nascondi importo</div><div class="tog"></div></div>
+  <div class="fr"><span class="ms mut">image</span><div class="pic" style="width:40px;height:40px"><span class="ms">image</span></div><small class="mut">sola lettura</small></div>
+  </div>
+ </div><p><b>4 · Modulo di modifica</b><br><span class="mut">Lo stesso modulo prende il posto dei Dettagli di "+ Importo" (senza le righe già sulla schermata), così i due crescono insieme.</span></p></div>
+</div>
+<p class="subtitle">Conflitto: schede una sopra l'altra (B), come hai scelto.</p>
+<h2 style="margin-top:30px">Conflitto: due versioni</h2>
+<p class="subtitle">La transazione è cambiata sia qui sia nella web UI. Scelto il layout B (schede).</p>
+<div class="cards">
+ <div class="card" data-choice="tabella" onclick="toggleSelect(this)" style="background:none">
+  <div class="card-image" style="display:flex;justify-content:center;padding:14px">
+   <div class="ph" style="height:560px"><div class="mut" style="display:flex;justify-content:space-between;font-size:11px"><span>9:41</span><span><span class="ms" style="font-size:14px">wifi</span></span></div>
+    <div class="top"><span class="ms">arrow_back</span>Conflitto</div>
+    <div class="banner"><span class="ms" style="font-size:16px">sync_problem</span>Cambiata sia qui sia sul server</div>
+    <div class="mut" style="font-size:12px">Pizza margherita · ieri 20:14</div>
+    <table class="cmp"><tr><th></th><th>Telefono</th><th>Server</th></tr>
+     <tr><td class="mut">Importo</td><td class="d">9,50 €</td><td class="d">12,00 €</td></tr>
+     <tr><td class="mut">Categoria</td><td class="d">Pizzeria</td><td class="d">Ristorante</td></tr>
+     <tr><td class="mut">Tag</td><td colspan="2">Da Michele, cena, amici</td></tr>
+     <tr><td class="mut">Conto</td><td colspan="2">Carta</td></tr></table>
+    <div class="mut" style="font-size:11px">Le righe uguali sono unite; in giallo quello che cambia.</div>
+    <div class="row" style="margin-top:auto"><div class="keep alt">Tieni il server</div><div class="keep">Tieni il telefono</div></div>
+   </div>
+  </div>
+  <div class="card-body"><h3>A · Tabella delle differenze</h3><p>Una riga per campo, due colonne. Si vede subito cosa cambia; il resto è unito.</p></div>
+ </div>
+ <div class="card" data-choice="schede" onclick="toggleSelect(this)" style="background:none">
+  <div class="card-image" style="display:flex;justify-content:center;padding:14px">
+   <div class="ph" style="height:560px"><div class="mut" style="display:flex;justify-content:space-between;font-size:11px"><span>9:41</span><span><span class="ms" style="font-size:14px">wifi</span></span></div>
+    <div class="top"><span class="ms">arrow_back</span>Conflitto</div>
+    <div class="banner"><span class="ms" style="font-size:16px">sync_problem</span>Cambiata sia qui sia sul server</div>
+    <div class="card"><h4>SUL TELEFONO</h4><b class="d" style="font-size:18px">−9,50 €</b><span>Pizza margherita</span><span class="d">Pizzeria</span><span class="mut">Carta · ieri 20:14 · Da Michele, cena, amici</span>
+     <div class="row" style="margin-top:6px"><div class="keep">Tieni questa</div></div></div>
+    <div class="card"><h4>SUL SERVER</h4><b class="d" style="font-size:18px">−12,00 €</b><span>Pizza margherita</span><span class="d">Ristorante</span><span class="mut">Carta · ieri 20:14 · Da Michele, cena, amici</span>
+     <div class="row" style="margin-top:6px"><div class="keep alt">Tieni questa</div></div></div>
+   </div>
+  </div>
+  <div class="card-body"><h3>B · Due schede una sopra l'altra</h3><p>Ogni versione intera, come si vede in Movimenti, con "tieni questa" sotto. Differenze in giallo.</p></div>
+ </div>
+</div>
+<p class="subtitle" style="margin-top:12px">In entrambi i casi: se il server l'ha <b>cancellata</b>, la colonna/scheda del server dice "Cancellata nella web UI" e i pulsanti diventano "Ripristina dal telefono" / "Cancella anche qui".</p>
+</body></html>
