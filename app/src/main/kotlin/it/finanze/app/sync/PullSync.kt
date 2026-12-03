@@ -71,8 +71,14 @@ class PullSync(
         val groups = remote.tagGroups().map { it.toEntity() }
         val templates = (remote.templates(TemplateType.NORMAL) + remote.templates(TemplateType.SCHEDULE)).map { it.toEntity() }
         val dtos = remote.transactionsBetween(start, end)
-        val transactions = dtos.map { it.toEntity(newId(), now) }
         val downloaded = dtos.map { it.id }.toSet()
+        // Modifiche locali e conflitti che il server non ha dato: forse sparite, forse solo con un'ora
+        // fuori dalla finestra (la finestra si confronta con l'ora del telefono). Si rileggono una per una.
+        val missing = db.transactionDao().changedBetween(start, end).filterNot { it.remoteId in downloaded }
+        val reread = missing.map { it to remote.transaction(requireNotNull(it.remoteId)) }
+        // Una cancellazione ancora sul server la porta l'invio; le altre seguono le regole del download
+        val found = reread.mapNotNull { (tx, dto) -> dto?.takeIf { tx.localChange != LocalChange.DELETE } }
+        val transactions = (dtos + found).map { it.toEntity(newId(), now) }
 
         // 2. Una sola transazione
         db.withTransaction {
@@ -83,7 +89,7 @@ class PullSync(
             db.transactionDao().upsertFromServer(transactions, db.transactionDao().unsentWithoutRemote())
             val gone = db.transactionDao().syncedRemoteIdsBetween(start, end).filterNot { it in downloaded }
             gone.chunked(500).forEach { db.transactionDao().deleteSyncedByRemoteIds(it) }
-            removedOnServer(db.transactionDao().changedBetween(start, end).filterNot { it.remoteId in downloaded })
+            removedOnServer(reread.filter { it.second == null }.map { it.first })
             db.metadataDao().put(KEY_LAST_PULL, now.toString())
             if (full) db.metadataDao().put(KEY_LAST_FULL, now.toString())
         }
@@ -91,7 +97,7 @@ class PullSync(
     }
 
     /**
-     * Transazioni con una modifica locale o in conflitto che il server non ha più: una cancellata anche qui
+     * Transazioni con una modifica locale o in conflitto che il server dice inesistenti: una cancellata anche qui
      * si toglie con la sua coda (la cancellazione è fatta); le altre diventano conflitto "cancellata sul server".
      */
     private suspend fun removedOnServer(gone: List<TransactionEntity>) {

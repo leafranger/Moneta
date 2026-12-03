@@ -1,6 +1,7 @@
 package it.finanze.app
 
 import android.content.Context
+import androidx.room.withTransaction
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import it.finanze.app.data.local.FinanzeDatabase
@@ -55,8 +56,8 @@ class TransactionsViewModelTest {
             withTimeout(5_000) { vm.ui.first { u: TransactionsUi -> cond(u.groups.flatMap { it.rows }) } }
         }.groups.flatMap { it.rows }
 
-    /** Una spesa ferma con la sua riga di coda nello stato dato. */
-    private suspend fun semina(stato: String, errore: String?, ambiguousSince: Long? = null) {
+    /** Una spesa ferma con la sua riga di coda nello stato dato, scritte insieme: i flussi non vedono mai metà. */
+    private suspend fun semina(stato: String, errore: String?, ambiguousSince: Long? = null): Unit = db.withTransaction {
         db.transactionDao().insertLocal(tx("a", 0, 9).copy(syncStatus = stato))
         db.outboxDao().insert(
             it.finanze.app.data.local.OutboxEntity(

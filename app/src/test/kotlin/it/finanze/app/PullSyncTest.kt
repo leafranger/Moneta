@@ -70,8 +70,10 @@ class PullSyncTest {
         var transactions: List<TransactionDto> = emptyList(),
         var failOnTransactions: Exception? = null,
         var failOnVersion: Exception? = null,
+        var failOnGet: Exception? = null,
     ) : RemoteSource {
         val windows = mutableListOf<Pair<Long, Long>>()
+        val gets = mutableListOf<String>()
         override suspend fun version(): String = failOnVersion?.let { throw it } ?: version
         override suspend fun accounts() = accounts
         override suspend fun categories() = listOf(CategoryDto(id = "1", name = "Bar", type = 2))
@@ -82,9 +84,14 @@ class PullSyncTest {
         override suspend fun transactionsBetween(start: Long, end: Long): List<TransactionDto> {
             windows += start to end
             failOnTransactions?.let { throw it }
-            return transactions
+            return transactions.filter { it.time in start..end }
         }
-        override suspend fun transaction(id: String) = transactions.firstOrNull { it.id == id }
+        /** Come EzbRemoteSource: null se il server risponde "transazione inesistente" (205001). */
+        override suspend fun transaction(id: String): TransactionDto? {
+            gets += id
+            failOnGet?.let { throw it }
+            return transactions.firstOrNull { it.id == id }
+        }
     }
 
     private fun sync(remote: RemoteSource) = PullSync(db, remote, clock = { now }, newId = { "L${idSeq++}" })
@@ -244,12 +251,74 @@ class PullSyncTest {
         assertEquals(EditResult.OK, writer.modify(id, modifica))
         remote.transactions = emptyList()
         sync(remote).pull()
+        assertEquals(listOf("9"), remote.gets)
         val r = db.transactionDao().byLocalId(id)!!
         assertEquals(SyncStatus.CONFLICT, r.syncStatus)
         assertTrue(r.serverDeleted)
         assertNull(r.serverSnapshot)
         assertEquals("locale", r.comment)
         assertEquals(OutboxStatus.CONFLICT, db.outboxDao().byEntity(id)!!.status)
+    }
+
+    @Test
+    fun oraSpostataNellaFinestraNonECancellata() = runBlocking {
+        // Sul server la transazione è fuori dalla finestra; sul telefono la modifica l'ha spostata dentro
+        val remote = FakeRemote(transactions = listOf(tx("9", time = now - 70 * 86_400)))
+        sync(remote).pull()
+        val id = localeDi("9").localId
+        assertEquals(EditResult.OK, writer.modify(id, modifica))
+        db.metadataDao().put("last_full_pull", (now - 3600).toString())
+        sync(remote).pull()
+        assertEquals(listOf("9"), remote.gets)
+        val r = db.transactionDao().byLocalId(id)!!
+        assertEquals(SyncStatus.PENDING, r.syncStatus)
+        assertFalse(r.serverDeleted)
+        assertNull(r.serverSnapshot)
+        assertEquals(OutboxStatus.PENDING, db.outboxDao().byEntity(id)!!.status)
+    }
+
+    @Test
+    fun fuoriFinestraCambiataSulServerEConflitto() = runBlocking {
+        val remote = FakeRemote(transactions = listOf(tx("9", time = now - 70 * 86_400)))
+        sync(remote).pull()
+        val id = localeDi("9").localId
+        assertEquals(EditResult.OK, writer.modify(id, modifica))
+        db.metadataDao().put("last_full_pull", (now - 3600).toString())
+        remote.transactions = listOf(tx("9", time = now - 70 * 86_400, comment = "web"))
+        sync(remote).pull()
+        val r = db.transactionDao().byLocalId(id)!!
+        assertEquals(SyncStatus.CONFLICT, r.syncStatus)
+        assertFalse(r.serverDeleted)
+        assertEquals("web", Json.decodeFromString(TransactionDto.serializer(), r.serverSnapshot!!).comment)
+        assertEquals("locale", r.comment)
+    }
+
+    @Test
+    fun eliminataQuiFuoriFinestraResta() = runBlocking {
+        // Ancora sul server: la cancellazione la porta l'invio
+        val remote = FakeRemote(transactions = listOf(tx("9", time = now - 70 * 86_400)))
+        sync(remote).pull()
+        val id = localeDi("9").localId
+        assertEquals(EditResult.OK, writer.modify(id, modifica))
+        assertEquals(EditResult.OK, writer.delete(id))
+        db.metadataDao().put("last_full_pull", (now - 3600).toString())
+        sync(remote).pull()
+        assertEquals(LocalChange.DELETE, db.transactionDao().byLocalId(id)!!.localChange)
+        assertEquals(OutboxStatus.PENDING, db.outboxDao().byEntity(id)!!.status)
+    }
+
+    @Test
+    fun rilettureSenzaReteNonScrivonoNulla() = runBlocking {
+        val remote = FakeRemote(transactions = listOf(tx("9")))
+        sync(remote).pull()
+        val id = localeDi("9").localId
+        assertEquals(EditResult.OK, writer.modify(id, modifica))
+        remote.transactions = emptyList()
+        remote.accounts = listOf(conto("1"))
+        remote.failOnGet = EzbException.Network(IOException("caduta"))
+        assertEquals(SyncState.Offline, sync(remote).pull())
+        assertTrue(contiLocali().isEmpty())
+        assertEquals(SyncStatus.PENDING, db.transactionDao().byLocalId(id)!!.syncStatus)
     }
 
     @Test
