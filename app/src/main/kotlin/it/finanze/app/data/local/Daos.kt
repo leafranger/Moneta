@@ -95,11 +95,25 @@ abstract class TransactionDao {
     @Query("SELECT * FROM transactions ORDER BY time DESC LIMIT :limit")
     abstract fun observeRecent(limit: Int): Flow<List<TransactionEntity>>
 
+    /**
+     * Le transazioni di Movimenti: come [observeRecent], senza quelle eliminate sul telefono in attesa
+     * del server. Un'eliminazione rifiutata (coda `failed`) torna visibile, per Riprova o Annulla.
+     */
+    @Query(
+        "SELECT * FROM transactions t WHERE t.localChange IS NULL OR t.localChange != 'delete' " +
+            "OR EXISTS (SELECT 1 FROM outbox o WHERE o.entityId = t.localId AND o.status = 'failed') " +
+            "ORDER BY t.time DESC LIMIT :limit",
+    )
+    abstract fun observeVisible(limit: Int): Flow<List<TransactionEntity>>
+
     @Query("SELECT * FROM transactions WHERE time BETWEEN :from AND :to ORDER BY time DESC")
     abstract fun observeBetween(from: Long, to: Long): Flow<List<TransactionEntity>>
 
-    /** Somma delle uscite (tipo 3) nell'intervallo, in centesimi. */
-    @Query("SELECT COALESCE(SUM(sourceAmount), 0) FROM transactions WHERE type = 3 AND time BETWEEN :from AND :to")
+    /** Somma delle uscite (tipo 3) nell'intervallo, in centesimi; le eliminate sul telefono non contano. */
+    @Query(
+        "SELECT COALESCE(SUM(sourceAmount), 0) FROM transactions WHERE type = 3 AND time BETWEEN :from AND :to " +
+            "AND (localChange IS NULL OR localChange != 'delete')",
+    )
     abstract fun observeExpenseSum(from: Long, to: Long): Flow<Long>
 
     @Query("SELECT COUNT(*) FROM transactions WHERE syncStatus IN ('pending', 'processing')")

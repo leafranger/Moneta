@@ -126,7 +126,7 @@ class TransactionsViewModel(
     // Riga di coda di ogni spesa non ancora sul server, per localId
     private val code = db.outboxDao().observeTransactionRows().map { righe -> righe.associateBy { it.entityId } }
 
-    private val righe = combine(db.transactionDao().observeRecent(RECENTI), riferimenti, code) { txs, rif, coda ->
+    private val righe = combine(db.transactionDao().observeVisible(RECENTI), riferimenti, code) { txs, rif, coda ->
         txs.map { t ->
             val out: OutboxEntity? = coda[t.localId]
             // Il motivo si mostra solo per le spese ferme (errore o da controllare)

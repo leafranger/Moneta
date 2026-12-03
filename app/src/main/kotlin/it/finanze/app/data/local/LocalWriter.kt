@@ -23,6 +23,42 @@ data class NewTransaction(
 )
 
 /**
+ * Nuovi valori di una transazione dal modulo di modifica. Gli importi sono in centesimi, sempre positivi.
+ * Foto, posizione ed `editable` non ci sono: restano quelli della riga.
+ */
+data class TransactionEdit(
+    val type: Int,
+    val categoryId: String,
+    val sourceAccountId: String,
+    val destinationAccountId: String?,
+    val sourceAmount: Long,
+    val destinationAmount: Long?,
+    val time: Long,
+    val utcOffset: Int,
+    val tagIds: List<String>,
+    val comment: String,
+    val hideAmount: Boolean,
+    /** Negozio nuovo da creare sul server prima della transazione. */
+    val newPlace: NewPlace? = null,
+)
+
+/** Esito di [LocalWriter.modify] e [LocalWriter.delete]. */
+enum class EditResult {
+    OK,
+    NOT_FOUND,
+    /** Database chiuso (app bloccata). */
+    CLOSED,
+    /** La riga di coda è in invio: si riprova quando finisce. */
+    SENDING,
+    /** Una creazione con esito sconosciuto: si modifica solo dopo il controllo sul server. */
+    OUTCOME_UNKNOWN,
+    /** In conflitto con il server: prima va risolto. */
+    IN_CONFLICT,
+    /** Il server non la lascia modificare, o è una correzione di saldo (tipo 1). */
+    NOT_EDITABLE,
+}
+
+/**
  * Scrive nel database locale le transazioni create sul telefono (stato `pending`, nessuna rete) e
  * la relativa coda di invio. Tutto avviene in una transazione del database.
  * Con il database chiuso (app bloccata) non fa nulla e non lancia eccezioni.
@@ -41,24 +77,7 @@ class LocalWriter(
         val db = db() ?: return null
         return db.withTransaction {
             val now = clock()
-            var tagIds = tx.tagIds
-            val place = tx.newPlace
-            if (place != null) {
-                val tagId = LOCAL_TAG_PREFIX + newId()
-                db.tagDao().insertLocal(
-                    TagEntity(
-                        id = tagId, name = place.name.trim().take(32), groupId = place.groupId,
-                        hidden = false, displayOrder = 0, pending = true,
-                    ),
-                )
-                db.outboxDao().insert(
-                    OutboxEntity(
-                        op = OutboxOp.CREATE_TAG, entityId = tagId, status = OutboxStatus.PENDING,
-                        createdAt = now, updatedAt = now,
-                    ),
-                )
-                tagIds = tagIds + tagId
-            }
+            val tagIds = tx.tagIds + listOfNotNull(tx.newPlace?.let { createPlace(db, it, now) })
             val localId = newId()
             // Come una uscita scaricata dal server: nessun conto di destinazione né importo di arrivo
             val hasDestination = tx.type != TxType.EXPENSE.code && tx.destinationAccountId != null
@@ -114,8 +133,9 @@ class LocalWriter(
     }
 
     /**
-     * Rimette in coda una spesa `failed` insieme ai negozi locali che non sono riusciti a partire.
-     * L'esito sconosciuto resta: se un invio precedente potrebbe essere arrivato, prima si cerca sul server.
+     * Rimette in coda una transazione `failed` (creazione, modifica o cancellazione) insieme ai negozi
+     * locali che non sono riusciti a partire. L'esito sconosciuto resta: se un invio precedente
+     * potrebbe essere arrivato, prima si cerca sul server.
      */
     suspend fun retry(localId: String): Boolean {
         val db = db() ?: return false
@@ -124,14 +144,97 @@ class LocalWriter(
             val out = db.outboxDao().byEntity(localId)
             if (out == null || out.status != OutboxStatus.FAILED) return@withTransaction false
             val now = clock()
-            for (tagId in localTagIds(txRow)) {
-                val tagOut = db.outboxDao().byEntity(tagId)
-                if (tagOut != null && tagOut.status == OutboxStatus.FAILED) {
-                    db.outboxDao().update(requeued(tagOut, now))
-                }
-            }
-            db.outboxDao().update(requeued(out, now))
+            requeueFailed(db, txRow, out, now)
             db.transactionDao().save(txRow.copy(syncStatus = SyncStatus.PENDING, localUpdatedAt = now))
+            true
+        }
+    }
+
+    /**
+     * Modifica una transazione e la mette in coda (spec §6.1–§6.2). Senza remoteId la riga
+     * `create_transaction` resta e invierà la versione nuova; con un remoteId la transazione ha una sola
+     * riga `modify_transaction`, creata o rimessa `pending`. Foto, posizione ed `editable` restano.
+     */
+    suspend fun modify(localId: String, edit: TransactionEdit): EditResult {
+        val db = db() ?: return EditResult.CLOSED
+        return db.withTransaction {
+            val row = db.transactionDao().byLocalId(localId) ?: return@withTransaction EditResult.NOT_FOUND
+            if (!row.editable || row.type == TxType.MODIFY_BALANCE.code) return@withTransaction EditResult.NOT_EDITABLE
+            val out = db.outboxDao().byEntity(localId)
+            blocked(row, out, forModify = true)?.let { return@withTransaction it }
+            val now = clock()
+            val tagIds = edit.tagIds + listOfNotNull(edit.newPlace?.let { createPlace(db, it, now) })
+            val updated = row.copy(
+                type = edit.type,
+                categoryId = edit.categoryId,
+                sourceAccountId = edit.sourceAccountId,
+                destinationAccountId = edit.destinationAccountId,
+                sourceAmount = edit.sourceAmount,
+                destinationAmount = edit.destinationAmount,
+                time = edit.time,
+                utcOffset = edit.utcOffset,
+                tagIds = tagIds.sorted().joinToString(","),
+                comment = edit.comment,
+                hideAmount = edit.hideAmount,
+                localUpdatedAt = now,
+            )
+            if (row.remoteId == null) {
+                // Spesa mai arrivata sul server: resta la sua create; se era ferma, riparte come con Riprova
+                val failed = out?.status == OutboxStatus.FAILED
+                if (out != null && failed) requeueFailed(db, row, out, now)
+                db.transactionDao().save(if (failed) updated.copy(syncStatus = SyncStatus.PENDING) else updated)
+            } else {
+                db.transactionDao().save(updated.copy(localChange = LocalChange.MODIFY, syncStatus = SyncStatus.PENDING))
+                enqueueChange(db, localId, out, OutboxOp.MODIFY_TRANSACTION, now)
+            }
+            EditResult.OK
+        }
+    }
+
+    /**
+     * Elimina una transazione. Senza remoteId è come [discard]; con un remoteId la riga resta, nascosta
+     * da Movimenti e dai totali, finché il server non conferma: la sua riga di coda diventa
+     * `delete_transaction`. Le correzioni di saldo si possono eliminare.
+     */
+    suspend fun delete(localId: String): EditResult {
+        val db = db() ?: return EditResult.CLOSED
+        return db.withTransaction {
+            val row = db.transactionDao().byLocalId(localId) ?: return@withTransaction EditResult.NOT_FOUND
+            if (!row.editable) return@withTransaction EditResult.NOT_EDITABLE
+            val out = db.outboxDao().byEntity(localId)
+            blocked(row, out, forModify = false)?.let { return@withTransaction it }
+            if (row.remoteId == null) {
+                removeLocal(db, row)
+            } else {
+                val now = clock()
+                db.transactionDao().save(
+                    row.copy(localChange = LocalChange.DELETE, syncStatus = SyncStatus.PENDING, localUpdatedAt = now),
+                )
+                enqueueChange(db, localId, out, OutboxOp.DELETE_TRANSACTION, now)
+            }
+            EditResult.OK
+        }
+    }
+
+    /**
+     * "Annulla la modifica" / "Annulla l'eliminazione": toglie la riga di coda e la modifica locale.
+     * La riga resta `synced` con `baseHash = null`: il download successivo la riporta alla versione
+     * del server. False se non c'è una modifica locale o se è in invio.
+     */
+    suspend fun revertChange(localId: String): Boolean {
+        val db = db() ?: return false
+        return db.withTransaction {
+            val row = db.transactionDao().byLocalId(localId) ?: return@withTransaction false
+            if (row.localChange == null) return@withTransaction false
+            val out = db.outboxDao().byEntity(localId)
+            if (out?.status == OutboxStatus.PROCESSING) return@withTransaction false
+            if (out != null) db.outboxDao().delete(out.id)
+            db.transactionDao().save(
+                row.copy(
+                    localChange = null, baseHash = null, syncStatus = SyncStatus.SYNCED,
+                    serverSnapshot = null, serverDeleted = false, localUpdatedAt = clock(),
+                ),
+            )
             true
         }
     }
@@ -148,6 +251,57 @@ class LocalWriter(
             db.transactionDao().save(txRow.copy(syncStatus = SyncStatus.PENDING, localUpdatedAt = now))
             true
         }
+    }
+
+    /** Perché la transazione non si può toccare ora; null se si può. */
+    private fun blocked(row: TransactionEntity, out: OutboxEntity?, forModify: Boolean): EditResult? = when {
+        out?.status == OutboxStatus.PROCESSING -> EditResult.SENDING
+        // Eliminare una creazione dall'esito sconosciuto si può: lo gestisce discard
+        forModify && out?.op == OutboxOp.CREATE_TRANSACTION &&
+            (out.ambiguousSince != null || out.status == OutboxStatus.NEEDS_REVIEW) -> EditResult.OUTCOME_UNKNOWN
+        row.syncStatus == SyncStatus.CONFLICT -> EditResult.IN_CONFLICT
+        else -> null
+    }
+
+    /** Una sola riga di coda per transazione: quella che c'è prende [op] e torna `pending`, altrimenti se ne crea una. */
+    private suspend fun enqueueChange(db: FinanzeDatabase, localId: String, out: OutboxEntity?, op: String, now: Long) {
+        if (out == null) {
+            db.outboxDao().insert(
+                OutboxEntity(op = op, entityId = localId, status = OutboxStatus.PENDING, createdAt = now, updatedAt = now),
+            )
+        } else {
+            val base = if (out.status == OutboxStatus.FAILED) requeued(out, now) else out.copy(updatedAt = now)
+            db.outboxDao().update(base.copy(op = op, status = OutboxStatus.PENDING))
+        }
+    }
+
+    /** Rimette `pending` la riga [out] e le `create_tag` ferme dei negozi locali di [tx]. */
+    private suspend fun requeueFailed(db: FinanzeDatabase, tx: TransactionEntity, out: OutboxEntity, now: Long) {
+        for (tagId in localTagIds(tx)) {
+            val tagOut = db.outboxDao().byEntity(tagId)
+            if (tagOut != null && tagOut.status == OutboxStatus.FAILED) {
+                db.outboxDao().update(requeued(tagOut, now))
+            }
+        }
+        db.outboxDao().update(requeued(out, now))
+    }
+
+    /** Crea il tag `local:<id>` del negozio nuovo con la sua riga `create_tag`; restituisce l'id. */
+    private suspend fun createPlace(db: FinanzeDatabase, place: NewPlace, now: Long): String {
+        val tagId = LOCAL_TAG_PREFIX + newId()
+        db.tagDao().insertLocal(
+            TagEntity(
+                id = tagId, name = place.name.trim().take(32), groupId = place.groupId,
+                hidden = false, displayOrder = 0, pending = true,
+            ),
+        )
+        db.outboxDao().insert(
+            OutboxEntity(
+                op = OutboxOp.CREATE_TAG, entityId = tagId, status = OutboxStatus.PENDING,
+                createdAt = now, updatedAt = now,
+            ),
+        )
+        return tagId
     }
 
     /** Di nuovo `pending`, con i contatori azzerati; l'ambiguità la decide chi chiama. */
