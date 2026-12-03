@@ -122,14 +122,18 @@ Un negozio rifiutato (`failed`) non ha una riga propria in Movimenti. Le spese c
 - Entro **4 minuti** da `ambiguousSince` si reinvia con lo stesso `clientSessionId`: il server, se l'aveva salvata, restituisce quella già creata. Il margine di 4 minuti sui 300 secondi del server è una *scelta di Claude*.
 - Oltre i 4 minuti, prima di reinviare si cerca sul server, con `transactionsBetween(time − 60, time + 60)`, una transazione con stesso tipo, importo, conto (o conti), categoria e commento. Il commento si confronta dopo averlo ripulito degli spazi ai bordi e tagliato a 255 caratteri, da entrambe le parti.
 - Un errore della ricerca che non sia di rete (es. un 4xx) non porta mai a `failed`: l'esito resta sconosciuto e conta come errore temporaneo (`pending`, `transientFailures` + 1, ultimo errore dell'invio; al terzo `needs_review`).
-- L'esito sconosciuto vale da quando la riga è passata a `processing`. Il pull non cambia `localUpdatedAt` delle righe `synced` che aggiorna né di quelle che collega: così una spesa collegata prima dell'esito sconosciuto non diventa candidata. Il pull collega solo righe il cui invio è già partito (`attempts` > 0) o ha esito sconosciuto.
-  - Le candidate sono le transazioni del server il cui `remoteId` non appartiene a una riga locale nata sul telefono e già collegata. Una copia scaricata da un pull conta come candidata, e collegandola la si toglie, come nel caso del successo.
+- L'esito sconosciuto vale da quando la riga è passata a `processing`.
+  - Le candidate sono le transazioni del server il cui `remoteId` non è presente in **nessuna** riga locale. Un `remoteId` già in locale appartiene sempre a un'altra spesa, anche identica e creata dopo l'esito sconosciuto (due caffè uguali): prenderla vorrebbe dire cancellarla dal telefono e perdere una spesa. Una copia scaricata della spesa stessa non può esserci, perché il pull la collega direttamente (vedi sotto).
   - **Esattamente una:** la si collega (`remoteId` e `baseHash`, poi `synced`).
   - **Nessuna:** la spesa non è arrivata e si reinvia. *Scelta di Claude.* La regola 2 del design generale dice "nessuna con certezza → `needs_review`". Qui il server è stato letto e la spesa non c'è: reinviarla non può creare un doppione, salvo che l'utente l'abbia cancellata nella web UI proprio in quei minuti.
   - **Più di una:** `needs_review`.
 
 **Pull e spese non ancora confermate.**
-- Se un pull scarica una transazione nuova, cioè con un `remoteId` sconosciuto, che corrisponde con gli stessi criteri a una spesa locale ancora in coda (`pending` o `processing`, con o senza `ambiguousSince`), la collega invece di inserirla come riga nuova. Così il telefono non mostra la stessa spesa due volte e la coda si risolve da sé.
+- Se un pull scarica una transazione nuova, cioè con un `remoteId` sconosciuto, che corrisponde con gli stessi criteri a una spesa locale senza `remoteId` che può essere già sul server, la collega invece di inserirla come riga nuova. Così il telefono non mostra la stessa spesa due volte e la coda si risolve da sé. Può essere già sul server una spesa:
+  - `pending` il cui invio è già partito almeno una volta (`attempts` > 0);
+  - con esito sconosciuto (`ambiguousSince`) in qualunque stato fermo, anche `failed` o `needs_review` in attesa di Riprova.
+  - Non si collegano una spesa mai inviata, una rifiutata senza esito sconosciuto, né una `processing`: quella la collega l'invio in corso, che toglie un'eventuale copia `synced` con lo stesso `remoteId` (caso difensivo, es. la prova del token che scarica fuori dal giro di sync).
+- Il pull non cambia `localUpdatedAt` delle righe `synced` che aggiorna né di quelle che collega.
 - Se le corrispondenze sono più di una (due caffè uguali nello stesso minuto), le coppie si formano in ordine di ora e di creazione: spese identiche in tutti i campi sono intercambiabili. *Scelta di Claude.*
 - Serve a chiudere il caso in cui una spesa salvata dal server ma non ancora marcata come ambigua venga scaricata come riga a parte, e poi reinviata.
 

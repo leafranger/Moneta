@@ -138,7 +138,7 @@ class PushSync(
         // Esito sconosciuto da troppo: l'anti-duplicato del server potrebbe averla dimenticata
         var searching = pastWindow(sent)
         val dto = try {
-            val found = if (searching) candidates(sent, tx) else emptyList()
+            val found = if (searching) candidates(tx) else emptyList()
             searching = false
             when (found.size) {
                 0 -> write.addTransaction(tx.toCreateDto(sent.clientSessionId ?: sent.entityId))
@@ -173,16 +173,14 @@ class PushSync(
 
     /**
      * Spese del server, vicine per orario, che potrebbero essere questa già arrivata.
-     * Non lo sono quelle collegate a una riga locale prima dell'esito sconosciuto; una copia scaricata
-     * dopo da un pull invece sì.
+     * Una spesa il cui remoteId è già in una riga locale appartiene a un'altra spesa, anche se identica
+     * e creata dopo l'esito sconosciuto: il pull collega da sé le copie delle spese con esito sconosciuto
+     * (TransactionDao.unsentWithoutRemote), quindi una copia di questa non resta mai come riga a parte.
      */
-    private suspend fun candidates(row: OutboxEntity, tx: TransactionEntity): List<TransactionDto> {
-        val since = requireNotNull(row.ambiguousSince)
-        return read.transactionsBetween(tx.time - SEARCH_MARGIN, tx.time + SEARCH_MARGIN).filter { dto ->
-            val local = db.transactionDao().byRemoteId(dto.id)
-            tx.matches(dto) && !(local?.syncStatus == SyncStatus.SYNCED && local.localUpdatedAt < since)
+    private suspend fun candidates(tx: TransactionEntity): List<TransactionDto> =
+        read.transactionsBetween(tx.time - SEARCH_MARGIN, tx.time + SEARCH_MARGIN).filter { dto ->
+            tx.matches(dto) && db.transactionDao().byRemoteId(dto.id) == null
         }
-    }
 
     /**
      * Segna la riga `processing` (e la spesa, se è una create_transaction) prima della chiamata.
@@ -213,7 +211,9 @@ class PushSync(
 
     /**
      * La spesa è sul server: scrive remoteId, `synced` e l'impronta, e toglie la riga di coda.
-     * Una copia `synced` con lo stesso remoteId, scaricata da un pull nel frattempo, viene tolta.
+     * Una copia `synced` con lo stesso remoteId viene tolta. Difensivo: dopo una ricerca non succede
+     * (le candidate non hanno righe locali) e il pull collega le spese con esito sconosciuto; resta per un
+     * download fuori dal giro di sync (es. la prova del token) mentre la spesa è `processing`, che il pull non collega.
      */
     private suspend fun link(row: OutboxEntity, tx: TransactionEntity, dto: TransactionDto) = db.withTransaction {
         db.transactionDao().deleteSyncedByRemoteIds(listOf(dto.id))

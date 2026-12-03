@@ -374,18 +374,40 @@ class PushSyncTest {
     }
 
     @Test
-    fun copiaScaricataContaComeCandidata() = runBlocking {
+    fun pullCollegaLaSpesaConEsitoSconosciuto() = runBlocking {
         server.onAdd = { if (server.addCalls == 1) Behaviour.SaveThenTimeout else Behaviour.Ok }
         val id = writer().save(spesa)!!
         sync().push()
         val remoteId = server.transactions.single().id
-        // Come la lascerebbe un pull dopo il timeout
-        db.transactionDao().insertLocal(
-            riga(id).copy(
-                localId = "scaricata", remoteId = remoteId, syncStatus = SyncStatus.SYNCED,
-                localUpdatedAt = coda(id).ambiguousSince!! + 10,
-            ),
-        )
+
+        // La copia scaricata non diventa una riga a parte: il pull collega la spesa stessa
+        now += 20
+        assertEquals(SyncState.Done(now), PullSync(db, server, clock = { now }).pull())
+        assertEquals(1, db.transactionDao().count())
+        assertEquals(remoteId, riga(id).remoteId)
+        assertEquals(SyncStatus.SYNCED, riga(id).syncStatus)
+        assertNull(db.outboxDao().byEntity(id))
+
+        server.restart()
+        now += 600
+        val ricerche = server.listCalls
+        sync().push()
+
+        assertEquals(1, server.transactions.size)
+        assertEquals(1, server.addCalls)
+        assertEquals(ricerche, server.listCalls)
+    }
+
+    @Test
+    fun riprovaDopoUnPullNonDuplica() = runBlocking {
+        server.onAdd = { if (server.addCalls == 1) Behaviour.SaveThenTimeout else Behaviour.Ok }
+        val id = writer().save(spesa)!!
+        sync().push()
+        // In errore con l'esito dell'invio ancora sconosciuto, poi un download prima di Riprova
+        db.outboxDao().update(coda(id).copy(status = OutboxStatus.FAILED, lastError = "rifiutata"))
+        db.transactionDao().save(riga(id).copy(syncStatus = SyncStatus.FAILED))
+        now += 20
+        PullSync(db, server, clock = { now }).pull()
 
         server.restart()
         now += 600
@@ -393,9 +415,9 @@ class PushSyncTest {
 
         assertEquals(1, server.transactions.size)
         assertEquals(1, db.transactionDao().count())
-        assertNull(db.transactionDao().byLocalId("scaricata"))
-        assertEquals(remoteId, riga(id).remoteId)
+        assertEquals(server.transactions.single().id, riga(id).remoteId)
         assertEquals(SyncStatus.SYNCED, riga(id).syncStatus)
+        assertNull(db.outboxDao().byEntity(id))
     }
 
     @Test
@@ -441,6 +463,36 @@ class PushSyncTest {
         assertEquals(primaRemote, db.transactionDao().byLocalId(prima)?.remoteId)
         assertEquals(SyncStatus.SYNCED, riga(id).syncStatus)
         assertTrue(riga(id).remoteId != primaRemote)
+    }
+
+    @Test
+    fun spesaUgualeCreataDopoNonVieneRubata() = runBlocking {
+        var y = ""
+        server.onAdd = { req -> if (req.clientSessionId == y) Behaviour.Timeout else Behaviour.Ok }
+        y = writer().save(spesa)!!
+        assertEquals(SyncState.Offline, sync().push())
+        val dubbio = coda(y).ambiguousSince!!
+
+        // Entro la finestra Y viene rifiutata e passa in errore: così X, identica, parte e arriva
+        server.onAdd = { req -> if (req.clientSessionId == y) Behaviour.Throw(EzbException.Api(200001, "rifiutata", 400)) else Behaviour.Ok }
+        now += 10
+        val x = writer().save(spesa)!!
+        assertEquals(SyncState.Done(now), sync().push())
+        val xRemote = riga(x).remoteId!!
+        assertEquals(OutboxStatus.FAILED, coda(y).status)
+
+        // Riprova su Y: l'esito resta sconosciuto da prima che X esistesse
+        assertTrue(writer().retry(y))
+        assertEquals(dubbio, coda(y).ambiguousSince)
+        server.onAdd = { Behaviour.Ok }
+        now += 600
+        assertEquals(SyncState.Done(now), sync().push())
+
+        assertEquals(2, server.transactions.size)
+        assertEquals(xRemote, riga(x).remoteId)
+        assertEquals(SyncStatus.SYNCED, riga(x).syncStatus)
+        assertEquals(SyncStatus.SYNCED, riga(y).syncStatus)
+        assertTrue(riga(y).remoteId != xRemote)
     }
 
     @Test

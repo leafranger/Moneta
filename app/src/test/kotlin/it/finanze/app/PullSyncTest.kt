@@ -5,6 +5,7 @@ import androidx.test.ext.junit.runners.AndroidJUnit4
 import it.finanze.app.data.local.FinanzeDatabase
 import it.finanze.app.data.local.LocalWriter
 import it.finanze.app.data.local.NewTransaction
+import it.finanze.app.data.local.OutboxStatus
 import it.finanze.app.data.local.SyncStatus
 import it.finanze.app.data.local.TransactionEntity
 import it.finanze.app.data.remote.EzbRemoteSource
@@ -163,6 +164,28 @@ class PullSyncTest {
         db.outboxDao().update(db.outboxDao().byEntity(locale)!!.copy(ambiguousSince = now - 50))
         sync(FakeRemote(transactions = listOf(tx("900")))).pull()
         assertEquals("900", righe().single().remoteId)
+    }
+
+    @Test
+    fun collegaSpesaFermaConEsitoSconosciuto() = runBlocking {
+        val locale = salva(now - 3600)
+        db.outboxDao().update(db.outboxDao().byEntity(locale)!!.copy(status = OutboxStatus.FAILED, ambiguousSince = now - 50))
+        db.transactionDao().save(db.transactionDao().byLocalId(locale)!!.copy(syncStatus = SyncStatus.FAILED))
+        sync(FakeRemote(transactions = listOf(tx("900")))).pull()
+        val r = righe().single()
+        assertEquals(locale, r.localId)
+        assertEquals("900", r.remoteId)
+        assertNull(db.outboxDao().byEntity(locale))
+    }
+
+    @Test
+    fun nonCollegaSpesaRifiutata() = runBlocking {
+        val locale = salva(now - 3600)
+        db.outboxDao().update(db.outboxDao().byEntity(locale)!!.copy(status = OutboxStatus.FAILED))
+        db.transactionDao().save(db.transactionDao().byLocalId(locale)!!.copy(syncStatus = SyncStatus.FAILED))
+        sync(FakeRemote(transactions = listOf(tx("900")))).pull()
+        assertEquals(2, righe().size)
+        assertEquals(SyncStatus.FAILED, db.transactionDao().byLocalId(locale)!!.syncStatus)
     }
 
     @Test

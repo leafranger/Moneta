@@ -145,13 +145,17 @@ abstract class TransactionDao {
     abstract suspend fun withTag(tagId: String): List<TransactionEntity>
 
     /**
-     * Transazioni create sul telefono, senza remoteId, il cui invio è già partito almeno una volta o ha
-     * esito sconosciuto: solo queste possono essere già sul server. Una spesa mai inviata no.
+     * Transazioni create sul telefono, senza remoteId, che possono essere già sul server: in coda
+     * (`pending`) con l'invio già partito almeno una volta, oppure con esito sconosciuto in qualunque
+     * stato fermo (anche `failed` o `needs_review`, in attesa di Riprova). Una spesa mai inviata no, e
+     * nemmeno una `processing`: è l'invio in corso a collegarla.
+     * Così una copia scaricata di una spesa con esito sconosciuto non resta mai come riga a parte, e
+     * l'invio può escludere dalla ricerca ogni remoteId già presente in locale (PushSync.candidates).
      */
     @Query(
         "SELECT t.* FROM transactions t JOIN outbox o ON o.entityId = t.localId " +
-            "WHERE t.remoteId IS NULL AND t.syncStatus = 'pending' " +
-            "AND o.op = 'create_transaction' AND (o.attempts > 0 OR o.ambiguousSince IS NOT NULL)",
+            "WHERE t.remoteId IS NULL AND o.op = 'create_transaction' AND t.syncStatus != 'processing' AND (" +
+            "o.ambiguousSince IS NOT NULL OR (t.syncStatus = 'pending' AND o.attempts > 0))",
     )
     abstract suspend fun unsentWithoutRemote(): List<TransactionEntity>
 
@@ -166,8 +170,6 @@ abstract class TransactionDao {
      * Una spesa del server con id sconosciuto che coincide con una di [unsent] (spese locali mai
      * confermate dal server, di solito per un invio senza risposta) non si inserisce: quella riga
      * locale prende i dati del server, resta `synced` con lo stesso localId e localUpdatedAt, ed esce dalla coda.
-     * localUpdatedAt non segue il pull: l'invio lo usa per sapere se una riga era già collegata prima
-     * di un esito sconosciuto (PushSync.candidates).
      * Le coppie si fanno in ordine di `time` e poi di `localUpdatedAt`; ogni riga locale si usa una volta.
      */
     @Transaction
