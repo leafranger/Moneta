@@ -4,14 +4,25 @@ import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import it.finanze.app.data.local.AccountEntity
 import it.finanze.app.data.local.FinanzeDatabase
+import it.finanze.app.data.local.LocalChange
+import it.finanze.app.data.local.LocalWriter
+import it.finanze.app.data.local.OutboxEntity
+import it.finanze.app.data.local.OutboxOp
+import it.finanze.app.data.local.OutboxStatus
 import it.finanze.app.data.local.SyncStatus
 import it.finanze.app.data.local.TagEntity
 import it.finanze.app.data.local.TagGroupEntity
 import it.finanze.app.data.local.TransactionEntity
+import it.finanze.app.data.remote.contentHash
+import it.finanze.ezb.dto.TransactionDto
+import kotlinx.serialization.json.Json
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -133,6 +144,111 @@ class DaosTest {
         dao.insertLocal(tx("B", null, status = SyncStatus.PENDING).copy(tagIds = "local:ab"))
         dao.insertLocal(tx("C", null, status = SyncStatus.PENDING).copy(tagIds = "local:a"))
         assertEquals(setOf("A", "C"), dao.withTag("local:a").map { it.localId }.toSet())
+    }
+
+    /** Riga del server [remoteId] modificata sul telefono (commento "locale"), partita dalla versione [base]. */
+    private suspend fun modificataQui(base: TransactionEntity, change: String = LocalChange.MODIFY, coda: String = OutboxStatus.PENDING) {
+        db.transactionDao().insertLocal(
+            base.copy(comment = "locale", syncStatus = SyncStatus.PENDING, baseHash = base.contentHash(), localChange = change),
+        )
+        val op = if (change == LocalChange.DELETE) OutboxOp.DELETE_TRANSACTION else OutboxOp.MODIFY_TRANSACTION
+        db.outboxDao().insert(OutboxEntity(op = op, entityId = base.localId, status = coda, createdAt = 0, updatedAt = 0))
+    }
+
+    @Test
+    fun modificaInCodaNonSovrascrittaDalPull() = runBlocking {
+        val dao = db.transactionDao()
+        modificataQui(tx("L1", "9", comment = "base"))
+        dao.upsertFromServer(listOf(tx("NUOVO", "9", comment = "base")))
+        val riga = dao.byLocalId("L1")!!
+        assertEquals("locale", riga.comment)
+        assertEquals(SyncStatus.PENDING, riga.syncStatus)
+        assertNull(riga.serverSnapshot)
+        assertEquals(OutboxStatus.PENDING, db.outboxDao().byEntity("L1")!!.status)
+    }
+
+    @Test
+    fun modificataQuiELaEConflitto() = runBlocking {
+        val dao = db.transactionDao()
+        modificataQui(tx("L1", "9", comment = "base"))
+        dao.upsertFromServer(listOf(tx("NUOVO", "9", comment = "web")))
+        val riga = dao.byLocalId("L1")!!
+        assertEquals("locale", riga.comment)
+        assertEquals(SyncStatus.CONFLICT, riga.syncStatus)
+        assertFalse(riga.serverDeleted)
+        val server = Json.decodeFromString(TransactionDto.serializer(), riga.serverSnapshot!!)
+        assertEquals("web", server.comment)
+        assertEquals("9", server.id)
+        assertEquals(OutboxStatus.CONFLICT, db.outboxDao().byEntity("L1")!!.status)
+    }
+
+    @Test
+    fun modificaRifiutataELaEConflitto() = runBlocking {
+        val dao = db.transactionDao()
+        modificataQui(tx("L1", "9", comment = "base"), coda = OutboxStatus.FAILED)
+        dao.save(dao.byLocalId("L1")!!.copy(syncStatus = SyncStatus.FAILED))
+        dao.upsertFromServer(listOf(tx("NUOVO", "9", comment = "base")))
+        assertEquals(SyncStatus.FAILED, dao.byLocalId("L1")!!.syncStatus)
+        dao.upsertFromServer(listOf(tx("NUOVO", "9", comment = "web")))
+        assertEquals(SyncStatus.CONFLICT, dao.byLocalId("L1")!!.syncStatus)
+        assertEquals(OutboxStatus.CONFLICT, db.outboxDao().byEntity("L1")!!.status)
+    }
+
+    @Test
+    fun modificaGiaArrivataNonEConflitto() = runBlocking {
+        // Il server ha già la versione del telefono (es. risposta di modify persa): la conferma la coda
+        val dao = db.transactionDao()
+        modificataQui(tx("L1", "9", comment = "base"))
+        dao.upsertFromServer(listOf(tx("NUOVO", "9", comment = "locale")))
+        assertEquals(SyncStatus.PENDING, dao.byLocalId("L1")!!.syncStatus)
+        assertEquals(OutboxStatus.PENDING, db.outboxDao().byEntity("L1")!!.status)
+    }
+
+    @Test
+    fun baseHashNulloPrendeIlServer() = runBlocking {
+        val dao = db.transactionDao()
+        modificataQui(tx("L1", "9", comment = "base"))
+        assertTrue(LocalWriter(db = { db }, clock = { 5 }).revertChange("L1"))
+        assertNull(dao.byLocalId("L1")!!.baseHash)
+        val server = tx("NUOVO", "9", comment = "locale")
+        dao.upsertFromServer(listOf(server))
+        val riga = dao.byLocalId("L1")!!
+        assertEquals("locale", riga.comment)
+        assertEquals(server.contentHash(), riga.baseHash)
+        assertEquals(SyncStatus.SYNCED, riga.syncStatus)
+        assertEquals(5L, riga.localUpdatedAt)
+    }
+
+    @Test
+    fun syncedUgualeNonCambia() = runBlocking {
+        val dao = db.transactionDao()
+        val base = tx("L1", "9", comment = "base")
+        dao.insertLocal(base.copy(baseHash = base.contentHash(), localUpdatedAt = 3))
+        dao.upsertFromServer(listOf(tx("NUOVO", "9", comment = "base").copy(localUpdatedAt = 99)))
+        assertEquals(base.copy(baseHash = base.contentHash(), localUpdatedAt = 3), dao.byLocalId("L1"))
+    }
+
+    @Test
+    fun collegaLaSpesaInCodaImpostaBaseHash() = runBlocking {
+        val dao = db.transactionDao()
+        val locale = tx("L1", null, status = SyncStatus.PENDING, comment = "caffè")
+        dao.insertLocal(locale)
+        val server = tx("NUOVO", "9", comment = "caffè")
+        dao.upsertFromServer(listOf(server), unsent = listOf(locale))
+        val riga = dao.byLocalId("L1")!!
+        assertEquals("9", riga.remoteId)
+        assertEquals(SyncStatus.SYNCED, riga.syncStatus)
+        assertEquals(server.contentHash(), riga.baseHash)
+    }
+
+    @Test
+    fun eliminazioneInConflittoRestaVisibile() = runBlocking {
+        val dao = db.transactionDao()
+        modificataQui(tx("L1", "9"), change = LocalChange.DELETE)
+        assertTrue(dao.observeVisible(10).first().isEmpty())
+        val out = db.outboxDao().byEntity("L1")!!
+        db.outboxDao().update(out.copy(status = OutboxStatus.CONFLICT))
+        assertEquals(listOf("L1"), dao.observeVisible(10).first().map { it.localId })
     }
 
     @Test

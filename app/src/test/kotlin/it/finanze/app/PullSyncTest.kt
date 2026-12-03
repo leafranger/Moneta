@@ -2,11 +2,14 @@ package it.finanze.app
 
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
+import it.finanze.app.data.local.EditResult
 import it.finanze.app.data.local.FinanzeDatabase
+import it.finanze.app.data.local.LocalChange
 import it.finanze.app.data.local.LocalWriter
 import it.finanze.app.data.local.NewTransaction
 import it.finanze.app.data.local.OutboxStatus
 import it.finanze.app.data.local.SyncStatus
+import it.finanze.app.data.local.TransactionEdit
 import it.finanze.app.data.local.TransactionEntity
 import it.finanze.app.data.remote.EzbRemoteSource
 import it.finanze.app.data.remote.RemoteSource
@@ -25,9 +28,11 @@ import it.finanze.ezb.dto.TransactionDto
 import it.finanze.ezb.dto.TxType
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
+import kotlinx.serialization.json.Json
 import okhttp3.HttpUrl.Companion.toHttpUrl
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
@@ -52,8 +57,11 @@ class PullSyncTest {
     fun chiudi() = db.close()
 
     private fun conto(id: String) = AccountDto(id = id, name = "c$id", category = 1, type = 1, currency = "EUR", balance = "100")
-    private fun tx(id: String, time: Long = now - 3600) =
-        TransactionDto(id = id, type = TxType.EXPENSE, categoryId = "1", time = time, sourceAccountId = "1", sourceAmount = 120)
+    private fun tx(id: String, time: Long = now - 3600, comment: String = "") =
+        TransactionDto(
+            id = id, type = TxType.EXPENSE, categoryId = "1", time = time, sourceAccountId = "1", sourceAmount = 120,
+            comment = comment, editable = true,
+        )
 
     /** Server finto: dati configurabili ed errori iniettabili su singole chiamate. */
     private class FakeRemote(
@@ -217,6 +225,65 @@ class PullSyncTest {
         assertEquals(2, righe().size)
         assertEquals(SyncStatus.PENDING, db.transactionDao().byLocalId(locale)!!.syncStatus)
         assertEquals(1, db.outboxDao().countActive())
+    }
+
+    private val writer get() = LocalWriter(db = { db }, newId = { "L${idSeq++}" }, clock = { now - 50 })
+
+    private suspend fun localeDi(remoteId: String) = db.transactionDao().byRemoteId(remoteId)!!
+
+    private val modifica = TransactionEdit(
+        type = 3, categoryId = "1", sourceAccountId = "1", destinationAccountId = null, sourceAmount = 150,
+        destinationAmount = null, time = now - 3600, utcOffset = 0, tagIds = emptyList(), comment = "locale", hideAmount = false,
+    )
+
+    @Test
+    fun cancellataSulServerEModificataQuiEConflitto() = runBlocking {
+        val remote = FakeRemote(transactions = listOf(tx("9")))
+        sync(remote).pull()
+        val id = localeDi("9").localId
+        assertEquals(EditResult.OK, writer.modify(id, modifica))
+        remote.transactions = emptyList()
+        sync(remote).pull()
+        val r = db.transactionDao().byLocalId(id)!!
+        assertEquals(SyncStatus.CONFLICT, r.syncStatus)
+        assertTrue(r.serverDeleted)
+        assertNull(r.serverSnapshot)
+        assertEquals("locale", r.comment)
+        assertEquals(OutboxStatus.CONFLICT, db.outboxDao().byEntity(id)!!.status)
+    }
+
+    @Test
+    fun cancellataQuiESulServerSparisce() = runBlocking {
+        val remote = FakeRemote(transactions = listOf(tx("8"), tx("9")))
+        sync(remote).pull()
+        val id = localeDi("9").localId
+        assertEquals(EditResult.OK, writer.delete(id))
+        remote.transactions = listOf(tx("8"))
+        sync(remote).pull()
+        assertNull(db.transactionDao().byLocalId(id))
+        assertNull(db.outboxDao().byEntity(id))
+        assertEquals(listOf("8"), txLocali())
+    }
+
+    @Test
+    fun conflittoAggiornaSoloLaCopiaDelServer() = runBlocking {
+        val remote = FakeRemote(transactions = listOf(tx("9")))
+        sync(remote).pull()
+        val id = localeDi("9").localId
+        assertEquals(EditResult.OK, writer.modify(id, modifica))
+        // Conflitto "cancellata sul server", poi la transazione ricompare cambiata nella web UI
+        remote.transactions = emptyList()
+        sync(remote).pull()
+        remote.transactions = listOf(tx("9", comment = "web"))
+        sync(remote).pull()
+        val r = db.transactionDao().byLocalId(id)!!
+        assertEquals(SyncStatus.CONFLICT, r.syncStatus)
+        assertEquals(LocalChange.MODIFY, r.localChange)
+        assertEquals("locale", r.comment)
+        assertEquals(150L, r.sourceAmount)
+        assertFalse(r.serverDeleted)
+        assertEquals("web", Json.decodeFromString(TransactionDto.serializer(), r.serverSnapshot!!).comment)
+        assertEquals(OutboxStatus.CONFLICT, db.outboxDao().byEntity(id)!!.status)
     }
 
     @Test

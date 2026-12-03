@@ -17,10 +17,10 @@ import it.finanze.app.data.remote.contentHash
 import it.finanze.app.data.remote.toCreateDto
 import it.finanze.app.data.remote.toEntity
 import it.finanze.app.data.remote.toModifyDto
+import it.finanze.app.data.remote.toSnapshot
 import it.finanze.ezb.EzbException
 import it.finanze.ezb.dto.TagDto
 import it.finanze.ezb.dto.TransactionDto
-import kotlinx.serialization.json.Json
 import java.io.IOException
 import kotlin.coroutines.cancellation.CancellationException
 
@@ -347,7 +347,7 @@ class PushSync(
         db.transactionDao().save(
             tx.copy(
                 syncStatus = SyncStatus.CONFLICT,
-                serverSnapshot = server?.let { Json.encodeToString(TransactionDto.serializer(), it) },
+                serverSnapshot = server?.toSnapshot(),
                 serverDeleted = server == null,
             ),
         )

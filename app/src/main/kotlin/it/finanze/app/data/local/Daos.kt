@@ -6,6 +6,9 @@ import androidx.room.OnConflictStrategy
 import androidx.room.Query
 import androidx.room.Transaction
 import androidx.room.Update
+import it.finanze.app.data.remote.contentHash
+import it.finanze.app.data.remote.toServerDto
+import it.finanze.app.data.remote.toSnapshot
 import it.finanze.app.sync.matches
 import kotlinx.coroutines.flow.Flow
 
@@ -97,11 +100,12 @@ abstract class TransactionDao {
 
     /**
      * Le transazioni di Movimenti: come [observeRecent], senza quelle eliminate sul telefono in attesa
-     * del server. Un'eliminazione rifiutata (coda `failed`) torna visibile, per Riprova o Annulla.
+     * del server. Un'eliminazione rifiutata (coda `failed`) torna visibile, per Riprova o Annulla; una in
+     * conflitto (coda `conflict`, modificata sul server) anche, per risolverlo.
      */
     @Query(
         "SELECT * FROM transactions t WHERE t.localChange IS NULL OR t.localChange != 'delete' " +
-            "OR EXISTS (SELECT 1 FROM outbox o WHERE o.entityId = t.localId AND o.status = 'failed') " +
+            "OR EXISTS (SELECT 1 FROM outbox o WHERE o.entityId = t.localId AND o.status IN ('failed', 'conflict')) " +
             "ORDER BY t.time DESC LIMIT :limit",
     )
     abstract fun observeVisible(limit: Int): Flow<List<TransactionEntity>>
@@ -138,6 +142,13 @@ abstract class TransactionDao {
 
     @Query("DELETE FROM transactions WHERE syncStatus = 'synced' AND remoteId IN (:ids)")
     abstract suspend fun deleteSyncedByRemoteIds(ids: List<String>)
+
+    /** Transazioni già sul server con una modifica locale o in conflitto, nell'intervallo (per le sparite dal server). */
+    @Query(
+        "SELECT * FROM transactions WHERE remoteId IS NOT NULL AND (localChange IS NOT NULL OR syncStatus = 'conflict') " +
+            "AND time BETWEEN :from AND :to",
+    )
+    abstract suspend fun changedBetween(from: Long, to: Long): List<TransactionEntity>
 
     /** Inserisce una transazione creata sul telefono (o una riga già pronta, nei test). */
     @Insert(onConflict = OnConflictStrategy.ABORT)
@@ -177,21 +188,40 @@ abstract class TransactionDao {
     @Query("DELETE FROM outbox WHERE entityId = :localId")
     abstract suspend fun deleteOutboxOf(localId: String)
 
+    @Query("UPDATE outbox SET status = 'conflict' WHERE entityId = :localId")
+    protected abstract suspend fun markOutboxConflict(localId: String)
+
     /**
-     * Applica le transazioni scaricate dal server: nuove → inserite; già presenti e `synced` →
-     * aggiornate mantenendo localId e localUpdatedAt; presenti con modifiche locali non inviate → lasciate stare
-     * (i conflitti li gestisce la sync in scrittura, fase 2).
+     * Conflitto con il server: la transazione tiene la versione del telefono e la copia del server
+     * ([serverSnapshot]; null se il server l'ha cancellata), la sua riga di coda resta ferma (`conflict`).
+     */
+    @Transaction
+    open suspend fun markConflict(tx: TransactionEntity, serverSnapshot: String?) {
+        save(tx.copy(syncStatus = SyncStatus.CONFLICT, serverSnapshot = serverSnapshot, serverDeleted = serverSnapshot == null))
+        markOutboxConflict(tx.localId)
+    }
+
+    /**
+     * Applica le transazioni scaricate dal server (design §6.4), confrontandone l'impronta con `baseHash`:
+     * - nuove → inserite;
+     * - `synced` → prendono il server (mantenendo localId e localUpdatedAt) se `baseHash` è nullo o diverso;
+     * - con una modifica locale → lasciate stare se il server è quello di partenza (`baseHash`, o null: lo
+     *   controlla l'invio) o ha già la versione del telefono; altrimenti conflitto, anche con la coda `failed`;
+     * - in conflitto → si aggiorna solo la copia del server;
+     * - le altre (create in coda o ferme) → lasciate stare.
      *
      * Una spesa del server con id sconosciuto che coincide con una di [unsent] (spese locali mai
      * confermate dal server, di solito per un invio senza risposta) non si inserisce: quella riga
-     * locale prende i dati del server, resta `synced` con lo stesso localId e localUpdatedAt, ed esce dalla coda.
-     * Le coppie si fanno in ordine di `time` e poi di `localUpdatedAt`; ogni riga locale si usa una volta.
+     * locale prende i dati del server e la sua impronta, resta `synced` con lo stesso localId e localUpdatedAt,
+     * ed esce dalla coda. Le coppie si fanno in ordine di `time` e poi di `localUpdatedAt`; ogni riga
+     * locale si usa una volta.
      */
     @Transaction
     open suspend fun upsertFromServer(items: List<TransactionEntity>, unsent: List<TransactionEntity> = emptyList()) {
         val free = unsent.sortedWith(compareBy({ it.time }, { it.localUpdatedAt })).toMutableList()
         for (item in items.sortedBy { it.time }) {
             val existing = byRemoteId(requireNotNull(item.remoteId) { "Transazione dal server senza remoteId" })
+            val serverHash = item.contentHash()
             when {
                 existing == null -> {
                     val local = free.firstOrNull { it.matches(item) }
@@ -199,12 +229,20 @@ abstract class TransactionDao {
                         insertLocal(item)
                     } else {
                         free.remove(local)
-                        save(item.copy(localId = local.localId, localUpdatedAt = local.localUpdatedAt))
+                        save(item.copy(localId = local.localId, localUpdatedAt = local.localUpdatedAt, baseHash = serverHash))
                         deleteOutboxOf(local.localId)
                     }
                 }
-                existing.syncStatus == SyncStatus.SYNCED ->
-                    save(item.copy(localId = existing.localId, localUpdatedAt = existing.localUpdatedAt))
+                existing.syncStatus == SyncStatus.CONFLICT ->
+                    save(existing.copy(serverSnapshot = item.toServerDto().toSnapshot(), serverDeleted = false))
+                existing.localChange != null -> {
+                    val unchanged = existing.baseHash == null || serverHash == existing.baseHash
+                    val arrived = serverHash == existing.contentHash()
+                    if (!unchanged && !arrived) markConflict(existing, item.toServerDto().toSnapshot())
+                }
+                existing.syncStatus == SyncStatus.SYNCED -> if (existing.baseHash != serverHash) {
+                    save(item.copy(localId = existing.localId, localUpdatedAt = existing.localUpdatedAt, baseHash = serverHash))
+                }
                 else -> Unit
             }
         }

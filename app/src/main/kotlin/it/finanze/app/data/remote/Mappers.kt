@@ -138,6 +138,31 @@ fun TransactionEntity.toModifyDto(): TransactionModifyDto {
     )
 }
 
+/** Copia della versione del server da conservare in `serverSnapshot` durante un conflitto. */
+fun TransactionDto.toSnapshot(): String = Json.encodeToString(TransactionDto.serializer(), this)
+
+/**
+ * La riga scaricata dal server ([toEntity]) di nuovo come TransactionDto, per [toSnapshot].
+ * Manca solo `timeSequenceId`, che il telefono non usa.
+ */
+fun TransactionEntity.toServerDto(): TransactionDto = TransactionDto(
+    id = checkNotNull(remoteId) { "Spesa $localId senza id sul server" },
+    type = TxType.entries.first { it.code == type },
+    categoryId = categoryId,
+    time = time,
+    utcOffset = utcOffset,
+    sourceAccountId = sourceAccountId,
+    destinationAccountId = destinationAccountId,
+    sourceAmount = sourceAmount,
+    destinationAmount = destinationAmount,
+    hideAmount = hideAmount,
+    tagIds = tagIds.split(",").filter { it.isNotEmpty() },
+    comment = comment,
+    editable = editable,
+    pictures = picturesList(),
+    geoLocation = geoLocation(),
+)
+
 /** Foto della riga, come le ha date il server. */
 fun TransactionEntity.picturesList(): List<PictureInfoDto> =
     Json.decodeFromString(ListSerializer(PictureDto.serializer()), pictures)

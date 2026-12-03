@@ -2,6 +2,8 @@ package it.finanze.app.sync
 
 import androidx.room.withTransaction
 import it.finanze.app.data.local.FinanzeDatabase
+import it.finanze.app.data.local.LocalChange
+import it.finanze.app.data.local.TransactionEntity
 import it.finanze.app.data.remote.RemoteSource
 import it.finanze.app.data.remote.flatten
 import it.finanze.app.data.remote.toEntity
@@ -81,10 +83,26 @@ class PullSync(
             db.transactionDao().upsertFromServer(transactions, db.transactionDao().unsentWithoutRemote())
             val gone = db.transactionDao().syncedRemoteIdsBetween(start, end).filterNot { it in downloaded }
             gone.chunked(500).forEach { db.transactionDao().deleteSyncedByRemoteIds(it) }
+            removedOnServer(db.transactionDao().changedBetween(start, end).filterNot { it.remoteId in downloaded })
             db.metadataDao().put(KEY_LAST_PULL, now.toString())
             if (full) db.metadataDao().put(KEY_LAST_FULL, now.toString())
         }
         return SyncState.Done(now)
+    }
+
+    /**
+     * Transazioni con una modifica locale o in conflitto che il server non ha più: una cancellata anche qui
+     * si toglie con la sua coda (la cancellazione è fatta); le altre diventano conflitto "cancellata sul server".
+     */
+    private suspend fun removedOnServer(gone: List<TransactionEntity>) {
+        for (tx in gone) {
+            if (tx.localChange == LocalChange.DELETE) {
+                db.transactionDao().deleteByLocalId(tx.localId)
+                db.transactionDao().deleteOutboxOf(tx.localId)
+            } else {
+                db.transactionDao().markConflict(tx, serverSnapshot = null)
+            }
+        }
     }
 
     companion object {
