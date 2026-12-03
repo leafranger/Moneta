@@ -44,6 +44,9 @@ class FakeServer(var now: Long = 0) : RemoteSource, RemoteWriter {
     var onModify: suspend (TransactionModifyDto) -> Behaviour = { Behaviour.Ok }
     var onDelete: suspend (id: String) -> Behaviour = { Behaviour.Ok }
 
+    /** Se vero, la risposta di modify non ha le foto (come potrebbe fare modify.json v2.2.0); il server le tiene. */
+    var modifyResponseWithoutPictures = false
+
     /** Richieste di modifica ricevute, nell'ordine. */
     val modifyRequests = mutableListOf<TransactionModifyDto>()
 
@@ -124,7 +127,7 @@ class FakeServer(var now: Long = 0) : RemoteSource, RemoteWriter {
         if (updated.baseHash() == old.baseHash()) throw EzbException.Api(NOTHING_WILL_BE_UPDATED, "nulla da aggiornare", 400)
         replace(updated)
         if (behaviour == Behaviour.SaveThenTimeout) throw timeout()
-        updated
+        if (modifyResponseWithoutPictures) updated.copy(pictures = emptyList()) else updated
     }
 
     override suspend fun deleteTransaction(id: String): Unit = writing {

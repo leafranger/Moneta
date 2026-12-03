@@ -805,6 +805,26 @@ class PushSyncTest {
     }
 
     @Test
+    fun rispostaSenzaFotoNonFaConflittoAllaModificaDopo() = runBlocking {
+        server.modifyResponseWithoutPictures = true
+        val id = sincronizzata(suServer.copy(pictures = listOf(PictureDto("p1", "pictures/p1.jpg"))))
+        modifica(id, 900)
+        assertEquals(SyncState.Done(now), sync().push())
+        assertEquals(server.transactions.single().baseHash(), riga(id).baseHash)
+
+        // Seconda modifica prima di qualunque download
+        modifica(id, 700)
+        assertEquals(SyncState.Done(now), sync().push())
+
+        assertEquals(2, server.modifyCalls)
+        assertEquals(700L, server.transactions.single().sourceAmount)
+        assertEquals(listOf("p1"), server.transactions.single().pictures.map { it.pictureId })
+        assertEquals(SyncStatus.SYNCED, riga(id).syncStatus)
+        assertNull(riga(id).serverSnapshot)
+        assertNull(db.outboxDao().byEntity(id))
+    }
+
+    @Test
     fun modifyRifiutatoEFailed() = runBlocking {
         server.onModify = { Behaviour.Throw(EzbException.Api(200001, "categoria inesistente", 400)) }
         val id = sincronizzata()

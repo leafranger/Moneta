@@ -220,7 +220,7 @@ class PushSync(
             when {
                 server == null && deleting -> removeDeleted(sent, tx)
                 server == null -> conflict(sent, tx, null)
-                arrived && !deleting -> confirmModify(sent, tx, server.baseHash())
+                arrived && !deleting -> confirmModify(sent, tx)
                 !arrived && tx.baseHash != null && serverHash != tx.baseHash -> conflict(sent, tx, server)
                 else -> return sendChange(sent, tx, server, label, round)
             }
@@ -241,26 +241,20 @@ class PushSync(
         round: Round,
     ): Step {
         val deleting = sent.op == OutboxOp.DELETE_TRANSACTION
-        val modified = try {
-            if (deleting) {
-                write.deleteTransaction(server.id)
-                null
-            } else {
-                write.modifyTransaction(tx.toModifyDto())
-            }
+        try {
+            if (deleting) write.deleteTransaction(server.id) else write.modifyTransaction(tx.toModifyDto())
         } catch (e: EzbException) {
             val api = e as? EzbException.Api
             // Nulla da aggiornare: il server ha già questa versione. Già cancellata: la cancellazione è fatta.
             val done = api != null && (if (deleting) api.isNotFound else api.isNothingWillBeUpdated)
             if (!done) return outcome(sent, label, e, round)
-            if (deleting) null else server
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
             return interrupted(sent, e, mayHaveArrived = e is IOException)
         }
         try {
-            if (deleting) removeDeleted(sent, tx) else confirmModify(sent, tx, checkNotNull(modified).baseHash())
+            if (deleting) removeDeleted(sent, tx) else confirmModify(sent, tx)
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
@@ -324,13 +318,14 @@ class PushSync(
     }
 
     /**
-     * La modifica è sul server: la riga diventa `synced` con l'impronta [hash] e la riga di coda si toglie.
-     * Si tengono i dati locali, foto e posizione comprese, uguali a quelli inviati.
+     * La modifica è sul server: la riga diventa `synced` e la riga di coda si toglie.
+     * L'impronta è quella della riga inviata: il server salva esattamente quello che riceve (foto, posizione
+     * e tag compresi), mentre la risposta di modify.json potrebbe non avere le foto.
      */
-    private suspend fun confirmModify(row: OutboxEntity, tx: TransactionEntity, hash: String) = db.withTransaction {
+    private suspend fun confirmModify(row: OutboxEntity, tx: TransactionEntity) = db.withTransaction {
         db.transactionDao().save(
             tx.copy(
-                syncStatus = SyncStatus.SYNCED, baseHash = hash, localChange = null,
+                syncStatus = SyncStatus.SYNCED, baseHash = tx.contentHash(), localChange = null,
                 serverSnapshot = null, serverDeleted = false,
             ),
         )
