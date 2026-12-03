@@ -42,6 +42,14 @@ class UserPrefs(private val prefs: SharedPreferences) {
             _changes.value++
         }
 
+    /** Riga del fuso orario nei moduli (spec §6.5): spenta di serie. */
+    var showTimeZone: Boolean
+        get() = prefs.getBoolean(KEY_TIME_ZONE, false)
+        set(value) {
+            prefs.edit().putBoolean(KEY_TIME_ZONE, value).apply()
+            _changes.value++
+        }
+
     companion object {
         /** Massimo 300 s: vincolo della chiave Keystore (AUTH_VALIDITY_SECONDS = 300, spec §8.9). */
         val LOCK_OPTIONS = listOf(30, 60, 120, 300)
@@ -53,5 +61,6 @@ class UserPrefs(private val prefs: SharedPreferences) {
         private const val KEY_LOCK = "lock_timeout_seconds"
         private const val KEY_UNDO = "undo_seconds"
         private const val KEY_MOTION = "reduced_motion"
+        private const val KEY_TIME_ZONE = "show_time_zone"
     }
 }

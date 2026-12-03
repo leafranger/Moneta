@@ -5,7 +5,9 @@ import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import it.finanze.app.data.local.AccountEntity
 import it.finanze.app.data.local.CategoryEntity
+import it.finanze.app.data.local.EditResult
 import it.finanze.app.data.local.FinanzeDatabase
+import it.finanze.app.data.local.LocalChange
 import it.finanze.app.data.local.LocalWriter
 import it.finanze.app.data.local.MetaKeys
 import it.finanze.app.data.local.SyncStatus
@@ -65,10 +67,11 @@ class AmountViewModelTest {
     @After
     fun chiudi() = chiudiViewModelEDatabase(vms, db)
 
-    private fun vm(prefill: QuickEntry? = null, kind: TxKind = TxKind.EXPENSE): AmountViewModel {
+    private fun vm(prefill: QuickEntry? = null, kind: TxKind = TxKind.EXPENSE, editLocalId: String? = null): AmountViewModel {
         val writer = LocalWriter(db = { db }, clock = { adesso })
-        return AmountViewModel(db, writer, clock = { adesso }, zone = roma, prefill = prefill, initialKind = kind)
-            .also { vms += it }
+        return AmountViewModel(
+            db, writer, clock = { adesso }, zone = roma, prefill = prefill, initialKind = kind, editLocalId = editLocalId,
+        ).also { vms += it }
     }
 
     /** Due conti, categorie (padri con parentId "0" e figlie), il gruppo Luogo con due negozi. */
@@ -614,5 +617,264 @@ class AmountViewModelTest {
         // Il DatePicker dà la mezzanotte UTC del giorno scelto
         val giorno = LocalDate.of(2026, 7, 15).atStartOfDay(ZoneOffset.UTC).toInstant().toEpochMilli()
         assertEquals(ZonedDateTime.of(2026, 7, 15, 21, 0, 0, 0, roma).toEpochSecond(), epochAt(giorno, 21, 0, roma))
+    }
+
+    // --- Modifica di una transazione esistente ---
+
+    /** Riga già sul server: "Monster — per Nicola" alla Conad con amici, 2,50 € da Cash, 3 giorni fa alle 18. */
+    private suspend fun rigaDaModificare(tagIds: String = "amici,conad", utcOffset: Int = 60): TransactionEntity =
+        tx("m1", 3, 18, tagIds, importo = 250, cat = "spesa", conto = "c2", comment = "Monster — per Nicola")
+            .copy(remoteId = "r1", utcOffset = utcOffset)
+            .also { storico(it) }
+
+    @Test
+    fun modificaCaricaLaTransazione() = runTest {
+        semina()
+        storicoUscite()
+        val riga = rigaDaModificare()
+        val vm = vm(editLocalId = "m1")
+        val ui = vm.attendi { it.input.cents == 250L }
+        assertTrue(ui.editing)
+        assertEquals(TxKind.EXPENSE, ui.kind)
+        assertEquals("2,50", ui.input.text)
+        assertEquals("Monster", ui.item)
+        assertEquals("per Nicola", ui.note)
+        assertEquals("conad", ui.selectedPlaceId)
+        assertEquals("Conad", ui.placeName)
+        // Nessuna deduzione dallo storico: la Conad darebbe la stessa, il bar suggerito non viene scelto
+        assertEquals("spesa", ui.categoryId)
+        assertEquals("c2", ui.accountId)
+        assertEquals(riga.time, ui.time)
+        assertEquals(setOf("amici"), ui.selectedTags)
+        assertEquals(60, ui.utcOffset)
+        assertFalse(ui.hideAmount)
+        assertNull(ui.destinationInput)
+        assertTrue(ui.canSave)
+        assertFalse(ui.dirty)
+        // Una modifica rende il modulo "sporco"; tornando indietro non lo è più
+        vm.toggleTag("amici")
+        assertTrue(vm.attendi { it.dirty }.dirty)
+        vm.toggleTag("amici")
+        assertFalse(vm.attendi { !it.dirty }.dirty)
+    }
+
+    @Test
+    fun modificaConservaTagNonMostrati() = runTest {
+        semina()
+        db.tagDao().replaceAll(
+            tags = listOf(
+                TagEntity("bar", "Bar Centrale", "g1", false, 0),
+                TagEntity("conad", "Conad", "g1", false, 1),
+                TagEntity("amici", "Con amici", "g2", false, 2),
+                TagEntity("segreto", "Segreto", "g2", true, 3),
+                TagEntity("ignoto", "Di un gruppo sconosciuto", "g9", false, 4),
+            ),
+            groups = listOf(TagGroupEntity("g1", "Luogo", 0), TagGroupEntity("g2", "Con chi", 1)),
+        )
+        rigaDaModificare(tagIds = "amici,bar,conad,ignoto,segreto")
+        val vm = vm(editLocalId = "m1")
+        val ui = vm.attendi { it.input.cents == 250L }
+        // Il primo negozio è la riga Negozio; gli altri tag non mostrati restano
+        assertEquals("bar", ui.selectedPlaceId)
+        assertEquals(setOf("amici"), ui.selectedTags)
+        vm.setNote("con lo zaino")
+        vm.attendi { it.dirty }
+        assertEquals(EditResult.OK, vm.saveEdit())
+        val riga = db.transactionDao().byLocalId("m1")!!
+        assertEquals("amici,bar,conad,ignoto,segreto", riga.tagIds)
+        assertEquals("Monster — con lo zaino", riga.comment)
+    }
+
+    @Test
+    fun cambioTipoInModificaChiedeArrivo() = runTest {
+        semina()
+        rigaDaModificare()
+        val vm = vm(editLocalId = "m1")
+        vm.attendi { it.canSave }
+        vm.selectKind(TxKind.TRANSFER)
+        // Importo e conto restano; la categoria di uscita no; manca il conto di arrivo
+        val ui = vm.attendi { it.kind == TxKind.TRANSFER }
+        assertEquals(250L, ui.input.cents)
+        assertEquals("c2", ui.accountId)
+        assertNull(ui.categoryId)
+        assertNull(ui.destinationAccountId)
+        assertFalse(ui.canSave)
+        vm.setCategory("giro")
+        assertFalse(vm.attendi { it.categoryId == "giro" }.canSave)
+        assertNull(vm.saveEdit())
+        vm.setDestination("c1")
+        assertTrue(vm.attendi { it.canSave }.canSave)
+        assertEquals(EditResult.OK, vm.saveEdit())
+        val riga = db.transactionDao().byLocalId("m1")!!
+        assertEquals(4, riga.type)
+        assertEquals("giro", riga.categoryId)
+        assertEquals("c2", riga.sourceAccountId)
+        assertEquals("c1", riga.destinationAccountId)
+        assertEquals(250L, riga.destinationAmount)
+    }
+
+    @Test
+    fun importoDiArrivoTraValuteDiverse() = runTest {
+        semina()
+        db.accountDao().replaceAll(
+            listOf(
+                AccountEntity("c1", "0", "PostePay", 1, "EUR", 0, true, false, false, 0),
+                AccountEntity("c2", "0", "Cash", 1, "EUR", 0, true, false, false, 1),
+                AccountEntity("usd", "0", "Dollari", 1, "USD", 0, true, false, false, 2),
+            ),
+        )
+        rigaDaModificare()
+        val vm = vm(editLocalId = "m1")
+        vm.attendi { it.canSave }
+        vm.selectKind(TxKind.TRANSFER)
+        vm.setCategory("giro")
+        vm.setDestination("c1")
+        // Stessa valuta: niente importo di arrivo
+        assertNull(vm.attendi { it.canSave }.destinationInput)
+        assertFalse(vm.choices.value.destinationCurrencyDiffers)
+        vm.setDestination("usd")
+        val ui = vm.attendi { it.destinationAccountId == "usd" }
+        assertEquals("", ui.destinationInput?.text)
+        assertFalse(ui.canSave)
+        assertTrue(vm.choices.value.destinationCurrencyDiffers)
+        "2,7".forEach { vm.destinationKey(it) }
+        vm.destinationBackspace()
+        vm.destinationKey('9')
+        assertTrue(vm.attendi { it.canSave }.canSave)
+        assertEquals(EditResult.OK, vm.saveEdit())
+        val riga = db.transactionDao().byLocalId("m1")!!
+        assertEquals(250L, riga.sourceAmount)
+        assertEquals(290L, riga.destinationAmount)
+    }
+
+    @Test
+    fun limiteDieciTag() = runTest {
+        semina()
+        db.tagDao().replaceAll(
+            tags = listOf(TagEntity("conad", "Conad", "g1", false, 0)) +
+                (1..12).map { TagEntity("t$it", "Tag $it", "g2", false, it) },
+            groups = listOf(TagGroupEntity("g1", "Luogo", 0), TagGroupEntity("g2", "Con chi", 1)),
+        )
+        rigaDaModificare(tagIds = "conad")
+        val vm = vm(editLocalId = "m1")
+        vm.attendi { it.canSave }
+        // Il negozio conta: con 9 tag si arriva a 10
+        (1..9).forEach { vm.toggleTag("t$it") }
+        assertEquals(9, vm.attendi { it.selectedTags.size == 9 }.selectedTags.size)
+        vm.toggleTag("t10")
+        val ui = vm.attendi { it.tagLimitReached }
+        assertEquals(9, ui.selectedTags.size)
+        assertFalse("t10" in ui.selectedTags)
+        vm.toggleTag("t1")
+        val dopo = vm.attendi { !it.tagLimitReached }
+        assertEquals(8, dopo.selectedTags.size)
+    }
+
+    @Test
+    fun fusoConservatoSeLOraNonCambia() = runTest {
+        semina()
+        rigaDaModificare(utcOffset = 330)
+        val vm = vm(editLocalId = "m1")
+        assertEquals(330, vm.attendi { it.canSave }.utcOffset)
+        vm.backspace()
+        vm.key('9')
+        vm.attendi { it.input.cents == 259L }
+        assertEquals(EditResult.OK, vm.saveEdit())
+        assertEquals(330, db.transactionDao().byLocalId("m1")!!.utcOffset)
+    }
+
+    @Test
+    fun fusoDiRomaSegueLOra() = runTest {
+        semina()
+        rigaDaModificare(utcOffset = 60)
+        val vm = vm(editLocalId = "m1")
+        vm.attendi { it.canSave }
+        // In luglio Roma è a +2: il fuso della riga era quello di Roma, quindi segue l'ora
+        val luglio = ZonedDateTime.of(2026, 7, 15, 21, 0, 0, 0, roma).toEpochSecond()
+        vm.setTime(luglio)
+        assertEquals(120, vm.attendi { it.time == luglio }.utcOffset)
+        // Scelto a mano, resta
+        vm.setUtcOffset(-300)
+        assertEquals(-300, vm.attendi { it.utcOffset == -300 }.utcOffset)
+        assertEquals(EditResult.OK, vm.saveEdit())
+        assertEquals(-300, db.transactionDao().byLocalId("m1")!!.utcOffset)
+    }
+
+    @Test
+    fun fusoDiversoNonSegueLOra() = runTest {
+        semina()
+        rigaDaModificare(utcOffset = 330)
+        val vm = vm(editLocalId = "m1")
+        vm.attendi { it.canSave }
+        val luglio = ZonedDateTime.of(2026, 7, 15, 21, 0, 0, 0, roma).toEpochSecond()
+        vm.setTime(luglio)
+        assertEquals(330, vm.attendi { it.time == luglio }.utcOffset)
+    }
+
+    @Test
+    fun saveEditChiamaModify() = runTest {
+        semina()
+        rigaDaModificare()
+        val vm = vm(editLocalId = "m1")
+        vm.attendi { it.canSave }
+        vm.setHideAmount(true)
+        vm.setItem("Red Bull")
+        vm.attendi { it.item == "Red Bull" && it.hideAmount }
+        assertEquals(EditResult.OK, vm.saveEdit())
+        val riga = db.transactionDao().byLocalId("m1")!!
+        assertEquals(LocalChange.MODIFY, riga.localChange)
+        assertEquals(SyncStatus.PENDING, riga.syncStatus)
+        assertEquals("Red Bull — per Nicola", riga.comment)
+        assertTrue(riga.hideAmount)
+        assertEquals("spesa", riga.categoryId)
+        assertEquals("amici,conad", riga.tagIds)
+        // Un secondo Salva (doppio tocco) non parte
+        assertNull(vm.saveEdit())
+        // In creazione saveEdit non fa nulla
+        assertNull(vm().also { it.attendi { u -> u.accountId != null } }.saveEdit())
+    }
+
+    @Test
+    fun sezioniDeiTagPerGruppo() = runTest {
+        semina()
+        db.tagDao().replaceAll(
+            tags = listOf(
+                TagEntity("bar", "Bar Centrale", "g1", false, 0),
+                TagEntity("lavoro", "Lavoro", "tipo", false, 1),
+                TagEntity("casa", "Casa", "tipo", false, 2),
+                TagEntity("vecchio", "Vecchio", "tipo", true, 3),
+                TagEntity("natale", "Natale", "occ", false, 4),
+                TagEntity("nascosto", "Nascosto", "vuoto", true, 5),
+                TagEntity("libero", "Libero", "0", false, 6),
+            ),
+            groups = listOf(
+                TagGroupEntity("g1", "Luogo", 0),
+                TagGroupEntity("tipo", "Tipo", 1),
+                TagGroupEntity("occ", "Occasione", 2),
+                TagGroupEntity("vuoto", "Vuoto", 3),
+            ),
+        )
+        val vm = vm()
+        val scelte = withContext(Dispatchers.Default) {
+            withTimeoutOrNull(5_000) { vm.choices.first { it.tagSections.isNotEmpty() } }
+        }!!
+        assertEquals(listOf("tipo", "occ", "0"), scelte.tagSections.map { it.groupId })
+        assertEquals(listOf("Tipo", "Occasione", "Altri tag"), scelte.tagSections.map { it.name })
+        assertEquals(listOf("Lavoro", "Casa"), scelte.tagSections[0].tags.map { it.name })
+        assertEquals(listOf("natale"), scelte.tagSections[1].tags.map { it.id })
+        assertEquals(listOf("libero"), scelte.tagSections[2].tags.map { it.id })
+    }
+
+    @Test
+    fun tagSceltiSalvatiInCreazione() = runTest {
+        semina()
+        storicoUscite()
+        val vm = vm()
+        vm.attendi { it.places.isNotEmpty() }
+        vm.digita("3")
+        vm.toggleTag("amici")
+        vm.attendi { "amici" in it.selectedTags }
+        vm.save()!!
+        assertEquals("amici,bar", db.transactionDao().since(adesso).single().tagIds)
     }
 }
