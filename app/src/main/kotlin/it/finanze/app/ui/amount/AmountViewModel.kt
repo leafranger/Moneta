@@ -10,6 +10,7 @@ import it.finanze.app.data.local.CategoryEntity
 import it.finanze.app.data.local.EditResult
 import it.finanze.app.data.local.FinanzeDatabase
 import it.finanze.app.data.local.LocalWriter
+import it.finanze.app.data.remote.picturesList
 import it.finanze.app.data.local.MetaKeys
 import it.finanze.app.data.local.NewPlace
 import it.finanze.app.data.local.NewTransaction
@@ -61,7 +62,8 @@ data class PlaceChip(val id: String, val name: String, val icon: IconKey)
  * sezioni di [AmountChoices.tagSections]; [destinationInput] è l'importo di arrivo, solo per i
  * trasferimenti tra valute diverse; [utcOffset] il fuso in minuti che verrà salvato; [dirty] è vero se
  * qualcosa è cambiato rispetto all'apertura; [tagLimitReached] se l'ultimo tag non è entrato (massimo 10);
- * [notFound] se la transazione da modificare non c'è (o non si è potuta leggere): la pagina va chiusa.
+ * [notFound] se la transazione da modificare non c'è (o non si è potuta leggere): la pagina va chiusa;
+ * [pictureCount] le foto già sul server della transazione che si modifica (0 in creazione).
  */
 data class AmountUi(
     val kind: TxKind,
@@ -92,6 +94,7 @@ data class AmountUi(
     val dirty: Boolean,
     val tagLimitReached: Boolean,
     val notFound: Boolean = false,
+    val pictureCount: Int = 0,
 )
 
 /** Voce selezionabile nei Dettagli (un conto, un tag). */
@@ -177,6 +180,7 @@ private data class Scelte(
     val arrivo: AmountInput? = null,
     val fuso: Int? = null,
     val fusoAuto: Boolean = false,
+    val foto: Int = 0,
 )
 
 /** Dati letti una volta all'apertura. [storico] sono gli ultimi 90 giorni, dal più recente. */
@@ -398,6 +402,7 @@ private class Dati(
             arrivo = r.destinationAmount?.let(::inputDi),
             fuso = r.utcOffset,
             fusoAuto = r.utcOffset == offsetMinuti(FUSO_PREDEFINITO, r.time),
+            foto = r.picturesList().size,
         )
     }
 }
@@ -549,6 +554,7 @@ class AmountViewModel(
             utcOffset = if (editing && s.fuso == null) null else fusoDi(s, quando(s)),
             dirty = caricate.let { it != null && it.copy(limiteTag = false) != s.copy(limiteTag = false) },
             tagLimitReached = s.limiteTag,
+            pictureCount = s.foto,
         )
     }
 

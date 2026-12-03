@@ -75,6 +75,7 @@ import it.finanze.app.ui.components.AmountDisplay
 import it.finanze.app.ui.components.CategoryIcon
 import it.finanze.app.ui.components.Keypad
 import it.finanze.app.ui.components.MonetaChip
+import it.finanze.app.ui.components.PictureThumbs
 import it.finanze.app.ui.components.TxKind
 import it.finanze.app.ui.components.badge
 import it.finanze.app.ui.theme.MonetaColors
@@ -269,7 +270,9 @@ fun TransactionForm(
         if (FormRow.HIDE_AMOUNT in rows) {
             RigaInterruttore(Icons.Rounded.VisibilityOff, "Nascondi importo", ui.hideAmount, actions.onHideAmount)
         }
-        // FormRow.PICTURES: le foto in sola lettura arrivano con il Task 11
+        if (FormRow.PICTURES in rows && ui.pictureCount > 0) {
+            Gruppo("Foto") { PictureThumbs(ui.pictureCount) }
+        }
     }
 
     if (sceltaData) {

@@ -622,9 +622,9 @@ class AmountViewModelTest {
     // --- Modifica di una transazione esistente ---
 
     /** Riga già sul server: "Monster — per Nicola" alla Conad con amici, 2,50 € da Cash, 3 giorni fa alle 18. */
-    private suspend fun rigaDaModificare(tagIds: String = "amici,conad", utcOffset: Int = 60): TransactionEntity =
+    private suspend fun rigaDaModificare(tagIds: String = "amici,conad", utcOffset: Int = 60, pictures: String = "[]"): TransactionEntity =
         tx("m1", 3, 18, tagIds, importo = 250, cat = "spesa", conto = "c2", comment = "Monster — per Nicola")
-            .copy(remoteId = "r1", utcOffset = utcOffset)
+            .copy(remoteId = "r1", utcOffset = utcOffset, pictures = pictures)
             .also { storico(it) }
 
     @Test
@@ -656,6 +656,21 @@ class AmountViewModelTest {
         assertTrue(vm.attendi { it.dirty }.dirty)
         vm.toggleTag("amici")
         assertFalse(vm.attendi { !it.dirty }.dirty)
+    }
+
+    @Test
+    fun modificaContaLeFoto() = runTest {
+        semina()
+        storicoUscite()
+        rigaDaModificare(pictures = "[{\"pictureId\":\"p1\"},{\"pictureId\":\"p2\"}]")
+        val vm = vm(editLocalId = "m1")
+        assertEquals(2, vm.attendi { it.editing && it.input.cents == 250L }.pictureCount)
+    }
+
+    @Test
+    fun creazioneSenzaFoto() = runTest {
+        semina()
+        assertEquals(0, vm().attendi { true }.pictureCount)
     }
 
     @Test

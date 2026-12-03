@@ -24,6 +24,7 @@ import androidx.compose.material.icons.rounded.Category
 import androidx.compose.material.icons.rounded.CreditCard
 import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material.icons.rounded.Edit
+import androidx.compose.material.icons.rounded.Image
 import androidx.compose.material.icons.rounded.Inbox
 import androidx.compose.material.icons.rounded.Schedule
 import androidx.compose.material.icons.rounded.Search
@@ -69,6 +70,7 @@ import it.finanze.app.ui.components.CategoryIcon
 import it.finanze.app.ui.components.EmptyState
 import it.finanze.app.ui.components.MonetaChip
 import it.finanze.app.ui.components.MonetaTopBar
+import it.finanze.app.ui.components.PictureThumbs
 import it.finanze.app.ui.components.TopBarNav
 import it.finanze.app.ui.components.TxKind
 import it.finanze.app.ui.components.vector
@@ -360,7 +362,9 @@ private fun DetailSheet(
                 }
             }
             d.note?.let { InfoRow(Icons.AutoMirrored.Rounded.Notes, "Nota") { Text(it) } }
-            // Le foto le mostra il Task 11
+            if (d.pictures.isNotEmpty()) {
+                InfoRow(Icons.Rounded.Image, "Foto") { PictureThumbs(d.pictures.size) }
+            }
 
             // Azioni dello stato: riprovare, annullare, inviare comunque, risolvere
             Column(Modifier.padding(top = 12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
