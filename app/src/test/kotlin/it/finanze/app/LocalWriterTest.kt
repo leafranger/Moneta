@@ -78,6 +78,21 @@ class LocalWriterTest {
     }
 
     @Test
+    fun salvaImportoNascostoEArrivo() = runBlocking {
+        writer.save(spesa.copy(type = 4, hideAmount = true, destinationAmountCents = 1400))
+        val riga = db.transactionDao().observeRecent(10).first().single()
+        assertTrue(riga.hideAmount)
+        assertEquals(1250L, riga.sourceAmount)
+        assertEquals(1400L, riga.destinationAmount)
+    }
+
+    @Test
+    fun uscitaIgnoraLArrivo() = runBlocking {
+        writer.save(spesa.copy(destinationAmountCents = 1400))
+        assertNull(db.transactionDao().observeRecent(10).first().single().destinationAmount)
+    }
+
+    @Test
     fun annullaCancella() = runBlocking {
         writer.save(spesa)
         assertTrue(writer.undo("L1"))

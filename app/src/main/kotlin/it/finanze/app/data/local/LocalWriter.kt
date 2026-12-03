@@ -24,6 +24,9 @@ data class NewTransaction(
     val utcOffsetMinutes: Int,
     /** Negozio nuovo da creare sul server insieme alla spesa. */
     val newPlace: NewPlace? = null,
+    val hideAmount: Boolean = false,
+    /** Importo di arrivo di un trasferimento tra valute diverse; null = uguale a [amountCents]. */
+    val destinationAmountCents: Long? = null,
 )
 
 /**
@@ -100,8 +103,8 @@ class LocalWriter(
                     sourceAccountId = tx.sourceAccountId,
                     destinationAccountId = if (hasDestination) tx.destinationAccountId else null,
                     sourceAmount = tx.amountCents,
-                    destinationAmount = if (hasDestination) tx.amountCents else null,
-                    hideAmount = false,
+                    destinationAmount = if (hasDestination) tx.destinationAmountCents ?: tx.amountCents else null,
+                    hideAmount = tx.hideAmount,
                     tagIds = tagIds.sorted().joinToString(","),
                     comment = tx.comment,
                     syncStatus = SyncStatus.PENDING,

@@ -60,7 +60,8 @@ data class PlaceChip(val id: String, val name: String, val icon: IconKey)
  * Modulo ([editing] = modifica di una transazione esistente): [selectedTags] sono i tag scelti fra le
  * sezioni di [AmountChoices.tagSections]; [destinationInput] è l'importo di arrivo, solo per i
  * trasferimenti tra valute diverse; [utcOffset] il fuso in minuti che verrà salvato; [dirty] è vero se
- * qualcosa è cambiato rispetto all'apertura; [tagLimitReached] se l'ultimo tag non è entrato (massimo 10).
+ * qualcosa è cambiato rispetto all'apertura; [tagLimitReached] se l'ultimo tag non è entrato (massimo 10);
+ * [notFound] se la transazione da modificare non c'è (o non si è potuta leggere): la pagina va chiusa.
  */
 data class AmountUi(
     val kind: TxKind,
@@ -90,6 +91,7 @@ data class AmountUi(
     val utcOffset: Int?,
     val dirty: Boolean,
     val tagLimitReached: Boolean,
+    val notFound: Boolean = false,
 )
 
 /** Voce selezionabile nei Dettagli (un conto, un tag). */
@@ -430,7 +432,10 @@ class AmountViewModel(
     /** Ora dei suggerimenti, per l'etichetta "suggeriti per le 9:41". */
     val suggestedAt: String = ORA_MINUTI.format(Instant.ofEpochSecond(apertura).atZone(zone))
 
-    val ui: StateFlow<AmountUi> = combine(dati, scelte, ::risolvi)
+    /** In modifica: la riga da modificare non c'è o non si è potuta leggere. */
+    private val nonTrovata = MutableStateFlow(false)
+
+    val ui: StateFlow<AmountUi> = combine(dati, scelte, nonTrovata) { d, s, n -> risolvi(d, s).copy(notFound = n) }
         .stateIn(viewModelScope, SharingStarted.Eagerly, risolvi(null, scelte.value))
 
     val choices: StateFlow<AmountChoices> = combine(dati, scelte) { d, s ->
@@ -452,6 +457,7 @@ class AmountViewModel(
                 throw e
             } catch (e: Exception) {
                 // Database chiuso dal blocco mentre la pagina si apriva: niente dati, niente salvataggio
+                if (editing) nonTrovata.value = true
             }
         }
     }
@@ -460,6 +466,11 @@ class AmountViewModel(
         val dalle = apertura - Places.GIORNI_FINESTRA * 86_400L
         val gruppi = db.tagDao().observeGroups().first()
         val riga = editLocalId?.let { db.transactionDao().byLocalId(it) }
+        // Senza la riga non si applicano i valori della creazione: la pagina si chiude
+        if (editLocalId != null && riga == null) {
+            nonTrovata.value = true
+            return
+        }
         val d = Dati(
             conti = db.accountDao().observeAll().first(),
             categorie = db.categoryDao().observeAll().first(),
@@ -719,6 +730,8 @@ class AmountViewModel(
                 time = quando,
                 utcOffsetMinutes = fusoDi(s, quando),
                 newPlace = nuovoNegozio,
+                hideAmount = s.nascondi,
+                destinationAmountCents = ui.destinationInput?.cents.takeIf { s.kind == TxKind.TRANSFER },
             ),
         )
         if (localId == null) salvato = false

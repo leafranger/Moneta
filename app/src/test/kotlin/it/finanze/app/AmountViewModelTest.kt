@@ -877,4 +877,61 @@ class AmountViewModelTest {
         vm.save()!!
         assertEquals("amici,bar", db.transactionDao().since(adesso).single().tagIds)
     }
+
+    @Test
+    fun creazioneConImportoNascosto() = runTest {
+        semina()
+        storicoUscite()
+        val vm = vm()
+        vm.attendi { it.places.isNotEmpty() }
+        vm.digita("3")
+        vm.setHideAmount(true)
+        vm.attendi { it.hideAmount && it.canSave }
+        vm.save()!!
+        assertTrue(db.transactionDao().since(adesso).single().hideAmount)
+    }
+
+    @Test
+    fun creazioneTrasferimentoTraValute() = runTest {
+        semina()
+        db.accountDao().replaceAll(
+            listOf(
+                AccountEntity("c1", "0", "PostePay", 1, "EUR", 0, true, false, false, 0),
+                AccountEntity("usd", "0", "Dollari", 1, "USD", 0, true, false, false, 1),
+            ),
+        )
+        db.metadataDao().put(MetaKeys.DEFAULT_ACCOUNT, "c1")
+        val vm = vm(kind = TxKind.TRANSFER)
+        vm.attendi { it.accountId != null }
+        vm.digita("50")
+        vm.setCategory("giro")
+        vm.setDestination("usd")
+        assertFalse(vm.attendi { it.destinationInput != null }.canSave)
+        "54".forEach { vm.destinationKey(it) }
+        assertTrue(vm.attendi { it.canSave }.canSave)
+        vm.save()!!
+        val riga = db.transactionDao().since(adesso).single()
+        assertEquals(5000L, riga.sourceAmount)
+        assertEquals(5400L, riga.destinationAmount)
+        assertEquals("usd", riga.destinationAccountId)
+    }
+
+    @Test
+    fun modificaDiUnaRigaCheNonCe() = runTest {
+        semina()
+        storicoUscite()
+        val vm = vm(editLocalId = "manca")
+        val ui = vm.attendi { it.notFound }
+        assertTrue(ui.editing)
+        // Nessun valore della creazione: niente negozio suggerito, niente conto predefinito
+        assertNull(ui.selectedPlaceId)
+        assertNull(ui.accountId)
+        assertFalse(ui.canSave)
+        vm.digita("3")
+        assertNull(vm.saveEdit())
+        // In creazione e in una modifica trovata notFound è falso
+        assertFalse(vm().attendi { it.places.isNotEmpty() }.notFound)
+        rigaDaModificare()
+        assertFalse(vm(editLocalId = "m1").attendi { it.canSave }.notFound)
+    }
 }
