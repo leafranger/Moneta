@@ -13,6 +13,7 @@ import it.finanze.app.data.local.FinanzeDatabase
 import it.finanze.app.data.local.LocalChange
 import it.finanze.app.data.local.LocalWriter
 import it.finanze.app.data.local.OutboxEntity
+import it.finanze.app.data.local.OutboxOp
 import it.finanze.app.data.local.OutboxStatus
 import it.finanze.app.data.local.TagEntity
 import it.finanze.app.data.local.TagGroupEntity
@@ -30,10 +31,11 @@ import it.finanze.app.domain.categoryNodes
 import it.finanze.app.domain.filterRows
 import it.finanze.app.domain.groupByDay
 import it.finanze.app.domain.rowStatusOf
+import it.finanze.app.ui.amount.whenText
 import it.finanze.app.ui.components.TxKind
+import it.finanze.app.ui.edit.editResultMessage
 import it.finanze.app.ui.formatCents
 import it.finanze.app.ui.formatHour
-import it.finanze.app.ui.formatTime
 import it.finanze.app.ui.theme.colors
 import it.finanze.ezb.dto.PictureInfoDto
 import it.finanze.ezb.dto.TxType
@@ -41,6 +43,7 @@ import java.time.ZoneId
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.map
@@ -148,13 +151,16 @@ internal fun buildTxRow(
     )
 }
 
-/** Dettaglio di [t]; la riga non ha motivo d'errore né stato d'invio (li aggiunge il ViewModel dalla coda). */
-internal fun buildTxDetail(t: TransactionEntity, refs: DetailRefs): TxDetail {
+/**
+ * Dettaglio di [t]; la riga non ha motivo d'errore né stato d'invio (li aggiunge il ViewModel dalla coda).
+ * La data è relativa a [now] (secondi epoch) nel fuso [zone]: "Oggi, 09:30", "Ieri, 20:14", "15 lug, 21:00".
+ */
+internal fun buildTxDetail(t: TransactionEntity, refs: DetailRefs, now: Long, zone: ZoneId): TxDetail {
     val rif = Riferimenti(refs)
-    return buildTxDetail(t, rif, buildTxRow(t, rif.nomiCategoria, rif.conti, rif.nomiTag, rif.luoghi, nodi = rif.nodi))
+    return buildTxDetail(t, rif, buildTxRow(t, rif.nomiCategoria, rif.conti, rif.nomiTag, rif.luoghi, nodi = rif.nodi), now, zone)
 }
 
-internal fun buildTxDetail(t: TransactionEntity, rif: Riferimenti, row: TxRow): TxDetail {
+internal fun buildTxDetail(t: TransactionEntity, rif: Riferimenti, row: TxRow, now: Long, zone: ZoneId): TxDetail {
     val trasferimento = t.type == TxType.TRANSFER.code
     val categoria = rif.categorie[t.categoryId]?.takeUnless { trasferimento }
     val padre = categoria?.takeIf { it.parentId != "0" }?.let { rif.categorie[it.parentId] }
@@ -168,7 +174,7 @@ internal fun buildTxDetail(t: TransactionEntity, rif: Riferimenti, row: TxRow): 
         destinationAmountText = t.destinationAmount
             ?.takeIf { trasferimento && it != t.sourceAmount }
             ?.let { formatCents(it) },
-        whenText = formatTime(t.time, t.utcOffset),
+        whenText = whenText(t.time, now, zone),
         tags = t.tagIds.split(',').filter { it.isNotEmpty() && it != luogo }.mapNotNull { rif.nomiTag[it] },
         note = Items.noteOf(t.comment),
         pictures = t.picturesList(),
@@ -177,7 +183,8 @@ internal fun buildTxDetail(t: TransactionEntity, rif: Riferimenti, row: TxRow): 
 
 /**
  * Elenco Movimenti: ultime $RECENTI transazioni del database locale, per giorno, con filtro per tipo e ricerca.
- * [clock] in millisecondi epoch; i giorni sono quelli di [zone].
+ * [clock] in millisecondi epoch; i giorni sono quelli di [zone]. [onQueued] chiede un invio; [onReverted], dopo
+ * "Annulla la modifica" o "Annulla l'eliminazione", un download subito (senza attendere che i dati invecchino).
  */
 class TransactionsViewModel(
     private val db: FinanzeDatabase,
@@ -185,9 +192,19 @@ class TransactionsViewModel(
     private val clock: () -> Long,
     private val zone: ZoneId = ZoneId.of("Europe/Rome"),
     private val onQueued: () -> Unit = {},
+    private val onReverted: () -> Unit = {},
 ) : ViewModel() {
 
     private val filter = MutableStateFlow(TxFilter.ALL)
+    private val messaggio = MutableStateFlow<String?>(null)
+
+    /** Messaggio breve da mostrare (es. eliminazione non riuscita); null se non c'è. */
+    val message: StateFlow<String?> = messaggio.asStateFlow()
+
+    /** Il messaggio è stato mostrato. */
+    fun messageShown() {
+        messaggio.value = null
+    }
     private val query = MutableStateFlow("")
     private val adesso = MutableStateFlow(clock())
 
@@ -209,7 +226,8 @@ class TransactionsViewModel(
             t, rif.nomiCategoria, rif.conti, rif.nomiTag, rif.luoghi,
             error = out?.lastError?.takeIf { fermo },
             sending = out?.status == OutboxStatus.PROCESSING,
-            maybeOnServer = out?.ambiguousSince != null,
+            // Solo una creazione può essere già sul server senza saperlo: modifiche ed eliminazioni rileggono prima
+            maybeOnServer = out?.op == OutboxOp.CREATE_TRANSACTION && out.ambiguousSince != null,
             nodi = rif.nodi,
         )
     }
@@ -247,9 +265,9 @@ class TransactionsViewModel(
      * lo tiene con remember(localId): ogni chiamata apre un nuovo flusso.
      */
     fun detail(localId: String): StateFlow<TxDetail?> =
-        combine(db.transactionDao().observeVisible(RECENTI), riferimenti, code) { txs, rif, coda ->
+        combine(db.transactionDao().observeVisible(RECENTI), riferimenti, code, adesso) { txs, rif, coda, ora ->
             txs.firstOrNull { it.localId == localId }
-                ?.let { t -> buildTxDetail(t, rif, rigaDi(t, rif, coda[t.localId])) }
+                ?.let { t -> buildTxDetail(t, rif, rigaDi(t, rif, coda[t.localId]), ora / 1000, zone) }
         }.catch {
             // Database chiuso dal blocco mentre la schermata se ne va
             emit(null)
@@ -257,15 +275,23 @@ class TransactionsViewModel(
 
     /**
      * Elimina la transazione: una mai arrivata sul server sparisce, una sincronizzata resta nascosta
-     * in coda finché il server non conferma. Poi chiede l'invio.
+     * in coda finché il server non conferma. Poi chiede l'invio; se non si può, lo dice in [message].
      */
     fun delete(localId: String) {
-        viewModelScope.launch { if (writer.delete(localId) == EditResult.OK) onQueued() }
+        viewModelScope.launch {
+            val esito = writer.delete(localId)
+            if (esito == EditResult.OK) onQueued() else messaggio.value = editResultMessage(esito)
+        }
     }
 
-    /** "Annulla la modifica" / "Annulla l'eliminazione": torna la versione del server. */
+    /**
+     * "Annulla la modifica" / "Annulla l'eliminazione": toglie la modifica locale e chiede subito un download,
+     * che riporta la versione del server. Se non si può (es. in invio adesso), lo dice in [message].
+     */
     fun revert(localId: String) {
-        viewModelScope.launch { if (writer.revertChange(localId)) onQueued() }
+        viewModelScope.launch {
+            if (writer.revertChange(localId)) onReverted() else messaggio.value = NIENTE_DA_ANNULLARE
+        }
     }
 
     /** Rimette in coda una spesa in errore e chiede subito un invio. */
@@ -286,8 +312,11 @@ class TransactionsViewModel(
             clock: () -> Long = { System.currentTimeMillis() },
             zone: ZoneId = ZoneId.of("Europe/Rome"),
             onQueued: () -> Unit = {},
+            onReverted: () -> Unit = {},
         ): ViewModelProvider.Factory = viewModelFactory {
-            initializer { TransactionsViewModel(db, writer, clock, zone, onQueued) }
+            initializer { TransactionsViewModel(db, writer, clock, zone, onQueued, onReverted) }
         }
+
+        private const val NIENTE_DA_ANNULLARE = "Non c'è niente da annullare adesso: riprova tra poco"
     }
 }

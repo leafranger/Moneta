@@ -83,6 +83,8 @@ class MigrationTest {
             execSQL(
                 "INSERT INTO transactions VALUES ('L2', '77', 3, '11', 1796047500, 60, '21', NULL, 120, NULL, 0, '1,2', 'caffè', 'synced', 'h', 50)",
             )
+            execSQL("INSERT INTO metadata VALUES ('last_full_pull', '1796000000')")
+            execSQL("INSERT INTO metadata VALUES ('last_pull', '1796040000')")
             close()
         }
 
@@ -101,6 +103,12 @@ class MigrationTest {
             assertTrue(c.isNull(6))
             assertTrue(c.isNull(7))
             assertEquals(0, c.getInt(8))
+        }
+        // Il primo giro dopo l'aggiornamento scarica tutto: foto, posizione ed editable anche per le righe vecchie
+        db.query("SELECT key FROM metadata ORDER BY key").use { c ->
+            assertEquals(1, c.count)
+            assertTrue(c.moveToFirst())
+            assertEquals("last_pull", c.getString(0))
         }
         db.close()
     }

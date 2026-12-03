@@ -281,7 +281,12 @@ private fun Shell(
                             snackbar = conferma,
                         )
                         Tab.TRANSACTIONS -> TransactionsScreen(
-                            viewModel(factory = TransactionsViewModel.factory(db, container.writer, onQueued = container::requestSync)),
+                            viewModel(
+                                factory = TransactionsViewModel.factory(
+                                    db, container.writer, onQueued = container::requestSync,
+                                    onReverted = { container.requestSync(force = true) },
+                                ),
+                            ),
                             onOpenMenu = apriMenu,
                             onEdit = { overlay = Overlay.Edit(it) },
                             onResolve = { overlay = Overlay.Conflict(it) },

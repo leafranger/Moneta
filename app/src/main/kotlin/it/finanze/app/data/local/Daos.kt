@@ -209,6 +209,7 @@ abstract class TransactionDao {
      * Applica le transazioni scaricate dal server (design §6.4), confrontandone l'impronta con `baseHash`:
      * - nuove → inserite;
      * - `synced` → prendono il server (mantenendo localId e localUpdatedAt) se `baseHash` è nullo o diverso;
+     *   con la stessa impronta si aggiornano solo `editable` e i dati delle foto;
      * - con una modifica locale → lasciate stare se il server è quello di partenza (`baseHash`, o null: lo
      *   controlla l'invio) o ha già la versione del telefono; altrimenti conflitto, anche con la coda `failed`;
      * - in conflitto → si aggiorna solo la copia del server;
@@ -244,8 +245,13 @@ abstract class TransactionDao {
                     val arrived = serverHash == existing.contentHash()
                     if (!unchanged && !arrived) markConflict(existing, item.toServerDto().toSnapshot())
                 }
-                existing.syncStatus == SyncStatus.SYNCED -> if (existing.baseHash != serverHash) {
-                    save(item.copy(localId = existing.localId, localUpdatedAt = existing.localUpdatedAt, baseHash = serverHash))
+                existing.syncStatus == SyncStatus.SYNCED -> when {
+                    existing.baseHash != serverHash ->
+                        save(item.copy(localId = existing.localId, localUpdatedAt = existing.localUpdatedAt, baseHash = serverHash))
+                    // Stessa impronta: `editable` e i dati delle foto (es. l'indirizzo) possono essere cambiati lo stesso
+                    existing.editable != item.editable || existing.pictures != item.pictures ->
+                        save(existing.copy(editable = item.editable, pictures = item.pictures))
+                    else -> Unit
                 }
                 else -> Unit
             }

@@ -44,6 +44,7 @@ class TransactionsViewModelTest {
     private lateinit var db: FinanzeDatabase
     private lateinit var vm: TransactionsViewModel
     private var richieste = 0
+    private var scaricamenti = 0
 
     @Before
     fun apri() {
@@ -51,11 +52,14 @@ class TransactionsViewModelTest {
         db = FinanzeDatabase.create(ApplicationProvider.getApplicationContext<Context>(), passphrase = null)
         db.openHelper.writableDatabase
         val writer = LocalWriter(db = { db }, clock = { 777 })
-        vm = TransactionsViewModel(db, writer, clock = { 1_000_000L }, onQueued = { richieste++ })
+        vm = TransactionsViewModel(db, writer, clock = { 1_000_000L }, onQueued = { richieste++ }, onReverted = { scaricamenti++ })
     }
 
+    /** ViewModel in più creati dai test, chiusi con [vm]. */
+    private val altri = mutableListOf<TransactionsViewModel>()
+
     @After
-    fun chiudi() = chiudiViewModelEDatabase(listOf(vm), db)
+    fun chiudi() = chiudiViewModelEDatabase(listOf(vm) + altri, db)
 
     private suspend fun righe(cond: (List<TxRow>) -> Boolean): List<TxRow> =
         withContext(Dispatchers.Default) {
@@ -182,7 +186,9 @@ class TransactionsViewModelTest {
         vm.revert("a")
         righe { r -> r.singleOrNull()?.pendingChange == null && r.isNotEmpty() }
         assertNull(db.outboxDao().byEntity("a"))
-        assertEquals(1, richieste)
+        // Nessun invio da fare: un download riporta la versione del server
+        withContext(Dispatchers.Default) { withTimeout(5_000) { while (scaricamenti == 0) kotlinx.coroutines.delay(10) } }
+        assertEquals(0, richieste)
     }
 
     @Test
@@ -192,5 +198,98 @@ class TransactionsViewModelTest {
         vm.delete("a")
         righe { it.isEmpty() }
         assertNull(db.outboxDao().byEntity("a"))
+    }
+
+    @Test
+    fun modificaInCodaResteModificabile() = runBlocking {
+        // Una modifica non ha mai un esito sconosciuto: la rilettura prima dell'invio la rende ripetibile
+        db.withTransaction {
+            db.transactionDao().insertLocal(
+                tx("a", 1, 9).copy(remoteId = "77", localChange = LocalChange.MODIFY, syncStatus = SyncStatus.PENDING),
+            )
+            db.outboxDao().insert(
+                it.finanze.app.data.local.OutboxEntity(
+                    op = OutboxOp.MODIFY_TRANSACTION, entityId = "a", status = OutboxStatus.PENDING,
+                    ambiguousSince = 5, createdAt = 1, updatedAt = 1,
+                ),
+            )
+            // Una creazione con esito sconosciuto: quando si vede, la coda è stata letta
+            db.transactionDao().insertLocal(tx("b", 2, 9).copy(syncStatus = SyncStatus.PENDING))
+            db.outboxDao().insert(
+                it.finanze.app.data.local.OutboxEntity(
+                    op = OutboxOp.CREATE_TRANSACTION, entityId = "b", status = OutboxStatus.PENDING,
+                    ambiguousSince = 5, createdAt = 1, updatedAt = 1,
+                ),
+            )
+        }
+        val riga = righe { r -> r.any { it.tx.localId == "b" && it.maybeOnServer } }.single { it.tx.localId == "a" }
+        assertFalse(riga.maybeOnServer)
+        assertTrue(riga.canEdit)
+    }
+
+    @Test
+    fun dettaglioConDateRelative() = runBlocking {
+        val writer = LocalWriter(db = { db }, clock = { 777 })
+        val vmOggi = TransactionsViewModel(db, writer, clock = { ADESSO * 1000 }).also { altri += it }
+        db.transactionDao().insertLocal(tx("a", 0, 9))
+        db.transactionDao().insertLocal(tx("b", 1, 20))
+        db.transactionDao().insertLocal(tx("c", 30, 21))
+        db.transactionDao().insertLocal(tx("d", 400, 8))
+        suspend fun quando(id: String) =
+            withContext(Dispatchers.Default) { withTimeout(5_000) { vmOggi.detail(id).first { it != null } } }!!.whenText
+        assertEquals("Oggi, 09:00", quando("a"))
+        assertEquals("Ieri, 20:00", quando("b"))
+        assertEquals("1 nov, 21:00", quando("c"))
+        assertEquals("27 ott 2025, 08:00", quando("d"))
+    }
+
+    @Test
+    fun annullaLaModificaChiedeUnDownloadSubito() = runBlocking {
+        db.withTransaction {
+            db.transactionDao().insertLocal(
+                tx("a", 1, 9).copy(remoteId = "77", localChange = LocalChange.MODIFY, syncStatus = SyncStatus.PENDING, baseHash = "h"),
+            )
+            db.outboxDao().insert(
+                it.finanze.app.data.local.OutboxEntity(
+                    op = OutboxOp.MODIFY_TRANSACTION, entityId = "a", status = OutboxStatus.PENDING, createdAt = 1, updatedAt = 1,
+                ),
+            )
+        }
+        righe { r -> r.singleOrNull()?.pendingChange == LocalChange.MODIFY }
+        vm.revert("a")
+        righe { r -> r.singleOrNull()?.pendingChange == null && r.isNotEmpty() }
+        assertNull(db.outboxDao().byEntity("a"))
+        // Il download forzato riporta subito la versione del server
+        withContext(Dispatchers.Default) { withTimeout(5_000) { while (scaricamenti == 0) kotlinx.coroutines.delay(10) } }
+        assertEquals(1, scaricamenti)
+    }
+
+    @Test
+    fun eliminazioneRifiutataMostraUnMessaggio() = runBlocking {
+        db.withTransaction {
+            db.transactionDao().insertLocal(tx("a", 1, 9).copy(remoteId = "77", syncStatus = SyncStatus.CONFLICT, localChange = LocalChange.MODIFY))
+            db.outboxDao().insert(
+                it.finanze.app.data.local.OutboxEntity(
+                    op = OutboxOp.MODIFY_TRANSACTION, entityId = "a", status = OutboxStatus.CONFLICT, createdAt = 1, updatedAt = 1,
+                ),
+            )
+        }
+        righe { it.isNotEmpty() }
+        vm.delete("a")
+        val testo = withContext(Dispatchers.Default) { withTimeout(5_000) { vm.message.first { it != null } } }
+        assertEquals("In conflitto con il server: prima va risolto", testo)
+        assertEquals(0, richieste)
+        vm.messageShown()
+        assertNull(vm.message.value)
+    }
+
+    @Test
+    fun annullaSenzaModificaMostraUnMessaggio() = runBlocking {
+        db.transactionDao().insertLocal(tx("a", 1, 9).copy(remoteId = "77"))
+        righe { it.isNotEmpty() }
+        vm.revert("a")
+        val testo = withContext(Dispatchers.Default) { withTimeout(5_000) { vm.message.first { it != null } } }
+        assertEquals("Non c'è niente da annullare adesso: riprova tra poco", testo)
+        assertEquals(0, scaricamenti)
     }
 }

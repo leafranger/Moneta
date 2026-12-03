@@ -252,7 +252,9 @@ class LocalWriter(
 
     /**
      * Conflitto, "Tieni la mia": la versione del telefono vince. Col server che ha ancora la transazione
-     * l'impronta di base diventa la sua e la modifica (o cancellazione) riparte; se il server l'ha
+     * l'impronta di base diventa la sua e la modifica (o cancellazione) riparte, con foto, posizione ed
+     * `editable` presi dal server (il telefono non li cambia: rimandare i suoi staccherebbe le foto o
+     * azzererebbe la posizione aggiunte nella web UI); se il server l'ha
      * cancellata ("Ripristina dal telefono") la riga si ricrea con una nuova create, oppure, se la
      * modifica locale era una cancellazione, sparisce. False se non è in conflitto o è in invio.
      */
@@ -264,11 +266,14 @@ class LocalWriter(
             val now = clock()
             when {
                 server != null -> {
-                    db.outboxDao().update(requeued(out, now))
+                    db.outboxDao().update(requeued(out, now).copy(ambiguousSince = null))
+                    val dalServer = row.applyServer(server)
                     db.transactionDao().save(
                         row.copy(
                             baseHash = server.baseHash(), syncStatus = SyncStatus.PENDING,
                             serverSnapshot = null, localUpdatedAt = now,
+                            pictures = dalServer.pictures, geoLatitude = dalServer.geoLatitude,
+                            geoLongitude = dalServer.geoLongitude, editable = dalServer.editable,
                         ),
                     )
                 }

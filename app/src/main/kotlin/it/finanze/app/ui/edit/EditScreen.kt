@@ -173,7 +173,7 @@ fun EditScreen(
         RicercaNegozi(
             suggeriti = ui.places.takeIf { ui.kind == TxKind.EXPENSE }.orEmpty(),
             negozi = choices.places,
-            scelto = ui.selectedPlaceId,
+            scelto = if (ui.kind == TxKind.EXPENSE) ui.selectedPlaceId else ui.shopId,
             ora = vm.suggestedAt,
             puoAggiungere = choices.placeGroupId != null && ui.kind == TxKind.EXPENSE,
             onAdd = {
@@ -182,7 +182,7 @@ fun EditScreen(
             },
             onSelect = {
                 ricerca = false
-                vm.selectPlace(it)
+                vm.selectShop(it)
             },
             onDismiss = { ricerca = false },
         )

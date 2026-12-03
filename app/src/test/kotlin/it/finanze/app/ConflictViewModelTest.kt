@@ -13,9 +13,13 @@ import it.finanze.app.data.local.OutboxOp
 import it.finanze.app.data.local.OutboxStatus
 import it.finanze.app.data.local.SyncStatus
 import it.finanze.app.data.local.TransactionEntity
+import it.finanze.app.data.remote.toEntity
 import it.finanze.app.data.remote.toSnapshot
 import it.finanze.app.ui.conflict.ConflictUi
 import it.finanze.app.ui.conflict.ConflictViewModel
+import it.finanze.app.ui.conflict.differingFields
+import it.finanze.ezb.dto.GeoLocationDto
+import it.finanze.ezb.dto.PictureDto
 import it.finanze.ezb.dto.TransactionDto
 import it.finanze.ezb.dto.TxType
 import kotlinx.coroutines.CompletableDeferred
@@ -141,5 +145,15 @@ class ConflictViewModelTest {
         attendi { it != null }
         db.transactionDao().save(db.transactionDao().byLocalId("S1")!!.copy(syncStatus = SyncStatus.SYNCED))
         assertNull(attendi { it == null })
+    }
+
+    @Test
+    fun fotoImportoNascostoEPosizioneContano() {
+        val telefono = dalServer.toEntity("S1", 0)
+        val server = dalServer.copy(
+            pictures = listOf(PictureDto("p1", "pictures/p1.jpg")), hideAmount = true, geoLocation = GeoLocationDto(45.46, 9.19),
+        ).toEntity("S1", 0)
+        assertEquals(setOf("pictures", "hideAmount", "position"), differingFields(telefono, server, emptySet()))
+        assertTrue(differingFields(telefono, telefono, emptySet()).isEmpty())
     }
 }

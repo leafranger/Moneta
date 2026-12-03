@@ -187,12 +187,18 @@ fun TransactionForm(
                 )
             }
         }
-        if (FormRow.PLACE in rows && ui.kind == TxKind.EXPENSE) {
+        // In modifica il negozio già presente si vede (e si può togliere) anche in entrate e trasferimenti
+        if (FormRow.PLACE in rows && (ui.kind == TxKind.EXPENSE || ui.showShop)) {
+            val nome = if (ui.kind == TxKind.EXPENSE) ui.placeName else ui.shopName
             Gruppo("Dove") {
                 RigaScelta(
                     icona = { CategoryIcon(Icons.Rounded.Storefront, null) },
-                    titolo = ui.placeName ?: "Nessun negozio",
-                    sotto = if (ui.placeName == null) "Tocca per sceglierne uno" else usi(ui.placeUses),
+                    titolo = nome ?: "Nessun negozio",
+                    sotto = when {
+                        nome == null -> "Tocca per sceglierne uno"
+                        ui.kind == TxKind.EXPENSE -> usi(ui.placeUses)
+                        else -> "Tocca per cambiarlo o toglierlo"
+                    },
                     onClick = actions.onOpenPlace,
                 )
             }

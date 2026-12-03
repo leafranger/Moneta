@@ -2,6 +2,7 @@ package it.finanze.app.ui.transactions
 
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Column
@@ -42,6 +43,8 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
@@ -105,6 +108,16 @@ fun TransactionsScreen(
     var searching by rememberSaveable { mutableStateOf(false) }
     var selectedId by rememberSaveable { mutableStateOf<String?>(null) }
     var daEliminare by remember { mutableStateOf<TxDetail?>(null) }
+    val messaggio by vm.message.collectAsState()
+    val messaggi = remember { SnackbarHostState() }
+
+    // Eliminazione o annullamento non riusciti: un messaggio breve
+    LaunchedEffect(messaggio) {
+        messaggio?.let {
+            vm.messageShown()
+            messaggi.showSnackbar(it)
+        }
+    }
 
     // Arrivati da un errore in Impostazioni: il dettaglio si apre una volta sola
     LaunchedEffect(openLocalId) {
@@ -122,53 +135,56 @@ fun TransactionsScreen(
         }
     }
 
-    Column(modifier.fillMaxSize()) {
-        MonetaTopBar("Movimenti", TopBarNav.MENU, onOpenMenu) {
-            IconButton(onClick = {
-                searching = !searching
-                if (!searching) vm.setQuery("")
-            }) {
-                Icon(
-                    if (searching) Icons.Rounded.Close else Icons.Rounded.Search,
-                    contentDescription = if (searching) "Chiudi ricerca" else "Cerca",
+    Box(modifier.fillMaxSize()) {
+        Column(Modifier.fillMaxSize()) {
+            MonetaTopBar("Movimenti", TopBarNav.MENU, onOpenMenu) {
+                IconButton(onClick = {
+                    searching = !searching
+                    if (!searching) vm.setQuery("")
+                }) {
+                    Icon(
+                        if (searching) Icons.Rounded.Close else Icons.Rounded.Search,
+                        contentDescription = if (searching) "Chiudi ricerca" else "Cerca",
+                    )
+                }
+            }
+            if (searching) {
+                OutlinedTextField(
+                    value = ui.query,
+                    onValueChange = vm::setQuery,
+                    singleLine = true,
+                    placeholder = { Text("Categoria, negozio, descrizione") },
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp),
                 )
             }
-        }
-        if (searching) {
-            OutlinedTextField(
-                value = ui.query,
-                onValueChange = vm::setQuery,
-                singleLine = true,
-                placeholder = { Text("Categoria, negozio, descrizione") },
-                modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp),
-            )
-        }
-        Row(
-            Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 8.dp),
-            horizontalArrangement = Arrangement.spacedBy(6.dp),
-        ) {
-            FILTRI.forEach { (f, nome) ->
-                MonetaChip(nome, null, selected = ui.filter == f, onClick = { vm.setFilter(f) })
+            Row(
+                Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 8.dp),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                FILTRI.forEach { (f, nome) ->
+                    MonetaChip(nome, null, selected = ui.filter == f, onClick = { vm.setFilter(f) })
+                }
             }
-        }
-        when {
-            ui.total == 0 -> EmptyState(Icons.Rounded.Inbox, "Nessun movimento", "Le spese che registri e quelle scaricate compaiono qui.")
-            ui.groups.isEmpty() -> EmptyState(Icons.Rounded.SearchOff, "Nessun risultato", "Prova un altro filtro o un'altra parola.")
-            else -> LazyColumn(Modifier.fillMaxSize()) {
-                ui.groups.forEach { g ->
-                    item(key = "g-${g.label}") {
-                        Row(
-                            Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 16.dp, bottom = 4.dp),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                        ) {
-                            Text(g.label, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                            Text(g.totalText, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            when {
+                ui.total == 0 -> EmptyState(Icons.Rounded.Inbox, "Nessun movimento", "Le spese che registri e quelle scaricate compaiono qui.")
+                ui.groups.isEmpty() -> EmptyState(Icons.Rounded.SearchOff, "Nessun risultato", "Prova un altro filtro o un'altra parola.")
+                else -> LazyColumn(Modifier.fillMaxSize()) {
+                    ui.groups.forEach { g ->
+                        item(key = "g-${g.label}") {
+                            Row(
+                                Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 16.dp, bottom = 4.dp),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                            ) {
+                                Text(g.label, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                Text(g.totalText, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            }
                         }
+                        items(g.rows, key = { it.tx.localId }) { row -> TxRowItem(row, onClick = { selectedId = row.tx.localId }) }
                     }
-                    items(g.rows, key = { it.tx.localId }) { row -> TxRowItem(row, onClick = { selectedId = row.tx.localId }) }
                 }
             }
         }
+        SnackbarHost(messaggi, Modifier.align(Alignment.BottomCenter))
     }
 
     selectedId?.let { id ->
@@ -380,6 +396,13 @@ private fun DetailSheet(
                         Button(onClick = onSendAnyway, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) { Text("Invia comunque") }
                     RowStatus.CONFLICT ->
                         Button(onClick = onResolve, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) { Text("Risolvi") }
+                    // Una modifica ancora in coda si può annullare finché non parte (spec §6.2)
+                    RowStatus.PENDING -> if (!row.sending) {
+                        when (row.pendingChange) {
+                            LocalChange.MODIFY -> AnnullaButton("Annulla la modifica", onRevert)
+                            LocalChange.DELETE -> AnnullaButton("Annulla l'eliminazione", onRevert)
+                        }
+                    }
                     else -> Unit
                 }
                 // In invio adesso non si può togliere: l'esito arriva a fine chiamata

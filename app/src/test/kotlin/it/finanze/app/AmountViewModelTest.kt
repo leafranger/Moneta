@@ -949,4 +949,37 @@ class AmountViewModelTest {
         rigaDaModificare()
         assertFalse(vm(editLocalId = "m1").attendi { it.canSave }.notFound)
     }
+
+    @Test
+    fun negozioVisibileEToglibileCambiandoTipo() = runTest {
+        semina()
+        rigaDaModificare()
+        val vm = vm(editLocalId = "m1")
+        vm.attendi { it.canSave }
+        vm.selectKind(TxKind.INCOME)
+        // Il negozio resta nei tag: la riga Negozio si vede anche per un'entrata
+        val ui = vm.attendi { it.kind == TxKind.INCOME }
+        assertTrue(ui.showShop)
+        assertEquals("conad", ui.shopId)
+        assertEquals("Conad", ui.shopName)
+        // Toccarlo di nuovo lo toglie
+        vm.selectShop("conad")
+        val senza = vm.attendi { it.shopId == null }
+        assertTrue(senza.showShop)
+        assertNull(senza.shopName)
+        vm.setCategory("stip")
+        assertTrue(vm.attendi { it.canSave }.canSave)
+        assertEquals(EditResult.OK, vm.saveEdit())
+        assertEquals("amici", db.transactionDao().byLocalId("m1")!!.tagIds)
+    }
+
+    @Test
+    fun senzaNegozioLaRigaNonCompareNelleEntrate() = runTest {
+        semina()
+        rigaDaModificare(tagIds = "amici")
+        val vm = vm(editLocalId = "m1")
+        vm.attendi { it.canSave }
+        vm.selectKind(TxKind.INCOME)
+        assertFalse(vm.attendi { it.kind == TxKind.INCOME }.showShop)
+    }
 }

@@ -6,6 +6,7 @@ import androidx.room.Room
 import androidx.room.RoomDatabase
 import androidx.room.migration.Migration
 import androidx.sqlite.db.SupportSQLiteDatabase
+import it.finanze.app.sync.PullSync
 import net.zetetic.database.sqlcipher.SupportOpenHelperFactory
 
 @Database(
@@ -55,7 +56,11 @@ abstract class FinanzeDatabase : RoomDatabase() {
             }
         }
 
-        /** Versione 4: foto, posizione, modificabilità e modifiche locali delle transazioni. */
+        /**
+         * Versione 4: foto, posizione, modificabilità e modifiche locali delle transazioni. L'ultimo download
+         * completo si dimentica: il primo giro dopo l'aggiornamento riscarica tutto, così anche le righe vecchie
+         * prendono foto, posizione, `editable` e la nuova impronta.
+         */
         val MIGRATION_3_4 = object : Migration(3, 4) {
             override fun migrate(db: SupportSQLiteDatabase) {
                 db.execSQL("ALTER TABLE transactions ADD COLUMN pictures TEXT NOT NULL DEFAULT '[]'")
@@ -65,6 +70,7 @@ abstract class FinanzeDatabase : RoomDatabase() {
                 db.execSQL("ALTER TABLE transactions ADD COLUMN localChange TEXT")
                 db.execSQL("ALTER TABLE transactions ADD COLUMN serverSnapshot TEXT")
                 db.execSQL("ALTER TABLE transactions ADD COLUMN serverDeleted INTEGER NOT NULL DEFAULT 0")
+                db.execSQL("DELETE FROM metadata WHERE `key` = '${PullSync.KEY_LAST_FULL}'")
             }
         }
 

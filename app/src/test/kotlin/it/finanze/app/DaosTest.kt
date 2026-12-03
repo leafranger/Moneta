@@ -14,7 +14,11 @@ import it.finanze.app.data.local.TagEntity
 import it.finanze.app.data.local.TagGroupEntity
 import it.finanze.app.data.local.TransactionEntity
 import it.finanze.app.data.remote.contentHash
+import it.finanze.app.data.remote.picturesList
+import it.finanze.app.data.remote.toEntity
+import it.finanze.ezb.dto.PictureDto
 import it.finanze.ezb.dto.TransactionDto
+import it.finanze.ezb.dto.TxType
 import kotlinx.serialization.json.Json
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
@@ -256,5 +260,23 @@ class DaosTest {
         db.metadataDao().put("last_pull", "123")
         assertEquals("123", db.metadataDao().get("last_pull"))
         assertEquals("123", db.metadataDao().observe("last_pull").first())
+    }
+
+    @Test
+    fun upsertAggiornaEditableEFotoAncheConImprontaUguale() = runBlocking {
+        val dao = db.transactionDao()
+        val dalServer = TransactionDto(
+            id = "9", type = TxType.EXPENSE, categoryId = "1", time = 1, utcOffset = 60, sourceAccountId = "1",
+            sourceAmount = 100, comment = "uguale", editable = true, pictures = listOf(PictureDto("p1", "pictures/vecchia.jpg")),
+        )
+        dao.insertLocal(dalServer.toEntity("L1", 0))
+        // Stessa impronta (le foto contano per id), ma ora non è più modificabile e l'indirizzo della foto è cambiato
+        dao.upsertFromServer(
+            listOf(dalServer.copy(editable = false, pictures = listOf(PictureDto("p1", "pictures/nuova.jpg"))).toEntity("NUOVO", 5)),
+        )
+        val riga = dao.byLocalId("L1")!!
+        assertFalse(riga.editable)
+        assertEquals("pictures/nuova.jpg", riga.picturesList().single().originalUrl)
+        assertEquals(0L, riga.localUpdatedAt)
     }
 }

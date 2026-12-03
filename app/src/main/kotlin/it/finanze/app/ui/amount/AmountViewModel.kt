@@ -10,7 +10,6 @@ import it.finanze.app.data.local.CategoryEntity
 import it.finanze.app.data.local.EditResult
 import it.finanze.app.data.local.FinanzeDatabase
 import it.finanze.app.data.local.LocalWriter
-import it.finanze.app.data.remote.picturesList
 import it.finanze.app.data.local.MetaKeys
 import it.finanze.app.data.local.NewPlace
 import it.finanze.app.data.local.NewTransaction
@@ -18,6 +17,7 @@ import it.finanze.app.data.local.TagEntity
 import it.finanze.app.data.local.TagGroupEntity
 import it.finanze.app.data.local.TransactionEdit
 import it.finanze.app.data.local.TransactionEntity
+import it.finanze.app.data.remote.picturesList
 import it.finanze.app.domain.AmountInput
 import it.finanze.app.domain.CategoryNode
 import it.finanze.app.domain.IconKey
@@ -64,6 +64,8 @@ data class PlaceChip(val id: String, val name: String, val icon: IconKey)
  * qualcosa è cambiato rispetto all'apertura; [tagLimitReached] se l'ultimo tag non è entrato (massimo 10);
  * [notFound] se la transazione da modificare non c'è (o non si è potuta leggere): la pagina va chiusa;
  * [pictureCount] le foto già sul server della transazione che si modifica (0 in creazione).
+ * In modifica [shopId] e [shopName] sono il negozio fra i tag, per ogni tipo; [showShop] è vero se la
+ * transazione aveva un negozio all'apertura: la riga Negozio resta anche cambiando tipo, per toglierlo.
  */
 data class AmountUi(
     val kind: TxKind,
@@ -95,6 +97,9 @@ data class AmountUi(
     val tagLimitReached: Boolean,
     val notFound: Boolean = false,
     val pictureCount: Int = 0,
+    val showShop: Boolean = false,
+    val shopId: String? = null,
+    val shopName: String? = null,
 )
 
 /** Voce selezionabile nei Dettagli (un conto, un tag). */
@@ -525,6 +530,8 @@ class AmountViewModel(
         val chipScelto = chip.firstOrNull { it.id == scelto }
         val nodo = d?.nodo(categoria?.id, s.kind)
         val luogo = s.luogo.takeIf { s.kind == TxKind.EXPENSE && it != NEW_PLACE_ID }
+        // In modifica il negozio resta fra i tag anche negli altri tipi (Scelte.negozio)
+        val negozio = s.luogo.takeIf { editing }
         return AmountUi(
             kind = s.kind,
             input = s.input,
@@ -555,6 +562,9 @@ class AmountViewModel(
             dirty = caricate.let { it != null && it.copy(limiteTag = false) != s.copy(limiteTag = false) },
             tagLimitReached = s.limiteTag,
             pictureCount = s.foto,
+            showShop = editing && caricate?.luogo != null,
+            shopId = negozio,
+            shopName = negozio?.let { if (it == NEW_PLACE_ID) s.nuovoNome else d?.chip(TxKind.EXPENSE, it)?.name },
         )
     }
 
@@ -647,6 +657,15 @@ class AmountViewModel(
                 } ?: s
             }
         }
+    }
+
+    /**
+     * Modulo di modifica: sceglie il negozio, o lo toglie con un secondo tocco, per ogni tipo; per le uscite
+     * è [selectPlace]. Negli altri tipi la categoria non cambia.
+     */
+    fun selectShop(id: String) {
+        if (scelte.value.kind == TxKind.EXPENSE) return selectPlace(id)
+        scelte.update { s -> s.copy(luogo = if (s.luogo == id) null else id, nuovoNome = null) }
     }
 
     /**

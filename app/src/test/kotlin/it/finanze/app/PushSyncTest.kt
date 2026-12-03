@@ -870,4 +870,109 @@ class PushSyncTest {
         assertEquals(listOf("add", "modify"), ordine)
         assertEquals(0, db.outboxDao().countActive())
     }
+
+    // --- Correzioni della revisione finale ---
+
+    @Test
+    fun tieniLaMiaConservaFotoEPosizioneDelServer() = runBlocking {
+        val id = sincronizzata()
+        modifica(id, 900)
+        val posizione = GeoLocationDto(45.4642, 9.19)
+        // Nella web UI: aggiunta una foto e la posizione
+        server.editOnServer("500") { it.copy(pictures = listOf(PictureDto("p1", "pictures/p1.jpg")), geoLocation = posizione) }
+        sync().push()
+        assertEquals(SyncStatus.CONFLICT, riga(id).syncStatus)
+
+        assertTrue(writer().keepLocal(id))
+        assertEquals(SyncState.Done(now), sync().push())
+
+        val richiesta = server.modifyRequests.single()
+        assertEquals(listOf("p1"), richiesta.pictureIds)
+        assertEquals(posizione, richiesta.geoLocation)
+        assertEquals(900L, server.transactions.single().sourceAmount)
+        assertEquals(listOf("p1"), server.transactions.single().pictures.map { it.pictureId })
+        assertEquals(SyncStatus.SYNCED, riga(id).syncStatus)
+        assertEquals(server.transactions.single().baseHash(), riga(id).baseHash)
+    }
+
+    @Test
+    fun tieniLaMiaAzzeraEsitoSconosciutoEErrori() = runBlocking {
+        val id = sincronizzata()
+        modifica(id, 900)
+        server.editOnServer("500") { it.copy(sourceAmount = 2000) }
+        sync().push()
+        db.outboxDao().update(coda(id).copy(ambiguousSince = 5, transientFailures = 2))
+
+        assertTrue(writer().keepLocal(id))
+
+        assertNull(coda(id).ambiguousSince)
+        assertEquals(0, coda(id).transientFailures)
+        assertEquals(OutboxStatus.PENDING, coda(id).status)
+    }
+
+    @Test
+    fun modificaOfflineResteModificabile() = runBlocking {
+        val id = sincronizzata()
+        modifica(id, 900)
+        // Il server non risponde già alla lettura prima dell'invio
+        server.onGet = { Behaviour.Throw(EzbException.Network(IOException("rete assente"))) }
+
+        assertEquals(SyncState.Offline, sync().push())
+
+        assertNull(coda(id).ambiguousSince)
+        assertEquals(OutboxStatus.PENDING, coda(id).status)
+        // Una seconda modifica è accettata e parte al giro dopo
+        modifica(id, 700)
+        server.onGet = { Behaviour.Ok }
+        assertEquals(SyncState.Done(now), sync().push())
+        assertEquals(700L, server.transactions.single().sourceAmount)
+        assertEquals(SyncStatus.SYNCED, riga(id).syncStatus)
+    }
+
+    @Test
+    fun modificaEdEliminazioneSenzaRispostaNonSonoAmbigue() = runBlocking {
+        server.onModify = { Behaviour.Timeout }
+        server.onDelete = { Behaviour.Timeout }
+        val a = sincronizzata()
+        val b = sincronizzata(suServer.copy(id = "501"))
+        modifica(a, 900)
+        elimina(b)
+
+        assertEquals(SyncState.Offline, sync().push())
+        assertEquals(SyncState.Offline, sync().push())
+
+        assertNull(coda(a).ambiguousSince)
+        assertNull(coda(b).ambiguousSince)
+    }
+
+    @Test
+    fun modificaConTroppiErroriServerDiventaErrore() = runBlocking {
+        server.onModify = { Behaviour.Throw(EzbException.Api(500001, "errore interno", 502)) }
+        val id = sincronizzata()
+        modifica(id, 900)
+
+        repeat(PushSync.MAX_TRANSIENT) { assertTrue(sync().push() is SyncState.Error) }
+
+        assertEquals(OutboxStatus.FAILED, coda(id).status)
+        assertEquals(SyncStatus.FAILED, riga(id).syncStatus)
+        // Riprova la rimette in coda
+        server.onModify = { Behaviour.Ok }
+        assertTrue(writer().retry(id))
+        assertEquals(SyncState.Done(now), sync().push())
+        assertEquals(900L, server.transactions.single().sourceAmount)
+    }
+
+    @Test
+    fun eliminazioneConTroppiErroriServerDiventaErroreVisibile() = runBlocking {
+        server.onDelete = { Behaviour.Throw(EzbException.Api(500001, "errore interno", 502)) }
+        val id = sincronizzata()
+        elimina(id)
+
+        repeat(PushSync.MAX_TRANSIENT) { assertTrue(sync().push() is SyncState.Error) }
+
+        assertEquals(OutboxStatus.FAILED, coda(id).status)
+        assertEquals(SyncStatus.FAILED, riga(id).syncStatus)
+        // In errore torna in Movimenti, con Riprova e Annulla l'eliminazione
+        assertTrue(db.transactionDao().observeVisible(10).first().any { it.localId == id })
+    }
 }

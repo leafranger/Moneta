@@ -87,12 +87,12 @@ class PushSync(
     }
 
     /**
-     * Le righe rimaste `processing` (app chiusa o bloccata a metà invio) tornano `pending` con esito
-     * sconosciuto, da quando sono partite.
+     * Le righe rimaste `processing` (app chiusa o bloccata a metà invio) tornano `pending`; le creazioni con
+     * esito sconosciuto, da quando sono partite.
      */
     private suspend fun resumeInterrupted() {
         for (row in db.outboxDao().active().filter { it.status == OutboxStatus.PROCESSING }) {
-            save(row.copy(status = OutboxStatus.PENDING, ambiguousSince = row.ambiguousSince ?: row.updatedAt))
+            save(ambiguous(row).copy(status = OutboxStatus.PENDING))
         }
     }
 
@@ -387,8 +387,9 @@ class PushSync(
                     save(counted.copy(status = OutboxStatus.PENDING, lastError = message))
                     recordError(label, message, round)
                 }
-                // Un negozio non va mai "da controllare": diventa un errore, che Riprova sulla spesa rimette in coda
-                row.op == OutboxOp.CREATE_TAG -> fail(counted, label, message, round)
+                // Un negozio, una modifica o una cancellazione non vanno mai "da controllare": diventano un errore,
+                // con Riprova (e Annulla per le modifiche); la rilettura prima dell'invio le rende ripetibili
+                row.op != OutboxOp.CREATE_TRANSACTION -> fail(counted, label, message, round)
                 else -> {
                     save(counted.copy(status = OutboxStatus.NEEDS_REVIEW, lastError = message))
                     recordError(label, message, round)
@@ -412,8 +413,12 @@ class PushSync(
         return Step.Stop(SyncState.Error("Invio interrotto (${e.javaClass.simpleName})"))
     }
 
-    /** Esito sconosciuto: da quando la riga è partita (`processing`), se non lo era già. */
-    private fun ambiguous(row: OutboxEntity) = row.copy(ambiguousSince = row.ambiguousSince ?: row.updatedAt)
+    /**
+     * Esito sconosciuto: da quando la riga è partita (`processing`), se non lo era già. Solo per le creazioni:
+     * modifiche e cancellazioni rileggono il server prima di ogni invio, quindi non restano mai in dubbio.
+     */
+    private fun ambiguous(row: OutboxEntity) =
+        if (row.op in CHANGE_OPS) row else row.copy(ambiguousSince = row.ambiguousSince ?: row.updatedAt)
 
     /**
      * Rifiuto: riga (e spesa) `failed` con il motivo, che diventa anche l'ultimo errore dell'invio.
@@ -455,6 +460,7 @@ class PushSync(
         const val MAX_TRANSIENT = 3
         private const val MAYBE_SENT = "Potrebbe essere già sul server"
         private val ACTIVE = listOf(OutboxStatus.PENDING, OutboxStatus.PROCESSING)
+        private val CHANGE_OPS = listOf(OutboxOp.MODIFY_TRANSACTION, OutboxOp.DELETE_TRANSACTION)
         private val TRANSACTION_OPS =
             listOf(OutboxOp.CREATE_TRANSACTION, OutboxOp.MODIFY_TRANSACTION, OutboxOp.DELETE_TRANSACTION)
     }

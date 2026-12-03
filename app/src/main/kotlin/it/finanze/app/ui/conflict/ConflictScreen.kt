@@ -92,7 +92,10 @@ fun ConflictScreen(vm: ConflictViewModel, onBack: () -> Unit, modifier: Modifier
     }
 }
 
-/** Una versione intera: importo, Cosa, categoria e "conto · quando · tag"; [dettaglio] null = cancellata sul server. */
+/**
+ * Una versione intera: importo, Cosa, categoria, "conto · quando · tag" e, se servono, foto, importo nascosto
+ * e posizione; [dettaglio] null = cancellata sul server.
+ */
 @Composable
 private fun Scheda(
     titolo: String,
@@ -128,6 +131,22 @@ private fun Scheda(
                 style = MaterialTheme.typography.bodySmall,
                 color = if (differing.any { it in DETTAGLI }) MonetaColors.Waiting else cs.onSurfaceVariant,
             )
+            // Foto, importo nascosto e posizione: si vedono se ci sono o se cambiano fra le due versioni
+            val extra = listOfNotNull(
+                dettaglio.pictures.size.takeIf { it > 0 || "pictures" in differing }
+                    ?.let { if (it == 0) "Nessuna foto" else if (it == 1) "1 foto" else "$it foto" },
+                (if (riga.tx.hideAmount) "Importo nascosto" else "Importo visibile")
+                    .takeIf { riga.tx.hideAmount || "hideAmount" in differing },
+                (if (riga.tx.geoLatitude != null) "Con posizione" else "Senza posizione")
+                    .takeIf { riga.tx.geoLatitude != null || "position" in differing },
+            )
+            if (extra.isNotEmpty()) {
+                Text(
+                    extra.joinToString(" · "),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = if (differing.any { it in EXTRA }) MonetaColors.Waiting else cs.onSurfaceVariant,
+                )
+            }
         }
         val modificatore = Modifier.fillMaxWidth().heightIn(min = 48.dp)
         if (primaria) Button(onClick = onAzione, modifier = modificatore) { Text(azione) }
@@ -137,3 +156,6 @@ private fun Scheda(
 
 /** Campi della riga "conto · quando · tag": se uno cambia, la riga è in giallo. */
 private val DETTAGLI = setOf("place", "account", "when", "tags")
+
+/** Campi della riga "foto · importo nascosto · posizione": se uno cambia, la riga è in giallo. */
+private val EXTRA = setOf("pictures", "hideAmount", "position")
