@@ -46,6 +46,18 @@ fun buildTree(categories: List<CategoryEntity>, categoryType: Int): List<Categor
 }
 
 /**
+ * Icona e colore già risolti di ogni categoria, per id: come [buildTree] ma senza escludere le nascoste,
+ * perché un movimento vecchio può usarne una. Le principali senza figlie non compaiono.
+ */
+fun categoryNodes(categories: List<CategoryEntity>): Map<String, CategoryNode> {
+    val tutte = categories.map { it.copy(hidden = false) }
+    return tutte.map { it.type }.distinct()
+        .flatMap { tipo -> buildTree(tutte, tipo) }
+        .flatMap { listOf(it) + it.children }
+        .associateBy { it.id }
+}
+
+/**
  * Le ultime sottocategorie distinte usate per il tipo di movimento, dalla più recente; si saltano
  * le principali (non si scelgono) e quelle nascoste o sconosciute.
  */

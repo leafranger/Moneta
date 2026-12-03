@@ -4,7 +4,12 @@ import android.content.Context
 import androidx.room.withTransaction
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
+import it.finanze.app.data.local.AccountEntity
+import it.finanze.app.data.local.CategoryEntity
 import it.finanze.app.data.local.FinanzeDatabase
+import it.finanze.app.data.local.LocalChange
+import it.finanze.app.data.local.TagEntity
+import it.finanze.app.data.local.TagGroupEntity
 import it.finanze.app.data.local.LocalWriter
 import it.finanze.app.data.local.OutboxOp
 import it.finanze.app.data.local.OutboxStatus
@@ -12,6 +17,7 @@ import it.finanze.app.data.local.SyncStatus
 import it.finanze.app.domain.RowStatus
 import it.finanze.app.domain.TxRow
 import it.finanze.app.ui.transactions.TransactionsUi
+import it.finanze.app.ui.transactions.TxDetail
 import it.finanze.app.ui.transactions.TransactionsViewModel
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -114,6 +120,69 @@ class TransactionsViewModelTest {
         val riga = righe { it.any { r -> r.maybeOnServer } }.single()
         assertTrue(riga.maybeOnServer)
         assertFalse(riga.sending)
+    }
+
+    @Test
+    fun dettaglioCompleto() = runBlocking {
+        db.categoryDao().replaceAll(
+            listOf(
+                CategoryEntity("p", "0", "Ristorante", 3, false, 0, "1", "E8833A"),
+                CategoryEntity("f", "p", "Pizzeria", 3, false, 0),
+            ),
+        )
+        db.accountDao().replaceAll(listOf(AccountEntity("c1", "0", "Carta", 1, "EUR", 0, true, false, false, 0)))
+        db.tagDao().replaceAll(
+            listOf(
+                TagEntity("t1", "Da Michele", "g1", false, 0),
+                TagEntity("t2", "cena", "g2", false, 1),
+                TagEntity("t3", "amici", "g2", false, 2),
+            ),
+            listOf(TagGroupEntity("g1", "Luogo", 0), TagGroupEntity("g2", "Altro", 1)),
+        )
+        db.transactionDao().insertLocal(
+            tx("a", 1, 20, tag = "t1,t2,t3", cat = "f", conto = "c1", importo = 950, comment = "Pizza margherita — senza basilico"),
+        )
+        val d = withContext(Dispatchers.Default) { withTimeout(5_000) { vm.detail("a").first { it != null } } } as TxDetail
+        assertEquals("Ristorante › Pizzeria", d.categoryPath)
+        assertEquals("Da Michele", d.place)
+        assertEquals(listOf("cena", "amici"), d.tags)
+        assertEquals("senza basilico", d.note)
+        assertEquals("Carta", d.account)
+        assertNull(d.destination)
+        assertEquals("Pizza margherita", d.row.title)
+        assertEquals("−9,50 €", d.row.amountText)
+        assertTrue(d.pictures.isEmpty())
+    }
+
+    @Test
+    fun eliminaSincronizzataMetteInCoda() = runBlocking {
+        db.transactionDao().insertLocal(tx("a", 1, 9).copy(remoteId = "77"))
+        righe { it.isNotEmpty() }
+        vm.delete("a")
+        // La riga resta, nascosta da Movimenti, in attesa del server
+        righe { it.isEmpty() }
+        val riga = db.transactionDao().byLocalId("a")!!
+        assertEquals(LocalChange.DELETE, riga.localChange)
+        assertEquals(OutboxOp.DELETE_TRANSACTION, db.outboxDao().byEntity("a")!!.op)
+        assertEquals(1, richieste)
+    }
+
+    @Test
+    fun annullaLEliminazioneRimetteLaRiga() = runBlocking {
+        db.transactionDao().insertLocal(tx("a", 1, 9).copy(remoteId = "77"))
+        righe { it.isNotEmpty() }
+        vm.delete("a")
+        righe { it.isEmpty() }
+        richieste = 0
+        // Se il server rifiuta l'eliminazione la riga torna visibile: Annulla la rimette a posto
+        db.outboxDao().byEntity("a")!!.let { db.outboxDao().update(it.copy(status = OutboxStatus.FAILED, lastError = "no")) }
+        db.transactionDao().save(db.transactionDao().byLocalId("a")!!.copy(syncStatus = SyncStatus.FAILED))
+        val riga = righe { it.isNotEmpty() }.single()
+        assertEquals(LocalChange.DELETE, riga.pendingChange)
+        vm.revert("a")
+        righe { r -> r.singleOrNull()?.pendingChange == null && r.isNotEmpty() }
+        assertNull(db.outboxDao().byEntity("a"))
+        assertEquals(1, richieste)
     }
 
     @Test

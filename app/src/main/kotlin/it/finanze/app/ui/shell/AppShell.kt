@@ -273,6 +273,9 @@ private fun Shell(
                         Tab.TRANSACTIONS -> TransactionsScreen(
                             viewModel(factory = TransactionsViewModel.factory(db, container.writer, onQueued = container::requestSync)),
                             onOpenMenu = apriMenu,
+                            // Li collegano il modulo di modifica e la risoluzione dei conflitti
+                            onEdit = {},
+                            onResolve = {},
                         )
                         Tab.ANALYSIS -> AnalysisPlaceholder(onOpenMenu = apriMenu)
                         Tab.ACCOUNTS -> AccountsScreen(db, onOpenMenu = apriMenu)

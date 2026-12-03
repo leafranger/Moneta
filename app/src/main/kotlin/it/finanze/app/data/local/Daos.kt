@@ -274,8 +274,8 @@ abstract class OutboxDao {
     @Query("SELECT COUNT(*) FROM outbox WHERE status IN ('failed', 'needs_review')")
     abstract suspend fun countProblems(): Int
 
-    /** Righe create_transaction in ogni stato, per mostrare in Movimenti invio in corso ed esito sconosciuto. */
-    @Query("SELECT * FROM outbox WHERE op = 'create_transaction' ORDER BY id")
+    /** Righe di coda delle transazioni (creazione, modifica, eliminazione) in ogni stato, per mostrare in Movimenti invio in corso, errori ed esito sconosciuto. */
+    @Query("SELECT * FROM outbox WHERE op IN ('create_transaction', 'modify_transaction', 'delete_transaction') ORDER BY id")
     abstract fun observeTransactionRows(): Flow<List<OutboxEntity>>
 
     /** Righe ferme per un errore o da controllare a mano. */
