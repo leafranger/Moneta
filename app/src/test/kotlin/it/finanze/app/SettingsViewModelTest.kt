@@ -15,6 +15,7 @@ import it.finanze.app.data.local.TemplateEntity
 import it.finanze.app.data.local.TransactionEntity
 import it.finanze.app.prefs.UserPrefs
 import it.finanze.app.ui.settings.SettingsUi
+import it.finanze.app.ui.settings.SyncProblem
 import it.finanze.app.ui.settings.SettingsViewModel
 import it.finanze.app.ui.settings.wipeWarning
 import kotlinx.coroutines.Dispatchers
@@ -160,6 +161,29 @@ class SettingsViewModelTest {
         db.transactionDao().insertLocal(tx("c", SyncStatus.CONFLICT))
         val ui = attendi { it.pending == 1 && it.problems == 2 }
         assertEquals(1, ui.pending)
+    }
+
+    @Test
+    fun elencoProblemi() = runTest {
+        semina()
+        fun tx(id: String, stato: String, commento: String) = TransactionEntity(
+            id, null, 3, "caffe", adesso - 60, 60, "c1", null, 120, null, false, "", commento, stato, null, adesso,
+        )
+        suspend fun coda(id: String, stato: String, errore: String? = null) = db.outboxDao().insert(
+            OutboxEntity(
+                op = OutboxOp.CREATE_TRANSACTION, entityId = id, status = stato, lastError = errore, createdAt = 1, updatedAt = 1,
+            ),
+        )
+        db.transactionDao().insertLocal(tx("a", SyncStatus.PENDING, "in coda"))
+        coda("a", OutboxStatus.PENDING)
+        db.transactionDao().insertLocal(tx("b", SyncStatus.FAILED, "Pranzo"))
+        coda("b", OutboxStatus.FAILED, "categoria non valida")
+        db.transactionDao().insertLocal(tx("c", SyncStatus.CONFLICT, "Cena"))
+        coda("c", OutboxStatus.CONFLICT)
+        val elenco = attendi { it.problemList.size == 2 }.problemList
+        assertEquals(listOf("b", "c"), elenco.map { it.localId })
+        assertEquals(SyncProblem("b", "Pranzo", "categoria non valida", conflict = false), elenco[0])
+        assertEquals(SyncProblem("c", "Cena", "Conflitto", conflict = true), elenco[1])
     }
 
     @Test

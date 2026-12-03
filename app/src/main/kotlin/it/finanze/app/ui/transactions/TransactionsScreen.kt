@@ -87,6 +87,7 @@ private val FILTRI = listOf(
 /**
  * Movimenti dal database locale (anche offline), per giorno, con filtri, ricerca, dettaglio ed eliminazione
  * con conferma. [onEdit] apre il modulo di modifica, [onResolve] la risoluzione di un conflitto.
+ * Con [openLocalId] apre subito il dettaglio di quella transazione; [onOpened] avvisa che è stato aperto.
  */
 @Composable
 fun TransactionsScreen(
@@ -95,11 +96,21 @@ fun TransactionsScreen(
     onEdit: (localId: String) -> Unit,
     onResolve: (localId: String) -> Unit,
     modifier: Modifier = Modifier,
+    openLocalId: String? = null,
+    onOpened: () -> Unit = {},
 ) {
     val ui by vm.ui.collectAsState()
     var searching by rememberSaveable { mutableStateOf(false) }
     var selectedId by rememberSaveable { mutableStateOf<String?>(null) }
     var daEliminare by remember { mutableStateOf<TxDetail?>(null) }
+
+    // Arrivati da un errore in Impostazioni: il dettaglio si apre una volta sola
+    LaunchedEffect(openLocalId) {
+        if (openLocalId != null) {
+            selectedId = openLocalId
+            onOpened()
+        }
+    }
 
     // "Oggi" e "Ieri" cambiano a mezzanotte
     LaunchedEffect(Unit) {

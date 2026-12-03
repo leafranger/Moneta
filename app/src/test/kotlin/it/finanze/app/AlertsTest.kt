@@ -23,6 +23,11 @@ class AlertsTest {
     }
 
     @Test
+    fun soloConflittiAvvisano() {
+        assertEquals(Alert.SyncProblems(2), alertFor(SyncState.Idle, errorCount = 0, conflictCount = 2))
+    }
+
+    @Test
     fun offlineSenzaErroriNonAvvisa() {
         assertNull(alertFor(SyncState.Offline, errorCount = 0, conflictCount = 0))
     }

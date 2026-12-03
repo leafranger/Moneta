@@ -1,6 +1,7 @@
 package it.finanze.app.data.local
 
 import androidx.room.Dao
+import androidx.room.Embedded
 import androidx.room.Insert
 import androidx.room.OnConflictStrategy
 import androidx.room.Query
@@ -162,6 +163,9 @@ abstract class TransactionDao {
     @Query("SELECT * FROM transactions WHERE localId = :localId")
     abstract suspend fun byLocalId(localId: String): TransactionEntity?
 
+    @Query("SELECT * FROM transactions WHERE localId = :localId")
+    abstract fun observeByLocalId(localId: String): Flow<TransactionEntity?>
+
     @Query("DELETE FROM transactions WHERE localId = :localId")
     abstract suspend fun deleteByLocalId(localId: String)
 
@@ -249,6 +253,13 @@ abstract class TransactionDao {
     }
 }
 
+/** Una transazione ferma in coda: [tx], lo stato della sua riga di coda ([OutboxStatus]) e il motivo, se c'è. */
+data class StoppedRow(
+    @Embedded val tx: TransactionEntity,
+    val outStatus: String,
+    val outError: String?,
+)
+
 @Dao
 abstract class OutboxDao {
     @Insert abstract suspend fun insert(e: OutboxEntity): Long
@@ -273,6 +284,17 @@ abstract class OutboxDao {
 
     @Query("SELECT COUNT(*) FROM outbox WHERE status IN ('failed', 'needs_review')")
     abstract suspend fun countProblems(): Int
+
+    /**
+     * Le transazioni ferme in coda (errore, da controllare, conflitto) con il loro stato di coda e il motivo,
+     * nell'ordine della coda. Le righe dei tag (negozi nuovi) non entrano: non hanno una transazione.
+     */
+    @Query(
+        "SELECT t.*, o.status AS outStatus, o.lastError AS outError FROM outbox o JOIN transactions t ON t.localId = o.entityId " +
+            "WHERE o.op IN ('create_transaction', 'modify_transaction', 'delete_transaction') " +
+            "AND o.status IN ('failed', 'needs_review', 'conflict') ORDER BY o.id",
+    )
+    abstract fun observeStopped(): Flow<List<StoppedRow>>
 
     /** Righe di coda delle transazioni (creazione, modifica, eliminazione) in ogni stato, per mostrare in Movimenti invio in corso, errori ed esito sconosciuto. */
     @Query("SELECT * FROM outbox WHERE op IN ('create_transaction', 'modify_transaction', 'delete_transaction') ORDER BY id")

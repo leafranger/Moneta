@@ -11,7 +11,7 @@ sealed interface Alert {
     /** Il server ha rifiutato il token: serve un token nuovo, le spese locali restano. */
     data class TokenRejected(val detail: String) : Alert
 
-    /** Movimenti in errore o in conflitto da guardare in Movimenti. */
+    /** Movimenti in errore o in conflitto: l'elenco è in Impostazioni › Sincronizzazione. */
     data class SyncProblems(val count: Int) : Alert
 }
 
@@ -32,16 +32,16 @@ fun alertText(alert: Alert): Pair<String, String> = when (alert) {
         (if (alert.count == 1) "1 movimento da controllare" else "${alert.count} movimenti da controllare") to "Vedi"
 }
 
-/** Striscia di avviso: "Rinnova" porta alla sostituzione del token, "Vedi" a Movimenti. */
+/** Striscia di avviso: "Rinnova" porta alla sostituzione del token, "Vedi" a Impostazioni › Sincronizzazione. */
 @Composable
-fun AlertBanner(alert: Alert, onReplaceToken: () -> Unit, onShowTransactions: () -> Unit, modifier: Modifier = Modifier) {
+fun AlertBanner(alert: Alert, onReplaceToken: () -> Unit, onShowSync: () -> Unit, modifier: Modifier = Modifier) {
     val (testo, azione) = alertText(alert)
     WarningBanner(
         text = testo,
         action = azione,
         onAction = when (alert) {
             is Alert.TokenRejected -> onReplaceToken
-            is Alert.SyncProblems -> onShowTransactions
+            is Alert.SyncProblems -> onShowSync
         },
         modifier = modifier,
     )

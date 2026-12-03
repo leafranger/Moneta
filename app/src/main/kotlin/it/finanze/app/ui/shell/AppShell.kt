@@ -74,6 +74,8 @@ import it.finanze.app.ui.analysis.AnalysisPlaceholder
 import it.finanze.app.ui.amount.AmountScreen
 import it.finanze.app.ui.amount.AmountViewModel
 import it.finanze.app.ui.components.EmptyState
+import it.finanze.app.ui.conflict.ConflictScreen
+import it.finanze.app.ui.conflict.ConflictViewModel
 import it.finanze.app.ui.components.SaveSnackbarState
 import it.finanze.app.ui.components.EDGE_ZONE
 import it.finanze.app.ui.components.TxKind
@@ -108,6 +110,8 @@ sealed interface Overlay {
     class Settings(val scrollToSync: Boolean = false) : Overlay
     /** Modifica della transazione [localId]: classe, come Settings, per un ViewModel nuovo a ogni apertura. */
     class Edit(val localId: String) : Overlay
+    /** Risoluzione del conflitto della transazione [localId]: classe, come Edit, per un ViewModel nuovo a ogni apertura. */
+    class Conflict(val localId: String) : Overlay
     data object ComingSoon : Overlay
 }
 
@@ -158,6 +162,8 @@ private fun Shell(
 ) {
     var tab by rememberSaveable { mutableStateOf(Tab.INSERT) }
     var overlay by stato::overlay
+    // Transazione di cui Movimenti apre il dettaglio appena compare (da un errore in Impostazioni)
+    var apriDettaglio by rememberSaveable { mutableStateOf<String?>(null) }
     val ridotte = LocalReducedMotion.current
 
     val syncState by container.syncState.collectAsState()
@@ -255,7 +261,7 @@ private fun Shell(
                     AlertBanner(
                         it,
                         onReplaceToken = onReplaceToken,
-                        onShowTransactions = { overlay = null; tab = Tab.TRANSACTIONS },
+                        onShowSync = { overlay = Overlay.Settings(scrollToSync = true) },
                         modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
                     )
                 }
@@ -278,8 +284,9 @@ private fun Shell(
                             viewModel(factory = TransactionsViewModel.factory(db, container.writer, onQueued = container::requestSync)),
                             onOpenMenu = apriMenu,
                             onEdit = { overlay = Overlay.Edit(it) },
-                            // La collega la risoluzione dei conflitti
-                            onResolve = {},
+                            onResolve = { overlay = Overlay.Conflict(it) },
+                            openLocalId = apriDettaglio,
+                            onOpened = { apriDettaglio = null },
                         )
                         Tab.ANALYSIS -> AnalysisPlaceholder(onOpenMenu = apriMenu)
                         Tab.ACCOUNTS -> AccountsScreen(db, onOpenMenu = apriMenu)
@@ -330,6 +337,17 @@ private fun Shell(
                         )
                     }
                 }
+                is Overlay.Conflict -> Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
+                    ViewModelScope(stato, ShellState.PAGINA, pagina) {
+                        ConflictScreen(
+                            vm = viewModel(
+                                factory = ConflictViewModel.factory(db, container.writer, pagina.localId, onQueued = container::requestSync),
+                            ),
+                            onBack = { overlay = null },
+                            modifier = Modifier.safeDrawingPadding(),
+                        )
+                    }
+                }
                 is Overlay.Settings -> Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
                     // Ogni apertura ricalcola la finestra delle abituali e l'ora dei suggerimenti
                     ViewModelScope(stato, ShellState.PAGINA, pagina) {
@@ -343,6 +361,15 @@ private fun Shell(
                             onWipe = onWipe,
                             modifier = Modifier.safeDrawingPadding(),
                             scrollToSync = pagina.scrollToSync,
+                            onOpenProblem = { problema ->
+                                if (problema.conflict) {
+                                    overlay = Overlay.Conflict(problema.localId)
+                                } else {
+                                    apriDettaglio = problema.localId
+                                    overlay = null
+                                    tab = Tab.TRANSACTIONS
+                                }
+                            },
                         )
                     }
                 }
