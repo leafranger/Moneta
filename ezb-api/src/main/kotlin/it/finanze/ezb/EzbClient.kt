@@ -27,7 +27,6 @@ import kotlinx.serialization.builtins.serializer
  */
 class EzbClient(config: EzbConfig, logger: ((String) -> Unit)? = null) {
 
-    private val baseUrl = config.baseUrl
     private val http = HttpCore(config, logger)
 
     /** `systems/version.json`: il result è una mappa con `version`, `commitHash`, `buildTime`. */

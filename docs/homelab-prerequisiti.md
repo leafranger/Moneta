@@ -75,6 +75,7 @@ Letto sul sorgente v2.2.0 per la fase 2b.2 (dettagli nel KDoc di `PictureInfoDto
 - `originalUrl` = `<RootUrl>pictures/<id>.<estensione>`; `?token=` (token di sola foto) è aggiunto solo per i token di tipo normale, **non per i token API**.
 - La rotta `/pictures/:fileName` legge il token solo dalla query e **rifiuta i token API**: con un token API le foto non si scaricano, restano visibili solo come presenti.
 - `transactions/modify.json`: `pictureIds` omesso toglie le foto, `geoLocation` omessa azzera la posizione; vanno sempre rimandati.
+- Con `EnableTransactionPictures` spento il server non restituisce foto: una modifica dal telefono manda allora una lista di foto vuota. Non si perde nulla: con le foto spente sul server non possono esistere foto collegate alle transazioni.
 - Codici d'errore: transazione inesistente 205001, nulla da aggiornare 200004.
 
 ## 4. Limite IP dei token API
