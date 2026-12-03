@@ -98,7 +98,7 @@ Più, dalla web UI o via API: presenza delle transazioni di test (bar 2018-01-30
 | Voce | Data | Esito |
 | --- | --- | --- |
 | 1. Backup e ripristino | | |
-| 2. Controllo duplicati | | |
+| 2. Controllo duplicati | 2026-12-03 | Acceso: `duplicate_submissions_interval = 300` in `/ezbookkeeping/conf/ezbookkeeping.ini` (originale v2.2.0), nessuna sovrascrittura in `compose.yaml`, `.env` o nelle variabili del container. Memoria in RAM di 5 minuti: la finestra di reinvio dell'app (240 s) resta valida. |
 | 3. Foto | | |
 | 4. Limite IP token | | |
 | 5. Attività aperte | | |
