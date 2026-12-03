@@ -688,6 +688,24 @@ class PushSyncTest {
     }
 
     @Test
+    fun conflittoRisoltoTenendoIlTelefonoArrivaSulServer() = runBlocking {
+        val id = sincronizzata()
+        modifica(id, 900)
+        server.editOnServer("500") { it.copy(sourceAmount = 2000) }
+        sync().push()
+        assertEquals(SyncStatus.CONFLICT, riga(id).syncStatus)
+
+        assertTrue(writer().keepLocal(id))
+        assertEquals(SyncState.Done(now), sync().push())
+
+        assertEquals(900L, server.transactions.single().sourceAmount)
+        assertEquals(1, server.modifyCalls)
+        assertEquals(SyncStatus.SYNCED, riga(id).syncStatus)
+        assertEquals(server.transactions.single().baseHash(), riga(id).baseHash)
+        assertNull(db.outboxDao().byEntity(id))
+    }
+
+    @Test
     fun modifyDiUnaCancellataSulServerEConflitto() = runBlocking {
         val id = sincronizzata()
         modifica(id, 900)

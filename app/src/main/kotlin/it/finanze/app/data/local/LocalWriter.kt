@@ -2,6 +2,10 @@ package it.finanze.app.data.local
 
 import it.finanze.ezb.dto.TxType
 import androidx.room.withTransaction
+import it.finanze.app.data.remote.applyServer
+import it.finanze.app.data.remote.baseHash
+import it.finanze.ezb.dto.TransactionDto
+import kotlinx.serialization.json.Json
 import java.util.UUID
 
 /** Negozio (tag) creato sul telefono: nome e gruppo in cui metterlo. */
@@ -41,6 +45,10 @@ data class TransactionEdit(
     /** Negozio nuovo da creare sul server prima della transazione. */
     val newPlace: NewPlace? = null,
 )
+
+/** La versione del server letta da `serverSnapshot`; null se il server ha cancellato la transazione. */
+fun TransactionEntity.serverVersion(): TransactionDto? =
+    if (serverDeleted) null else serverSnapshot?.let { Json.decodeFromString(TransactionDto.serializer(), it) }
 
 /** Esito di [LocalWriter.modify] e [LocalWriter.delete]. */
 enum class EditResult {
@@ -237,6 +245,87 @@ class LocalWriter(
             )
             true
         }
+    }
+
+    /**
+     * Conflitto, "Tieni la mia": la versione del telefono vince. Col server che ha ancora la transazione
+     * l'impronta di base diventa la sua e la modifica (o cancellazione) riparte; se il server l'ha
+     * cancellata ("Ripristina dal telefono") la riga si ricrea con una nuova create, oppure, se la
+     * modifica locale era una cancellazione, sparisce. False se non è in conflitto o è in invio.
+     */
+    suspend fun keepLocal(localId: String): Boolean {
+        val db = db() ?: return false
+        return db.withTransaction {
+            val (row, out) = conflictOf(db, localId) ?: return@withTransaction false
+            val server = row.serverVersion()
+            val now = clock()
+            when {
+                server != null -> {
+                    db.outboxDao().update(requeued(out, now))
+                    db.transactionDao().save(
+                        row.copy(
+                            baseHash = server.baseHash(), syncStatus = SyncStatus.PENDING,
+                            serverSnapshot = null, localUpdatedAt = now,
+                        ),
+                    )
+                }
+                row.localChange == LocalChange.DELETE -> dropConflict(db, row, out)
+                else -> {
+                    db.outboxDao().update(
+                        requeued(out, now).copy(
+                            op = OutboxOp.CREATE_TRANSACTION, clientSessionId = newId(),
+                            ambiguousSince = null, attempts = 0,
+                        ),
+                    )
+                    db.transactionDao().save(
+                        row.copy(
+                            remoteId = null, localChange = null, baseHash = null, syncStatus = SyncStatus.PENDING,
+                            serverSnapshot = null, serverDeleted = false, localUpdatedAt = now,
+                        ),
+                    )
+                }
+            }
+            true
+        }
+    }
+
+    /**
+     * Conflitto, "Tieni quella del server": la riga prende la versione del server e la coda si toglie.
+     * Se il server l'ha cancellata ("Cancella anche qui") spariscono riga e coda.
+     */
+    suspend fun keepServer(localId: String): Boolean {
+        val db = db() ?: return false
+        return db.withTransaction {
+            val (row, out) = conflictOf(db, localId) ?: return@withTransaction false
+            val server = row.serverVersion()
+            if (server == null) {
+                dropConflict(db, row, out)
+            } else {
+                db.outboxDao().delete(out.id)
+                db.transactionDao().save(
+                    row.applyServer(server).copy(
+                        syncStatus = SyncStatus.SYNCED, localChange = null, serverSnapshot = null,
+                        serverDeleted = false, localUpdatedAt = clock(),
+                    ),
+                )
+            }
+            true
+        }
+    }
+
+    /** La riga in conflitto con la sua coda; null se non è un conflitto da risolvere (o manca la versione del server). */
+    private suspend fun conflictOf(db: FinanzeDatabase, localId: String): Pair<TransactionEntity, OutboxEntity>? {
+        val row = db.transactionDao().byLocalId(localId) ?: return null
+        val out = db.outboxDao().byEntity(localId) ?: return null
+        if (row.syncStatus != SyncStatus.CONFLICT || out.status != OutboxStatus.CONFLICT) return null
+        if (row.remoteId == null || (!row.serverDeleted && row.serverSnapshot == null)) return null
+        return row to out
+    }
+
+    /** Toglie dal telefono la riga in conflitto e la sua coda (il server non ce l'ha più). */
+    private suspend fun dropConflict(db: FinanzeDatabase, row: TransactionEntity, out: OutboxEntity) {
+        db.transactionDao().deleteByLocalId(row.localId)
+        db.outboxDao().delete(out.id)
     }
 
     /** "Invia comunque": da `needs_review` a `pending` con un nuovo clientSessionId, senza ambiguità. */
