@@ -25,7 +25,7 @@ data class TxRow(
     val tx: TransactionEntity,
     val title: String,
     val subtitle: String,
-    val categoryIcon: IconKey2?,
+    val categoryIcon: EzbGlyph?,
     val categoryColor: Long?,
     /** Ora della spesa nel fuso in cui è stata registrata, "20:14". */
     val timeText: String,

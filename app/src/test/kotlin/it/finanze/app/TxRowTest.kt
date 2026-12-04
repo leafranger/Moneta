@@ -3,7 +3,7 @@ package it.finanze.app
 import it.finanze.app.data.local.CategoryEntity
 import it.finanze.app.data.local.LocalChange
 import it.finanze.app.data.local.SyncStatus
-import it.finanze.app.domain.IconKey2
+import it.finanze.app.domain.EzbIcons
 import it.finanze.app.domain.categoryNodes
 import it.finanze.app.domain.RowStatus
 import it.finanze.app.domain.rowStatusOf
@@ -50,17 +50,17 @@ class TxRowTest {
         // La principale ha icona (id 1: cibo) e colore; la figlia non ha né l'una né l'altro
         val nodi = categoryNodes(listOf(cat("p", "0", icon = "1", color = "E8833A"), cat("f", "p"), cat("g", "p", icon = "30", color = "B07A4F")))
         val figlia = buildTxRow(tx("a", 1, 9, cat = "f"), categorie, conti, tag, luoghi, nodi = nodi)
-        assertEquals(IconKey2.FOOD, figlia.categoryIcon)
+        assertEquals(EzbIcons.category("1"), figlia.categoryIcon)
         assertEquals(0xFFE8833AL, figlia.categoryColor)
         val propria = buildTxRow(tx("a", 1, 9, cat = "g"), categorie, conti, tag, luoghi, nodi = nodi)
-        assertEquals(IconKey2.COFFEE, propria.categoryIcon)
+        assertEquals(EzbIcons.category("30"), propria.categoryIcon)
         assertEquals(0xFFB07A4FL, propria.categoryColor)
         assertNull(buildTxRow(tx("a", 1, 9, cat = "zz"), categorie, conti, tag, luoghi, nodi = nodi).categoryIcon)
     }
 
     @Test fun iconaDelTrasferimento() {
         val r = buildTxRow(tx("a", 1, 9, type = 4, dest = "c2"), categorie, conti, tag, luoghi)
-        assertEquals(IconKey2.EXCHANGE, r.categoryIcon)
+        assertEquals(EzbIcons.TRANSFER, r.categoryIcon)
         assertEquals(0xFFA98BFFL, r.categoryColor)
     }
 

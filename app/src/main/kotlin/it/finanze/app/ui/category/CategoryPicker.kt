@@ -52,10 +52,9 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import it.finanze.app.domain.CategoryNode
-import it.finanze.app.domain.IconKey2
+import it.finanze.app.domain.EzbIcons
 import it.finanze.app.ui.components.CategoryIcon
 import it.finanze.app.ui.components.EmptyState
-import it.finanze.app.ui.components.vector
 import it.finanze.app.ui.theme.LocalReducedMotion
 import it.finanze.app.ui.theme.MonetaMotion
 import kotlinx.coroutines.launch
@@ -279,7 +278,7 @@ private fun Riga(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(16.dp),
     ) {
-        CategoryIcon((nodo.icon ?: IconKey2.OTHER).vector(), nodo.color?.let { Color(it) }, 24.dp)
+        CategoryIcon(nodo.icon ?: EzbIcons.FALLBACK, nodo.color?.let { Color(it) }, 24.dp)
         Column(Modifier.weight(1f)) {
             Text(nodo.name, style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
             if (sotto != null) {
@@ -309,7 +308,7 @@ private fun Recente(n: CategoryNode, selezionata: Boolean, onClick: () -> Unit) 
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(8.dp),
     ) {
-        CategoryIcon((n.icon ?: IconKey2.OTHER).vector(), n.color?.let { Color(it) }, 24.dp)
+        CategoryIcon(n.icon ?: EzbIcons.FALLBACK, n.color?.let { Color(it) }, 24.dp)
         Text(n.name, style = MaterialTheme.typography.labelLarge, maxLines = 1)
     }
 }

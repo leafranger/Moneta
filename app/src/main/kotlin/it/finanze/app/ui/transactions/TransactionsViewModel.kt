@@ -21,7 +21,7 @@ import it.finanze.app.data.local.TransactionEntity
 import it.finanze.app.data.remote.picturesList
 import it.finanze.app.domain.DayGroup
 import it.finanze.app.domain.CategoryNode
-import it.finanze.app.domain.IconKey2
+import it.finanze.app.domain.EzbIcons
 import it.finanze.app.domain.Items
 import it.finanze.app.domain.Places
 import it.finanze.app.domain.RowStatus
@@ -134,7 +134,7 @@ internal fun buildTxRow(
         tx = t,
         title = articolo ?: categoria ?: if (trasferimento) "Trasferimento" else "—",
         subtitle = sottotitolo,
-        categoryIcon = if (trasferimento) IconKey2.EXCHANGE else nodo?.icon,
+        categoryIcon = if (trasferimento) EzbIcons.TRANSFER else nodo?.icon,
         categoryColor = if (trasferimento) TxKind.TRANSFER.colors().text.toArgb().toLong() and 0xFFFFFFFFL else nodo?.color,
         timeText = formatHour(t.time, t.utcOffset),
         amountText = testo,

@@ -53,6 +53,14 @@ Le modifiche di transazioni già sincronizzate, i conflitti e le cancellazioni d
 | 2026-12-01 | Realme GT 2 (Android 14) | Installazione via debug wireless; sblocco; download reale; token e database cifrati; backup disattivato |
 | 2026-12-02 | Realme GT 2 (Android 14) | Interfaccia Moneta (fasi 2a, 2a.1, 2a.2) provata dall'utente: inserimento, abituali, categorie con icone, menu laterale, sblocco automatico; correzioni dai riscontri. Le spese restano in locale (invio al server: fase 2b) |
 
+## Terze parti
+
+- Font **Sora** (`app/src/main/res/font/sora.ttf`), licenza SIL OFL 1.1: `docs/licenses/Sora-OFL.txt`.
+- Font **Line Awesome** 1.3.0 di Icons8 (`la_solid_900.ttf`, `la_brands_400.ttf`), le icone di categorie e conti della
+  web UI di ezBookkeeping: il pacchetto npm dichiara licenza MIT, e il suo `LICENSE.md` la offre "sotto MIT o Good Boy
+  License" (`docs/licenses/LineAwesome-LICENSE.md`). Si rigenerano con `scripts/genera-icone-ezb.sh`
+  (vedi `docs/superpowers/specs/ezb-category-icons.md`).
+
 ## Segreti
 
 Token, chiavi Tailscale e file `.env` non entrano mai nel repository, nei log o negli URL.

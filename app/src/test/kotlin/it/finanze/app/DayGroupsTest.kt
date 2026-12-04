@@ -2,7 +2,7 @@ package it.finanze.app
 
 import it.finanze.app.data.local.SyncStatus
 import it.finanze.app.data.local.TransactionEntity
-import it.finanze.app.domain.IconKey2
+import it.finanze.app.domain.EzbIcons
 import it.finanze.app.domain.RowStatus
 import it.finanze.app.domain.TxFilter
 import it.finanze.app.domain.TxRow
@@ -18,7 +18,7 @@ class DayGroupsTest {
     private val roma = ZoneId.of("Europe/Rome")
 
     private fun row(id: String, giorniFa: Int, ora: Int = 12, type: Int = 3, titolo: String = "Caffè", negozio: String = "Bar", t: TransactionEntity? = null) =
-        TxRow(t ?: tx(id, giorniFa, ora, type = type), titolo, negozio, IconKey2.COFFEE, null, "12:00", "−1,20 €", false, RowStatus.OK)
+        TxRow(t ?: tx(id, giorniFa, ora, type = type), titolo, negozio, EzbIcons.category("31"), null, "12:00", "−1,20 €", false, RowStatus.OK)
 
     private fun etichette(rows: List<TxRow>) = groupByDay(rows, ADESSO, roma).map { it.label }
 

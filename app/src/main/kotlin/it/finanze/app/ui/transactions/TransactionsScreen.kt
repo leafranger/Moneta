@@ -64,7 +64,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import it.finanze.app.domain.IconKey2
+import it.finanze.app.domain.EzbIcons
 import it.finanze.app.domain.RowStatus
 import it.finanze.app.domain.TxFilter
 import it.finanze.app.domain.TxRow
@@ -76,7 +76,6 @@ import it.finanze.app.ui.components.MonetaTopBar
 import it.finanze.app.ui.components.PictureThumbs
 import it.finanze.app.ui.components.TopBarNav
 import it.finanze.app.ui.components.TxKind
-import it.finanze.app.ui.components.vector
 import it.finanze.app.ui.theme.AmountStyle
 import it.finanze.app.ui.theme.MonetaColors
 import it.finanze.app.ui.theme.colors
@@ -247,7 +246,7 @@ private fun tipoDi(row: TxRow): String = when (row.tx.type) {
 /** Icona di categoria da sola (senza cerchio), nel colore della categoria. */
 @Composable
 private fun RowCategoryIcon(row: TxRow, size: Dp) {
-    CategoryIcon((row.categoryIcon ?: IconKey2.OTHER).vector(), row.categoryColor?.let { Color(it) }, size)
+    CategoryIcon(row.categoryIcon ?: EzbIcons.FALLBACK, row.categoryColor?.let { Color(it) }, size)
 }
 
 @Composable
