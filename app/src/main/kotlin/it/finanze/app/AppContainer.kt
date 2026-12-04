@@ -11,6 +11,8 @@ import it.finanze.app.prefs.UserPrefs
 import it.finanze.app.security.AppLock
 import it.finanze.app.security.KeystoreCipher
 import it.finanze.app.security.SecretStore
+import it.finanze.app.session.EzbSessionApi
+import it.finanze.app.session.SessionManager
 import it.finanze.app.sync.PullSync
 import it.finanze.app.sync.PushSync
 import it.finanze.app.sync.SyncJobs
@@ -44,6 +46,9 @@ class AppContainer(private val context: Context, scope: CoroutineScope) {
     val secrets = SecretStore(context.noBackupFilesDir, cipher)
     private val syncJobs = SyncJobs(scope)
 
+    /** Sessione (nome e password) per foto e icone personalizzate; il Task 3 collega expectedUsername. */
+    val sessions = SessionManager(secrets, EzbSessionApi(), { System.currentTimeMillis() / 1000 }) { null }
+
     /** Chi tiene il database aperto (la shell con i suoi ViewModel) si registra qui per il blocco. */
     val session = SessionHooks()
 
@@ -73,7 +78,10 @@ class AppContainer(private val context: Context, scope: CoroutineScope) {
     fun onUnlocked() {
         if (db == null) db = FinanzeDatabase.create(context, secrets.dbPassphrase())
         if (token == null) token = secrets.loadToken()
+        sessions.onUnlocked()
         syncJobs.resume()
+        // Fuori dal syncGate: il rinnovo della sessione non fa aspettare né è fatto aspettare dalla sync
+        syncJobs.launch { sessions.refresh() }
         lock.unlocked()
     }
 
@@ -87,6 +95,7 @@ class AppContainer(private val context: Context, scope: CoroutineScope) {
         synchronized(this) {
             runner = null
             token = null
+            sessions.onLocked()
             db?.close()
             db = null
         }
@@ -136,7 +145,10 @@ class AppContainer(private val context: Context, scope: CoroutineScope) {
     /** Avvia un giro di sync se l'app è sbloccata: invio della coda, download se i dati sono vecchi (o se [force]). */
     fun requestSync(force: Boolean = false) {
         if (lock.locked.value) return
-        syncJobs.launch { syncRunner()?.run(force) }
+        syncJobs.launch {
+            val esito = syncRunner()?.run(force)
+            if (esito is SyncState.Done) sessions.refresh()
+        }
     }
 
     /** Cancella tutto ciò che è sul telefono: database, token, chiave, lavori pianificati. */
@@ -144,6 +156,7 @@ class AppContainer(private val context: Context, scope: CoroutineScope) {
         lock.lock()
         lockAndClose()
         context.deleteDatabase(FinanzeDatabase.FILE_NAME)
+        sessions.clearLocal()
         secrets.wipe()
         cipher.deleteKey()
         WorkManager.getInstance(context).cancelUniqueWork(SyncWorker.NAME)
