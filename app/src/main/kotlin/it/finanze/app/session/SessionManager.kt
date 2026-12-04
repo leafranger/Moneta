@@ -92,8 +92,10 @@ class SessionManager(
 
     fun token(): String? = synchronized(guard) { if (statusFlow.value is SessionStatus.Valid) current?.token else null }
 
+    // La risposta del server si elabora con il lucchetto del rinnovo: un rinnovo in corso non riscrive la sessione dopo "Esci"
     suspend fun login(name: String, password: CharArray): LoginStep = try {
-        handle(api.login(name, String(password)))
+        val risposta = api.login(name, String(password))
+        refreshLock.withLock { handle(risposta) }
     } catch (e: CancellationException) {
         throw e
     } catch (e: Exception) {
@@ -103,7 +105,8 @@ class SessionManager(
     }
 
     suspend fun submitCode(tempToken: String, code: String, recovery: Boolean): LoginStep = try {
-        handle(if (recovery) api.recovery(tempToken, code) else api.twoFactor(tempToken, code))
+        val risposta = if (recovery) api.recovery(tempToken, code) else api.twoFactor(tempToken, code)
+        refreshLock.withLock { handle(risposta) }
     } catch (e: CancellationException) {
         throw e
     } catch (e: Exception) {
@@ -157,8 +160,10 @@ class SessionManager(
 
     /** Rinnova la sessione se il server lo ritiene utile. Mai un errore verso l'esterno. */
     suspend fun refresh() = refreshLock.withLock {
+        var rejectedToken = ""
         try {
             val now = synchronized(guard) { current?.takeIf { statusFlow.value is SessionStatus.Valid } } ?: return@withLock
+            rejectedToken = now.token
             val result = api.refresh(now.token)
             val newToken = result.newToken ?: return@withLock
             val data = SessionData(
@@ -181,7 +186,7 @@ class SessionManager(
         } catch (e: CancellationException) {
             throw e
         } catch (e: EzbException.Unauthorized) {
-            markExpired()
+            markExpired(rejectedToken)
         } catch (_: Exception) {
             // rete o server: la sessione resta com'è
         }
@@ -197,7 +202,8 @@ class SessionManager(
         }
     }
 
-    suspend fun logout() {
+    /** Con il lucchetto del rinnovo: un rinnovo in corso finisce prima, e non può far rivivere la sessione. */
+    suspend fun logout() = refreshLock.withLock {
         val token = token()
         if (token != null) {
             try {
@@ -217,8 +223,13 @@ class SessionManager(
         statusFlow.value = SessionStatus.None
     }
 
-    /** Il server ha rifiutato il token: la sessione è finita, serve un nuovo accesso. */
-    fun markExpired() = synchronized(guard) {
+    /**
+     * Il server ha rifiutato [rejectedToken]: se è ancora il token in uso la sessione è finita e serve un
+     * nuovo accesso. Se nel frattempo è stato sostituito (rinnovo, nuovo accesso) o la sessione non c'è più,
+     * non si fa nulla.
+     */
+    fun markExpired(rejectedToken: String) = synchronized(guard) {
+        if (current?.token != rejectedToken) return@synchronized
         store.clearSession()
         current = null
         statusFlow.value = SessionStatus.Expired

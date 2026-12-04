@@ -18,6 +18,7 @@ import it.finanze.app.security.AppLock
 import it.finanze.app.security.KeystoreCipher
 import it.finanze.app.security.SecretStore
 import it.finanze.app.session.EzbSessionApi
+import it.finanze.app.session.LoginSkip
 import it.finanze.app.session.SessionManager
 import it.finanze.app.session.SessionStatus
 import it.finanze.app.sync.PullSync
@@ -62,6 +63,9 @@ class AppContainer(private val context: Context, scope: CoroutineScope) {
         database()?.metadataDao()?.get(MetaKeys.PROFILE_USERNAME)
             ?: (sessions.status.value as? SessionStatus.Valid)?.username
     }
+
+    /** "Accedi senza login" o "Esci" scelti per il blocco in corso: sopravvive alla ricreazione dell'Activity. */
+    val loginSkip = LoginSkip()
 
     /** Chi tiene il database aperto (la shell con i suoi ViewModel) si registra qui per il blocco. */
     val session = SessionHooks()
@@ -202,6 +206,7 @@ class AppContainer(private val context: Context, scope: CoroutineScope) {
         context.deleteDatabase(FinanzeDatabase.FILE_NAME)
         imagesDir.deleteRecursively()
         sessions.clearLocal()
+        loginSkip.clear()
         secrets.wipe()
         cipher.deleteKey()
         WorkManager.getInstance(context).cancelUniqueWork(SyncWorker.NAME)

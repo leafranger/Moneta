@@ -18,6 +18,8 @@ data class LoginUi(
     val busy: Boolean = false,
     val error: String? = null,
     val recovery: Boolean = false,
+    /** Il server non è raggiungibile: la schermata mette in evidenza "Accedi senza login". */
+    val offline: Boolean = false,
 )
 
 /** Login con nome, password ed eventuale codice 2FA. Il token temporaneo resta qui, privato. */
@@ -34,7 +36,7 @@ class LoginViewModel(
     /** [password] viene azzerata da [SessionManager.login] a fine richiesta. */
     fun submitCredentials(name: String, password: CharArray) {
         if (_state.value.busy) return
-        _state.value = _state.value.copy(busy = true, error = null)
+        _state.value = _state.value.copy(busy = true, error = null, offline = false)
         viewModelScope.launch { apply(sessions.login(name.trim(), password)) }
     }
 
@@ -72,6 +74,7 @@ class LoginViewModel(
                     step = if (expired) LoginUiStep.CREDENTIALS else _state.value.step,
                     busy = false,
                     error = message(step.reason),
+                    offline = step.reason == LoginFailure.OFFLINE,
                 )
             }
         }

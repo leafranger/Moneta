@@ -17,6 +17,7 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
@@ -70,7 +71,7 @@ fun LoginScreen(vm: LoginViewModel, onSkip: () -> Unit) {
                 OutlinedTextField(
                     value = name,
                     onValueChange = { name = it },
-                    label = { Text("Nome utente") },
+                    label = { Text("Nome utente o email") },
                     singleLine = true,
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Email),
                     modifier = Modifier.fillMaxWidth(),
@@ -123,7 +124,16 @@ fun LoginScreen(vm: LoginViewModel, onSkip: () -> Unit) {
         state.error?.let {
             Text(it, style = MaterialTheme.typography.bodyLarge, color = MaterialTheme.colorScheme.tertiary)
         }
-        TextButton(onClick = onSkip) { Text("Accedi senza login") }
+        // Con il server irraggiungibile (fuori casa) saltare è la scelta giusta: diventa il pulsante principale
+        if (state.offline) {
+            FilledTonalButton(
+                onClick = onSkip,
+                shape = RoundedCornerShape(18.dp),
+                modifier = Modifier.fillMaxWidth().heightIn(min = 56.dp),
+            ) { Text("Accedi senza login") }
+        } else {
+            TextButton(onClick = onSkip) { Text("Accedi senza login") }
+        }
     }
 }
 

@@ -15,6 +15,11 @@ import it.finanze.ezb.EzbException
 import it.finanze.ezb.dto.AuthResponseDto
 import it.finanze.ezb.dto.TokenRefreshDto
 import it.finanze.ezb.dto.UserInfoDto
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.runTest
 import kotlinx.serialization.json.Json
 import org.junit.Assert.assertEquals
@@ -51,6 +56,7 @@ class SessionManagerTest {
         var codeResult: () -> AuthResponseDto = { AuthResponseDto("tok2", false, UserInfoDto("mirko", "Mirko")) }
         var refreshResult: () -> TokenRefreshDto = { TokenRefreshDto() }
         var revokeError: Exception? = null
+        var onRefresh: suspend () -> Unit = {}
 
         override suspend fun login(loginName: String, password: String): AuthResponseDto {
             calls += "login"; return loginResult()
@@ -62,7 +68,7 @@ class SessionManagerTest {
             calls += "recovery:$tempToken:$recoveryCode"; return codeResult()
         }
         override suspend fun refresh(token: String): TokenRefreshDto {
-            calls += "refresh:$token"; return refreshResult()
+            calls += "refresh:$token"; onRefresh(); return refreshResult()
         }
         override suspend fun revoke(token: String, tokenId: String) {
             calls += "revoke:$token:$tokenId"; revokeError?.let { throw it }
@@ -245,6 +251,47 @@ class SessionManagerTest {
         api.refreshResult = { throw EzbException.Unauthorized(202002) }
         m.refresh()
         assertEquals(SessionStatus.Expired, m.status.value)
+        assertNull(m.token())
+        assertFalse(tmp.root.resolve("session.bin").exists())
+    }
+
+    @Test
+    fun markExpiredAgisceSoloSulTokenInUso() = runTest {
+        salvata("attuale")
+        val m = manager()
+        m.onUnlocked()
+        m.markExpired("vecchio")
+        assertTrue(m.status.value is SessionStatus.Valid)
+        assertEquals("attuale", m.token())
+        assertEquals("attuale", tokenSalvato())
+
+        m.markExpired("attuale")
+        assertEquals(SessionStatus.Expired, m.status.value)
+        assertNull(m.token())
+        assertFalse(tmp.root.resolve("session.bin").exists())
+    }
+
+    @Test
+    fun logoutAspettaUnRinnovoInCorso() = runBlocking {
+        salvata("vecchio", issuedAt = now - 2 * day)
+        val m = manager()
+        m.onUnlocked()
+        val dentro = CompletableDeferred<Unit>()
+        val via = CompletableDeferred<Unit>()
+        api.refreshResult = { TokenRefreshDto("nuovo", "id-vecchio", UserInfoDto("mirko", "Mirko")) }
+        api.onRefresh = { dentro.complete(Unit); via.await() }
+        val rinnovo = launch(Dispatchers.Default) { m.refresh() }
+        dentro.await()
+        val uscita = launch(Dispatchers.Default) { m.logout() }
+        // Il logout aspetta: finché il rinnovo non è finito non ha chiamato il server
+        delay(100)
+        assertFalse(api.calls.any { it.startsWith("logout:") })
+        via.complete(Unit)
+        rinnovo.join()
+        uscita.join()
+        // Il logout chiude il token nuovo e la sessione non rivive
+        assertTrue("logout:nuovo" in api.calls)
+        assertEquals(SessionStatus.None, m.status.value)
         assertNull(m.token())
         assertFalse(tmp.root.resolve("session.bin").exists())
     }

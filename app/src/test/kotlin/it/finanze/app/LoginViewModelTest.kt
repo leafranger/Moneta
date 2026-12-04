@@ -63,12 +63,13 @@ class LoginViewModelTest {
         SessionManager(SecretStore(tmp.root, Cifrario()), api, { 1_000_000_000L }) { null },
     ) { fatti++ }
 
-    private fun provaErrore(errore: Exception, atteso: String) {
+    private fun provaErrore(errore: Exception, atteso: String, offline: Boolean = false) {
         api.login = { throw errore }
         val vm = vm()
         vm.submitCredentials("mirko", "pw".toCharArray())
         assertEquals(atteso, vm.state.value.error)
         assertFalse(vm.state.value.busy)
+        assertEquals(offline, vm.state.value.offline)
         assertEquals(0, fatti)
     }
 
@@ -79,7 +80,7 @@ class LoginViewModelTest {
     fun troppiTentativi() = provaErrore(EzbException.Api(200018, "x", 400), "Troppi tentativi, riprova tra un minuto")
 
     @Test
-    fun offline() = provaErrore(EzbException.Network(IOException("x")), "Il login funziona solo da casa")
+    fun offline() = provaErrore(EzbException.Network(IOException("x")), "Il login funziona solo da casa", offline = true)
 
     @Test
     fun erroreSconosciuto() = provaErrore(IllegalStateException("x"), "Login non riuscito")

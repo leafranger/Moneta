@@ -1,6 +1,7 @@
 package it.finanze.app
 
 import it.finanze.app.session.LoginGate
+import it.finanze.app.session.LoginSkip
 import it.finanze.app.session.SessionStatus
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -19,6 +20,19 @@ class LoginGateTest {
         assertFalse(LoginGate.mustShow(SessionStatus.None, 3, 3, true))
         assertTrue(LoginGate.mustShow(SessionStatus.None, 3, 4, true))
         assertTrue(LoginGate.mustShow(SessionStatus.None, null, 3, true))
+    }
+
+    @Test
+    fun loSaltoSopravvivePerTuttoIlBlocco() {
+        val salto = LoginSkip()
+        assertTrue(LoginGate.mustShow(SessionStatus.None, salto.epoch.value, 2, true))
+        salto.skip(2)
+        // Girare il telefono ricrea l'Activity ma non il contenitore: il valore resta
+        assertFalse(LoginGate.mustShow(SessionStatus.None, salto.epoch.value, 2, true))
+        // Un nuovo blocco lo invalida da solo
+        assertTrue(LoginGate.mustShow(SessionStatus.None, salto.epoch.value, 3, true))
+        salto.clear()
+        assertTrue(LoginGate.mustShow(SessionStatus.None, salto.epoch.value, 2, true))
     }
 
     @Test
