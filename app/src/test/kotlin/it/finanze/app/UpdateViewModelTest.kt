@@ -12,6 +12,7 @@ import it.finanze.app.update.SemVer
 import it.finanze.app.update.UpdateStatus
 import it.finanze.app.update.UpdateViewModel
 import it.finanze.app.update.cachedUpdate
+import it.finanze.app.update.UpdateChecker
 import it.finanze.app.update.hasInstallableUpdate
 import it.finanze.app.update.parseReleases
 import java.io.File
@@ -224,6 +225,18 @@ class UpdateViewModelTest {
     }
 
     private fun nuovaRelease() = parseReleases(RELEASES_JSON).first()
+
+    @Test fun ilControlloInBackgroundSalvaLaCache() = kotlinx.coroutines.runBlocking {
+        source.fetchResult = ok(expiry = LocalDate.of(2027, 1, 1))
+        val esito = UpdateChecker(source, prefs) { adesso }.refresh()
+        assertTrue(esito is FetchResult.Ok)
+        assertEquals(RELEASES_JSON, prefs.releasesCache)
+        assertEquals(adesso, prefs.lastUpdateCheck)
+        assertEquals("2027-01-01", prefs.githubTokenExpiry)
+        source.fetchResult = FetchResult.Offline
+        UpdateChecker(source, prefs) { adesso + 10 }.refresh()
+        assertEquals(adesso, prefs.lastUpdateCheck)
+    }
 
     @Test fun pallinoSoloDoveSiInstalla() {
         prefs.releasesCache = RELEASES_JSON

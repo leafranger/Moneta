@@ -19,8 +19,6 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
-import okhttp3.HttpUrl.Companion.toHttpUrl
-import okhttp3.OkHttpClient
 
 sealed interface UpdateStatus {
     /** Build senza token di GitHub. */
@@ -108,12 +106,9 @@ class UpdateViewModel(
         if (stato !is UpdateStatus.Ready) cancellaApk()
         _ui.update { it.copy(status = UpdateStatus.Checking) }
         controllo = viewModelScope.launch {
-            when (val esito = src.fetch()) {
+            when (val esito = UpdateChecker(src, prefs, clock).refresh()) {
                 is FetchResult.Ok -> {
-                    val adesso = clock()
-                    prefs.releasesCache = esito.rawJson
-                    prefs.lastUpdateCheck = adesso
-                    esito.tokenExpiry?.let { prefs.githubTokenExpiry = it.toString() }
+                    val adesso = prefs.lastUpdateCheck
                     _ui.update { ui ->
                         val nuova = newerThan(ui.installed, esito.releases)
                         ui.copy(
@@ -186,11 +181,8 @@ class UpdateViewModel(
     companion object {
         fun factory(container: AppContainer, cacheDir: File, installer: ApkInstall): ViewModelProvider.Factory = viewModelFactory {
             initializer {
-                val token = BuildConfig.GITHUB_TOKEN
                 UpdateViewModel(
-                    source = token.takeIf { it.isNotBlank() }?.let {
-                        GitHubReleases(OkHttpClient(), "https://api.github.com/".toHttpUrl(), BuildConfig.GITHUB_OWNER, BuildConfig.GITHUB_REPO, it)
-                    },
+                    source = UpdateChecker.buildSource(),
                     prefs = container.prefs,
                     installed = installedVersion(),
                     cacheDir = cacheDir,

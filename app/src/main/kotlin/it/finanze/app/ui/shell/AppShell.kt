@@ -99,6 +99,12 @@ import it.finanze.app.ui.updates.UpdatesScreen
 import it.finanze.app.update.PackageApkInstaller
 import it.finanze.app.update.UpdateViewModel
 import it.finanze.app.update.hasInstallableUpdate
+import it.finanze.app.update.cachedUpdate
+import it.finanze.app.update.shouldAutoCheck
+import it.finanze.app.update.toastFor
+import it.finanze.app.update.UpdateChecker
+import it.finanze.app.ui.updates.UpdateToast
+import androidx.compose.foundation.layout.navigationBarsPadding
 import it.finanze.app.update.installedVersion
 import kotlin.math.abs
 import kotlinx.coroutines.delay
@@ -216,6 +222,25 @@ private fun Shell(
     val conferma = remember(secondiAnnulla) { stato.snackbar(secondiAnnulla) }
     // Pallino "nuova" nel menu: dall'ultima risposta di GitHub salvata, senza rete
     val aggiornamento = remember(versionePrefs) { hasInstallableUpdate(container.prefs, installedVersion(), BuildConfig.UPDATES_INSTALLABLE) }
+    // All'apertura: controllo in background (al massimo ogni ora), poi l'avviso una volta per versione
+    LaunchedEffect(Unit) {
+        val adesso = System.currentTimeMillis() / 1000
+        if (BuildConfig.UPDATES_INSTALLABLE && shouldAutoCheck(adesso, container.prefs.lastUpdateCheck)) {
+            UpdateChecker.buildSource()?.let { UpdateChecker(it, container.prefs) { System.currentTimeMillis() / 1000 }.refresh() }
+        }
+    }
+    val disponibile = remember(versionePrefs) {
+        if (BuildConfig.UPDATES_INSTALLABLE) cachedUpdate(container.prefs, installedVersion())?.version else null
+    }
+    val paginaAggiornamenti = overlay is Overlay.Updates
+    LaunchedEffect(disponibile, paginaAggiornamenti) {
+        if (paginaAggiornamenti) stato.updateToast = null
+        val v = toastFor(disponibile, stato.updateToastShown, paginaAggiornamenti) ?: return@LaunchedEffect
+        stato.updateToastShown = v
+        stato.updateToast = v
+        delay(8_000)
+        stato.updateToast = null
+    }
 
     // Finita la finestra di "Annulla" senza annullare, la spesa può partire: la push tiene ferme le righe più giovani.
     // Se si annulla (o arriva un'altra conferma) l'effetto riparte con un'altra chiave e questo invio non c'è.
@@ -428,6 +453,20 @@ private fun Shell(
                 }
                 else -> Unit
             }
+        }
+
+        if (overlay == null) {
+            UpdateToast(
+                version = stato.updateToast,
+                onUpdate = {
+                    stato.updateToast = null
+                    overlay = Overlay.Updates()
+                },
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .navigationBarsPadding()
+                    .padding(start = 16.dp, end = 16.dp, bottom = 92.dp),
+            )
         }
 
         if (overlay == Overlay.ComingSoon) InArrivo(onDismiss = { overlay = null })

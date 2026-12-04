@@ -34,6 +34,12 @@ class ShellState(private val session: SessionHooks? = null) : ViewModel() {
     /** Pagina aperta sopra le schede; QuickEntry non è salvabile in un Bundle, per questo sta qui. */
     var overlay: Overlay? by mutableStateOf(null)
 
+    /** Ultima versione annunciata con l'avviso di aggiornamento: una volta per versione finché il processo vive. */
+    var updateToastShown: it.finanze.app.update.SemVer? = null
+
+    /** Avviso di aggiornamento visibile ora (la versione annunciata). */
+    var updateToast: it.finanze.app.update.SemVer? by mutableStateOf(null)
+
     /** Vero se si può sostituire la schermata senza perdere lavoro: nessuna pagina di inserimento, modifica o conflitto. */
     val atSafePoint: Boolean
         get() = when (overlay) {
