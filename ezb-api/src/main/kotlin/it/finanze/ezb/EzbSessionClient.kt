@@ -60,9 +60,10 @@ class EzbSessionClient(private val config: EzbConfig) {
                 it.code == 401 -> decodeEnvelope(it, Boolean.serializer())
                 !it.isSuccessful -> throw EzbException.UnexpectedResponse(it.code, it.header("Content-Type"))
             }
-            // Una pagina o un JSON al posto dell'immagine non si salva: se il tipo c'è, deve essere image/*
-            val tipo = it.header("Content-Type")
-            if (tipo != null && !tipo.trim().startsWith("image/", ignoreCase = true)) {
+            // Una pagina o un JSON al posto dell'immagine non si salva. Si rifiutano solo i tipi testuali:
+            // un server o un proxy può servire le foto come application/octet-stream.
+            val tipo = it.header("Content-Type")?.substringBefore(';')?.trim()?.lowercase()
+            if (tipo != null && (tipo.startsWith("text/") || tipo == "application/json" || tipo.endsWith("+json"))) {
                 throw EzbException.UnexpectedResponse(it.code, tipo)
             }
             try {
