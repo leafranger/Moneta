@@ -1,6 +1,12 @@
 // App Android "Moneta": client di ezBookkeeping 2.2.0
 import java.time.Duration
 
+// Segreti delle release, solo da variabili d'ambiente (mai nella repo): vedi CLAUDE.md
+val githubToken: String = System.getenv("MONETA_GITHUB_TOKEN").orEmpty()
+val keystoreFile = file(System.getenv("MONETA_KEYSTORE_PATH") ?: "${System.getProperty("user.home")}/.moneta/moneta-release.jks")
+val keystorePassword: String? = System.getenv("MONETA_KEYSTORE_PASSWORD")
+val releaseSigning = keystorePassword != null && keystoreFile.exists()
+
 plugins {
     alias(libs.plugins.android.application)
     alias(libs.plugins.kotlin.android)
@@ -17,12 +23,47 @@ android {
         applicationId = "it.finanze.app"
         minSdk = 31
         targetSdk = 36
-        versionCode = 1
-        versionName = "0.1.0"
+        // A ogni rilascio: versionCode +1 e versionName secondo CLAUDE.md, più la voce in CHANGELOG.md
+        versionCode = 2
+        versionName = "0.3.0"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
+
+        buildConfigField("String", "GITHUB_TOKEN", "\"$githubToken\"")
+        buildConfigField("String", "GITHUB_OWNER", "\"leafranger\"")
+        buildConfigField("String", "GITHUB_REPO", "\"Moneta\"")
+        manifestPlaceholders["appLabel"] = "Moneta"
     }
 
-    buildFeatures { compose = true }
+    signingConfigs {
+        if (releaseSigning) {
+            create("release") {
+                storeFile = keystoreFile
+                storePassword = keystorePassword
+                keyAlias = "moneta"
+                keyPassword = System.getenv("MONETA_KEY_PASSWORD") ?: keystorePassword
+            }
+        }
+    }
+
+    buildTypes {
+        // Senza la chiave la release resta non firmata: scripts/rilascia.ps1 si rifiuta di pubblicarla
+        getByName("release") {
+            isMinifyEnabled = false
+            if (releaseSigning) signingConfig = signingConfigs.getByName("release")
+            buildConfigField("boolean", "UPDATES_INSTALLABLE", "true")
+        }
+        // App separata ("Moneta Debug"): convive con quella delle release senza conflitti di firma
+        getByName("debug") {
+            applicationIdSuffix = ".debug"
+            manifestPlaceholders["appLabel"] = "Moneta Debug"
+            buildConfigField("boolean", "UPDATES_INSTALLABLE", "false")
+        }
+    }
+
+    buildFeatures {
+        compose = true
+        buildConfig = true
+    }
 
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
