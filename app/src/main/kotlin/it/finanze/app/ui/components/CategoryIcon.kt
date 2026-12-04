@@ -1,5 +1,6 @@
 package it.finanze.app.ui.components
 
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.size
 import androidx.compose.material3.Icon
@@ -9,6 +10,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.lerp
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.clearAndSetSemantics
@@ -25,6 +27,7 @@ import it.finanze.app.domain.CategoryNode
 import it.finanze.app.domain.EzbGlyph
 import it.finanze.app.domain.EzbIconFont
 import it.finanze.app.domain.EzbIcons
+import it.finanze.app.ui.images.rememberCachedImage
 import it.finanze.app.ui.theme.contrastRatio
 
 /** Sfondo su cui si leggono le icone (il fondo scuro dell'app). */
@@ -47,7 +50,7 @@ private fun EzbIconFont.family(): FontFamily = when (this) {
  * sottocategoria senza icona usa quella del genitore: è il chiamante a passare il genitore.
  */
 fun CategoryEntity.badge(): Pair<EzbGlyph, Color?> =
-    EzbIcons.category(icon) to EzbIcons.color(color)?.let { Color(it) }
+    EzbIcons.category(icon, iconType) to EzbIcons.color(color)?.let { Color(it) }
 
 /** Icona e colore di un nodo del selettore (già ereditati dalla principale); null = categoria non scelta. */
 fun CategoryNode?.badge(): Pair<EzbGlyph, Color?> =
@@ -77,9 +80,16 @@ fun CategoryIcon(icon: ImageVector, color: Color?, size: Dp = 24.dp, modifier: M
 /**
  * Icona di categoria di ezBookkeeping: il glifo Line Awesome della web UI, alto [size], senza
  * riquadro, nel colore della categoria. Decorativa come la versione con [ImageVector]: TalkBack la salta.
+ * Un'icona personalizzata già scaricata si disegna com'è, senza tinta, alla stessa [size].
  */
 @Composable
 fun CategoryIcon(glyph: EzbGlyph, color: Color?, size: Dp = 24.dp, modifier: Modifier = Modifier) {
+    val px = with(LocalDensity.current) { size.roundToPx() }
+    val personalizzata = glyph.customIconId?.let { rememberCachedImage(EzbIcons.customIconPath(it), px) }
+    if (personalizzata != null) {
+        Image(personalizzata, contentDescription = null, contentScale = ContentScale.Fit, modifier = modifier.size(size).clearAndSetSemantics {})
+        return
+    }
     // In dp e non in sp: l'icona non cresce con la dimensione del testo di sistema, come le altre icone
     val fontSize = with(LocalDensity.current) { size.toSp() }
     Box(modifier.size(size).clearAndSetSemantics {}, contentAlignment = Alignment.Center) {

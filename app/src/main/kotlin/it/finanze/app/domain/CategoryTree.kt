@@ -25,7 +25,7 @@ fun buildTree(categories: List<CategoryEntity>, categoryType: Int): List<Categor
         .mapNotNull { padre ->
             val figlie = figliPerPadre[padre.id].orEmpty().sortedBy { it.displayOrder }
             if (figlie.isEmpty()) return@mapNotNull null
-            val iconaPadre = EzbIcons.category(padre.icon)
+            val iconaPadre = EzbIcons.category(padre.icon, padre.iconType)
             val colorePadre = EzbIcons.color(padre.color)
             CategoryNode(
                 id = padre.id,
@@ -36,7 +36,7 @@ fun buildTree(categories: List<CategoryEntity>, categoryType: Int): List<Categor
                     CategoryNode(
                         id = f.id,
                         name = f.name,
-                        icon = if (f.icon.isBlank()) iconaPadre else EzbIcons.category(f.icon),
+                        icon = if (f.icon.isBlank()) iconaPadre else EzbIcons.category(f.icon, f.iconType),
                         color = EzbIcons.color(f.color) ?: colorePadre,
                         children = emptyList(),
                     )

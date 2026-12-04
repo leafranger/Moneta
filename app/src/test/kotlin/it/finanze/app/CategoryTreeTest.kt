@@ -79,4 +79,14 @@ class CategoryTreeTest {
         val nodi = recentNodes(listOf("21", "11").map { id -> categorie.first { it.id == id } }, albero)
         assertEquals(listOf("21", "11"), nodi.map { it.id })
     }
+
+    @Test
+    fun iconaPersonalizzataEreditata() {
+        val lista = listOf(
+            cat("1", "0").copy(icon = "123456789012", iconType = 1),
+            cat("11", "1"),
+        )
+        val figlia = buildTree(lista, 2).first().children.first()
+        assertEquals("123456789012", figlia.icon?.customIconId)
+    }
 }
