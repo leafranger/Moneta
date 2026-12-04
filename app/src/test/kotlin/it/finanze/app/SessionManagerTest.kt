@@ -216,16 +216,20 @@ class SessionManagerTest {
         cipher.locked = true
         api.refreshResult = { TokenRefreshDto("nuovo", "id-vecchio", UserInfoDto("mirko", "Mirko")) }
         m.refresh()
-        assertEquals(listOf("refresh:vecchio"), api.calls)
-        assertEquals("nuovo", m.token())
+        assertEquals(listOf("refresh:vecchio", "logout:nuovo"), api.calls)
+        assertEquals("vecchio", m.token())
         assertEquals("vecchio", tokenSalvato())
 
         cipher.locked = false
+        m.onLocked()
         m.onUnlocked()
-        assertEquals("nuovo", tokenSalvato())
-        api.refreshResult = { TokenRefreshDto() }
+        api.refreshResult = { TokenRefreshDto("nuovo2", "id-vecchio", UserInfoDto("mirko", "Mirko")) }
         m.refresh()
-        assertEquals(listOf("refresh:vecchio", "revoke:nuovo:id-vecchio", "refresh:nuovo"), api.calls)
+        assertEquals("nuovo2", tokenSalvato())
+        assertEquals(
+            listOf("refresh:vecchio", "logout:nuovo", "refresh:vecchio", "revoke:nuovo2:id-vecchio"),
+            api.calls,
+        )
     }
 
     @Test

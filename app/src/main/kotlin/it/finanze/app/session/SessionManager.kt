@@ -50,8 +50,8 @@ enum class LoginFailure {
  * cifrato; in memoria dopo lo sblocco, fino a [onLocked].
  *
  * Il rinnovo crea un token nuovo e revoca il vecchio solo dopo aver salvato il nuovo. Se il salvataggio
- * fallisce (chiave Keystore scaduta) il nuovo resta in memoria con l'id da revocare, e si salva al
- * prossimo [onUnlocked]; la revoca parte al successivo [refresh].
+ * fallisce (chiave Keystore scaduta) il nuovo token si chiude subito sul server (logout), il vecchio
+ * resta in uso e su disco, e non rimane nulla in sospeso: si riprova al prossimo rinnovo.
  */
 class SessionManager(
     private val store: SecretStore,
@@ -68,28 +68,8 @@ class SessionManager(
     /** Sessione in uso (in memoria); null se bloccata, scaduta o assente. */
     private var current: SessionData? = null
 
-    /** Sessione nuova non ancora scritta su disco, e id del token vecchio da revocare dopo il salvataggio. */
-    private var unsaved: SessionData? = null
-    private var oldTokenId: String? = null
-
-    /** Token nuovo già salvato, in attesa della revoca del vecchio. */
-    private var revokeAfter: Pair<String, String>? = null
 
     fun onUnlocked() = synchronized(guard) {
-        val pending = unsaved
-        if (pending != null) {
-            try {
-                store.saveSession(Json.encodeToString(SessionData.serializer(), pending))
-                unsaved = null
-                oldTokenId?.let { revokeAfter = pending.token to it }
-                oldTokenId = null
-            } catch (_: SecretError) {
-                // resta in memoria, si riprova al prossimo sblocco
-            }
-            current = pending
-            publish(pending)
-            return@synchronized
-        }
         val data = try {
             store.loadSession()?.let { Json.decodeFromString(SessionData.serializer(), it) }
         } catch (_: SecretError) {
@@ -108,9 +88,6 @@ class SessionManager(
 
     fun onLocked() = synchronized(guard) {
         current = null
-        unsaved = null
-        oldTokenId = null
-        revokeAfter = null
     }
 
     fun token(): String? = synchronized(guard) { if (statusFlow.value is SessionStatus.Valid) current?.token else null }
@@ -150,9 +127,6 @@ class SessionManager(
         }
         synchronized(guard) {
             current = data
-            unsaved = null
-            oldTokenId = null
-            revokeAfter = null
             publish(data)
         }
         return LoginStep.Done
@@ -184,7 +158,6 @@ class SessionManager(
     /** Rinnova la sessione se il server lo ritiene utile. Mai un errore verso l'esterno. */
     suspend fun refresh() = refreshLock.withLock {
         try {
-            flushRevoke()
             val now = synchronized(guard) { current?.takeIf { statusFlow.value is SessionStatus.Valid } } ?: return@withLock
             val result = api.refresh(now.token)
             val newToken = result.newToken ?: return@withLock
@@ -193,26 +166,18 @@ class SessionManager(
                 result.user?.username ?: now.username,
                 result.user?.nickname ?: now.nickname,
             )
-            val saved = try {
+            try {
                 store.saveSession(Json.encodeToString(SessionData.serializer(), data))
-                true
             } catch (_: SecretError) {
-                false
+                // Chiave scaduta: il token nuovo non si può tenere, lo si chiude e si resta sul vecchio
+                discard(newToken)
+                return@withLock
             }
             synchronized(guard) {
                 current = data
                 publish(data)
-                if (saved) {
-                    unsaved = null
-                    oldTokenId = null
-                    revokeAfter = result.oldTokenId?.let { newToken to it }
-                } else {
-                    unsaved = data
-                    oldTokenId = result.oldTokenId
-                    revokeAfter = null
-                }
             }
-            flushRevoke()
+            result.oldTokenId?.let { revokeQuietly(newToken, it) }
         } catch (e: CancellationException) {
             throw e
         } catch (e: EzbException.Unauthorized) {
@@ -223,8 +188,7 @@ class SessionManager(
     }
 
     /** Revoca del token vecchio dopo un salvataggio riuscito; un errore si ignora (scade da solo). */
-    private suspend fun flushRevoke() {
-        val (token, id) = synchronized(guard) { revokeAfter.also { revokeAfter = null } } ?: return
+    private suspend fun revokeQuietly(token: String, id: String) {
         try {
             api.revoke(token, id)
         } catch (e: CancellationException) {
@@ -250,9 +214,6 @@ class SessionManager(
     fun clearLocal() = synchronized(guard) {
         store.clearSession()
         current = null
-        unsaved = null
-        oldTokenId = null
-        revokeAfter = null
         statusFlow.value = SessionStatus.None
     }
 
@@ -260,9 +221,6 @@ class SessionManager(
     fun markExpired() = synchronized(guard) {
         store.clearSession()
         current = null
-        unsaved = null
-        oldTokenId = null
-        revokeAfter = null
         statusFlow.value = SessionStatus.Expired
     }
 
