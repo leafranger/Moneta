@@ -34,6 +34,13 @@ class ShellState(private val session: SessionHooks? = null) : ViewModel() {
     /** Pagina aperta sopra le schede; QuickEntry non è salvabile in un Bundle, per questo sta qui. */
     var overlay: Overlay? by mutableStateOf(null)
 
+    /** Vero se si può sostituire la schermata senza perdere lavoro: nessuna pagina di inserimento, modifica o conflitto. */
+    val atSafePoint: Boolean
+        get() = when (overlay) {
+            is Overlay.Amount, is Overlay.Edit, is Overlay.Conflict -> false
+            else -> true
+        }
+
     private var conferma: SaveSnackbarState? = null
 
     /** Archivio del [posto] per [key] (confronto per identità); una chiave nuova svuota il precedente. */

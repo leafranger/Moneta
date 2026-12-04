@@ -100,6 +100,22 @@ class ShellStateTest {
     }
 
     @Test
+    fun puntoSicuro() {
+        val stato = ShellState()
+        assertTrue(stato.atSafePoint)
+        stato.overlay = Overlay.Settings()
+        assertTrue(stato.atSafePoint)
+        stato.overlay = Overlay.ComingSoon
+        assertTrue(stato.atSafePoint)
+        stato.overlay = Overlay.Amount(null, TxKind.EXPENSE)
+        assertFalse(stato.atSafePoint)
+        stato.overlay = Overlay.Edit("a")
+        assertFalse(stato.atSafePoint)
+        stato.overlay = Overlay.Conflict("a")
+        assertFalse(stato.atSafePoint)
+    }
+
+    @Test
     fun confermaRicreataSoloSeCambiaLaDurata() {
         val stato = ShellState()
         val c = stato.snackbar(5)

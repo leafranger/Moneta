@@ -34,9 +34,13 @@ import it.finanze.app.ui.lock.KeyInvalidatedScreen
 import it.finanze.app.ui.lock.LockScreen
 import it.finanze.app.ui.lock.NoSecureLockScreen
 import it.finanze.app.ui.lock.lockReason
+import it.finanze.app.session.LoginGate
+import it.finanze.app.ui.login.LoginScreen
+import it.finanze.app.ui.login.LoginViewModel
 import it.finanze.app.ui.setup.SetupScreen
 import it.finanze.app.ui.setup.SetupViewModel
 import it.finanze.app.ui.shell.AppShell
+import it.finanze.app.ui.shell.ShellState
 import it.finanze.app.ui.theme.MonetaTheme
 import kotlinx.coroutines.launch
 
@@ -51,6 +55,9 @@ class MainActivity : FragmentActivity() {
 
     /** Mostra la schermata del token anche se ce n'è già uno (azione "Sostituisci token"). */
     private val replacingToken = mutableStateOf(false)
+
+    /** Epoca di blocco per cui si è scelto "Accedi senza login"; il login torna dopo un nuovo blocco. */
+    val skippedLoginEpoch = mutableStateOf<Int?>(null)
 
     /** Vive nell'Activity, non nella composizione: l'impronta parte una sola volta per blocco. */
     private val autoUnlock = AutoUnlock()
@@ -119,7 +126,15 @@ class MainActivity : FragmentActivity() {
             }
             !container.hasToken() || replacingToken.value -> Safe { Setup() }
             // La shell gestisce da sé le barre di sistema (barra di navigazione fino al bordo)
-            else -> Home(db)
+            else -> {
+                val sessione by container.sessions.status.collectAsState()
+                val shell: ShellState = viewModel { ShellState(container.session) }
+                if (LoginGate.mustShow(sessione, skippedLoginEpoch.value, lockEpoch, shell.atSafePoint)) {
+                    Safe { Login() }
+                } else {
+                    Home(db)
+                }
+            }
         }
     }
 
@@ -144,6 +159,12 @@ class MainActivity : FragmentActivity() {
             onKeyInvalidated = { keyInvalidated.value = true },
             onCancel = if (container.hasToken()) ({ replacingToken.value = false }) else null,
         )
+    }
+
+    @Composable
+    private fun Login() {
+        val vm = viewModel { LoginViewModel(container.sessions) { container.requestImages() } }
+        LoginScreen(vm, onSkip = { skippedLoginEpoch.value = container.lock.lockEpoch.value })
     }
 
     @Composable
