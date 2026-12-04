@@ -7,6 +7,13 @@ Le note di ogni versione diventano il testo della release su GitHub e compaiono 
 
 ## [Non rilasciato]
 
+## [0.3.2] - 2026-12-04
+
+### Novità
+- **Avviso di aggiornamento**: all'apertura Moneta controlla se c'è una versione nuova e lo dice con un avviso in basso; "Aggiorna" porta dritto alla pagina Aggiornamenti.
+- **Pagina Aggiornamenti più pulita**: la versione installata in grande, lo stato solo quando c'è qualcosa da fare, ultimo controllo e scadenza dell'accesso in una riga.
+- **Novità per versione** in riquadri che si aprono con un tocco, dalla più recente (già aperta); si vedono le ultime 11 versioni.
+
 ## [0.3.1] - 2026-12-04
 
 ### Correzioni
