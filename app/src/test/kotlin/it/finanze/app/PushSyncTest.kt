@@ -5,21 +5,31 @@ import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import it.finanze.app.FakeServer.Behaviour
 import it.finanze.app.data.local.FinanzeDatabase
+import it.finanze.app.data.local.EditResult
 import it.finanze.app.data.local.LocalWriter
 import it.finanze.app.data.local.MetaKeys
 import it.finanze.app.data.local.NewPlace
 import it.finanze.app.data.local.NewTransaction
 import it.finanze.app.data.local.OutboxStatus
 import it.finanze.app.data.local.SyncStatus
+import it.finanze.app.data.local.TransactionEdit
+import it.finanze.app.data.local.TransactionEntity
+import it.finanze.app.data.remote.baseHash
 import it.finanze.app.data.remote.toCreateDto
+import it.finanze.app.data.remote.toEntity
 import it.finanze.app.sync.PullSync
 import it.finanze.app.sync.PushSync
 import it.finanze.app.sync.SyncState
 import it.finanze.ezb.EzbException
+import it.finanze.ezb.dto.GeoLocationDto
+import it.finanze.ezb.dto.PictureDto
 import it.finanze.ezb.dto.TagDto
 import it.finanze.ezb.dto.TransactionCreateDto
+import it.finanze.ezb.dto.TransactionDto
+import it.finanze.ezb.dto.TxType
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
+import kotlinx.serialization.json.Json
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
@@ -611,5 +621,358 @@ class PushSyncTest {
         assertEquals(listOf(nuovo, nuovo), inviati)
         assertEquals(1, server.transactions.size)
         assertEquals(SyncStatus.SYNCED, riga(id).syncStatus)
+    }
+
+    // --- Modifiche e cancellazioni (fase 2b.2) ---
+
+    private val suServer = TransactionDto(
+        id = "500", type = TxType.EXPENSE, categoryId = "5", time = 1_796_040_000, utcOffset = 60,
+        sourceAccountId = "2", sourceAmount = 1250, comment = "caffè", editable = true,
+    )
+
+    /** Transazione già sul server e scaricata sul telefono (`synced`); restituisce il localId. */
+    private suspend fun sincronizzata(dto: TransactionDto = suServer): String {
+        server.transactions += dto
+        val id = "L-${dto.id}"
+        db.transactionDao().insertLocal(dto.toEntity(id, now))
+        return id
+    }
+
+    /** Dal modulo di modifica: cambia solo l'importo, il resto come la riga. */
+    private suspend fun modifica(id: String, importo: Long) {
+        val r: TransactionEntity = riga(id)
+        val edit = TransactionEdit(
+            type = r.type, categoryId = r.categoryId, sourceAccountId = r.sourceAccountId,
+            destinationAccountId = r.destinationAccountId, sourceAmount = importo, destinationAmount = r.destinationAmount,
+            time = r.time, utcOffset = r.utcOffset, tagIds = r.tagIds.split(",").filter { it.isNotEmpty() },
+            comment = r.comment, hideAmount = r.hideAmount,
+        )
+        assertEquals(EditResult.OK, writer().modify(id, edit))
+    }
+
+    private suspend fun elimina(id: String) = assertEquals(EditResult.OK, writer().delete(id))
+
+    @Test
+    fun modifyInviaLaVersioneLocale() = runBlocking {
+        val id = sincronizzata()
+        modifica(id, 900)
+
+        assertEquals(SyncState.Done(now), sync().push())
+
+        val remoto = server.transactions.single()
+        assertEquals(900L, remoto.sourceAmount)
+        assertEquals(1, server.modifyCalls)
+        assertEquals(SyncStatus.SYNCED, riga(id).syncStatus)
+        assertEquals(remoto.baseHash(), riga(id).baseHash)
+        assertNull(riga(id).localChange)
+        assertNull(db.outboxDao().byEntity(id))
+    }
+
+    @Test
+    fun modificaNellaWebUiDiventaConflitto() = runBlocking {
+        val id = sincronizzata()
+        modifica(id, 900)
+        server.editOnServer("500") { it.copy(sourceAmount = 2000) }
+
+        assertEquals(SyncState.Done(now), sync().push())
+
+        assertEquals(0, server.modifyCalls)
+        assertEquals(SyncStatus.CONFLICT, riga(id).syncStatus)
+        assertEquals(OutboxStatus.CONFLICT, coda(id).status)
+        assertEquals(900L, riga(id).sourceAmount)
+        val snapshot = Json.decodeFromString(TransactionDto.serializer(), riga(id).serverSnapshot!!)
+        assertEquals(2000L, snapshot.sourceAmount)
+        assertEquals(false, riga(id).serverDeleted)
+        // Un conflitto non è un errore dell'invio
+        assertNull(db.metadataDao().get(MetaKeys.LAST_PUSH_ERROR))
+    }
+
+    @Test
+    fun conflittoRisoltoTenendoIlTelefonoArrivaSulServer() = runBlocking {
+        val id = sincronizzata()
+        modifica(id, 900)
+        server.editOnServer("500") { it.copy(sourceAmount = 2000) }
+        sync().push()
+        assertEquals(SyncStatus.CONFLICT, riga(id).syncStatus)
+
+        assertTrue(writer().keepLocal(id))
+        assertEquals(SyncState.Done(now), sync().push())
+
+        assertEquals(900L, server.transactions.single().sourceAmount)
+        assertEquals(1, server.modifyCalls)
+        assertEquals(SyncStatus.SYNCED, riga(id).syncStatus)
+        assertEquals(server.transactions.single().baseHash(), riga(id).baseHash)
+        assertNull(db.outboxDao().byEntity(id))
+    }
+
+    @Test
+    fun modifyDiUnaCancellataSulServerEConflitto() = runBlocking {
+        val id = sincronizzata()
+        modifica(id, 900)
+        server.deleteOnServer("500")
+
+        assertEquals(SyncState.Done(now), sync().push())
+
+        assertEquals(0, server.modifyCalls)
+        assertEquals(true, riga(id).serverDeleted)
+        assertNull(riga(id).serverSnapshot)
+        assertEquals(SyncStatus.CONFLICT, riga(id).syncStatus)
+        assertEquals(OutboxStatus.CONFLICT, coda(id).status)
+    }
+
+    @Test
+    fun deleteToglieDalServerEDalTelefono() = runBlocking {
+        val id = sincronizzata()
+        elimina(id)
+
+        assertEquals(SyncState.Done(now), sync().push())
+
+        assertEquals(1, server.deleteCalls)
+        assertTrue(server.transactions.isEmpty())
+        assertNull(db.transactionDao().byLocalId(id))
+        assertNull(db.outboxDao().byEntity(id))
+    }
+
+    @Test
+    fun deleteDiUnaGiaCancellataESuccesso() = runBlocking {
+        val id = sincronizzata()
+        elimina(id)
+        server.deleteOnServer("500")
+
+        assertEquals(SyncState.Done(now), sync().push())
+
+        assertEquals(0, server.deleteCalls)
+        assertNull(db.transactionDao().byLocalId(id))
+        assertNull(db.outboxDao().byEntity(id))
+        assertNull(db.metadataDao().get(MetaKeys.LAST_PUSH_ERROR))
+    }
+
+    @Test
+    fun deleteDopoModificaUnaSolaChiamata() = runBlocking {
+        val id = sincronizzata()
+        modifica(id, 900)
+        elimina(id)
+
+        assertEquals(SyncState.Done(now), sync().push())
+
+        assertEquals(1, server.deleteCalls)
+        assertEquals(0, server.modifyCalls)
+        assertTrue(server.transactions.isEmpty())
+        assertNull(db.transactionDao().byLocalId(id))
+    }
+
+    @Test
+    fun modifyArrivatoSenzaRispostaNonEConflitto() = runBlocking {
+        server.onModify = { if (server.modifyCalls == 1) Behaviour.SaveThenTimeout else Behaviour.Ok }
+        val id = sincronizzata()
+        modifica(id, 900)
+
+        assertEquals(SyncState.Offline, sync().push())
+        assertEquals(OutboxStatus.PENDING, coda(id).status)
+
+        now += 30
+        assertEquals(SyncState.Done(now), sync().push())
+
+        assertEquals(1, server.modifyCalls)
+        assertEquals(SyncStatus.SYNCED, riga(id).syncStatus)
+        assertEquals(server.transactions.single().baseHash(), riga(id).baseHash)
+        assertNull(riga(id).serverSnapshot)
+        assertNull(db.outboxDao().byEntity(id))
+    }
+
+    @Test
+    fun nullaDaAggiornareESuccesso() = runBlocking {
+        server.onModify = { Behaviour.Throw(EzbException.Api(FakeServer.NOTHING_WILL_BE_UPDATED, "nulla da aggiornare", 400)) }
+        val id = sincronizzata()
+        modifica(id, 900)
+
+        assertEquals(SyncState.Done(now), sync().push())
+
+        assertEquals(1, server.modifyCalls)
+        assertEquals(SyncStatus.SYNCED, riga(id).syncStatus)
+        assertNull(riga(id).localChange)
+        assertNull(db.outboxDao().byEntity(id))
+        assertNull(db.metadataDao().get(MetaKeys.LAST_PUSH_ERROR))
+    }
+
+    @Test
+    fun modifyRimandaFotoPosizioneETagNonMostrati() = runBlocking {
+        server.tags += listOf(
+            TagDto(id = "31", name = "Coop", groupId = "5"),
+            TagDto(id = "32", name = "Esselunga", groupId = "5"),
+            TagDto(id = "40", name = "Vecchio", groupId = "7", hidden = true),
+        )
+        val posizione = GeoLocationDto(45.4642, 9.19)
+        val id = sincronizzata(
+            suServer.copy(
+                tagIds = listOf("31", "32", "40"),
+                pictures = listOf(PictureDto("p1", "pictures/p1.jpg"), PictureDto("p2", "pictures/p2.jpg")),
+                geoLocation = posizione,
+            ),
+        )
+        modifica(id, 900)
+
+        assertEquals(SyncState.Done(now), sync().push())
+
+        val richiesta = server.modifyRequests.single()
+        assertEquals(listOf("p1", "p2"), richiesta.pictureIds.sorted())
+        assertEquals(posizione, richiesta.geoLocation)
+        assertEquals(listOf("31", "32", "40"), richiesta.tagIds.sorted())
+        assertEquals(2, server.transactions.single().pictures.size)
+        assertEquals(SyncStatus.SYNCED, riga(id).syncStatus)
+    }
+
+    @Test
+    fun rispostaSenzaFotoNonFaConflittoAllaModificaDopo() = runBlocking {
+        server.modifyResponseWithoutPictures = true
+        val id = sincronizzata(suServer.copy(pictures = listOf(PictureDto("p1", "pictures/p1.jpg"))))
+        modifica(id, 900)
+        assertEquals(SyncState.Done(now), sync().push())
+        assertEquals(server.transactions.single().baseHash(), riga(id).baseHash)
+
+        // Seconda modifica prima di qualunque download
+        modifica(id, 700)
+        assertEquals(SyncState.Done(now), sync().push())
+
+        assertEquals(2, server.modifyCalls)
+        assertEquals(700L, server.transactions.single().sourceAmount)
+        assertEquals(listOf("p1"), server.transactions.single().pictures.map { it.pictureId })
+        assertEquals(SyncStatus.SYNCED, riga(id).syncStatus)
+        assertNull(riga(id).serverSnapshot)
+        assertNull(db.outboxDao().byEntity(id))
+    }
+
+    @Test
+    fun modifyRifiutatoEFailed() = runBlocking {
+        server.onModify = { Behaviour.Throw(EzbException.Api(200001, "categoria inesistente", 400)) }
+        val id = sincronizzata()
+        modifica(id, 900)
+
+        assertEquals(SyncState.Done(now), sync().push())
+
+        assertEquals(OutboxStatus.FAILED, coda(id).status)
+        assertEquals("categoria inesistente (codice 200001)", coda(id).lastError)
+        assertEquals(SyncStatus.FAILED, riga(id).syncStatus)
+        assertNotNull(db.metadataDao().get(MetaKeys.LAST_PUSH_ERROR))
+    }
+
+    @Test
+    fun createPrimaDelleModify() = runBlocking {
+        val ordine = mutableListOf<String>()
+        server.onAdd = { ordine += "add"; Behaviour.Ok }
+        server.onModify = { ordine += "modify"; Behaviour.Ok }
+        val id = sincronizzata()
+        modifica(id, 900)
+        writer().save(spesa.copy(amountCents = 300))
+
+        assertEquals(SyncState.Done(now), sync().push())
+
+        assertEquals(listOf("add", "modify"), ordine)
+        assertEquals(0, db.outboxDao().countActive())
+    }
+
+    // --- Correzioni della revisione finale ---
+
+    @Test
+    fun tieniLaMiaConservaFotoEPosizioneDelServer() = runBlocking {
+        val id = sincronizzata()
+        modifica(id, 900)
+        val posizione = GeoLocationDto(45.4642, 9.19)
+        // Nella web UI: aggiunta una foto e la posizione
+        server.editOnServer("500") { it.copy(pictures = listOf(PictureDto("p1", "pictures/p1.jpg")), geoLocation = posizione) }
+        sync().push()
+        assertEquals(SyncStatus.CONFLICT, riga(id).syncStatus)
+
+        assertTrue(writer().keepLocal(id))
+        assertEquals(SyncState.Done(now), sync().push())
+
+        val richiesta = server.modifyRequests.single()
+        assertEquals(listOf("p1"), richiesta.pictureIds)
+        assertEquals(posizione, richiesta.geoLocation)
+        assertEquals(900L, server.transactions.single().sourceAmount)
+        assertEquals(listOf("p1"), server.transactions.single().pictures.map { it.pictureId })
+        assertEquals(SyncStatus.SYNCED, riga(id).syncStatus)
+        assertEquals(server.transactions.single().baseHash(), riga(id).baseHash)
+    }
+
+    @Test
+    fun tieniLaMiaAzzeraEsitoSconosciutoEErrori() = runBlocking {
+        val id = sincronizzata()
+        modifica(id, 900)
+        server.editOnServer("500") { it.copy(sourceAmount = 2000) }
+        sync().push()
+        db.outboxDao().update(coda(id).copy(ambiguousSince = 5, transientFailures = 2))
+
+        assertTrue(writer().keepLocal(id))
+
+        assertNull(coda(id).ambiguousSince)
+        assertEquals(0, coda(id).transientFailures)
+        assertEquals(OutboxStatus.PENDING, coda(id).status)
+    }
+
+    @Test
+    fun modificaOfflineResteModificabile() = runBlocking {
+        val id = sincronizzata()
+        modifica(id, 900)
+        // Il server non risponde già alla lettura prima dell'invio
+        server.onGet = { Behaviour.Throw(EzbException.Network(IOException("rete assente"))) }
+
+        assertEquals(SyncState.Offline, sync().push())
+
+        assertNull(coda(id).ambiguousSince)
+        assertEquals(OutboxStatus.PENDING, coda(id).status)
+        // Una seconda modifica è accettata e parte al giro dopo
+        modifica(id, 700)
+        server.onGet = { Behaviour.Ok }
+        assertEquals(SyncState.Done(now), sync().push())
+        assertEquals(700L, server.transactions.single().sourceAmount)
+        assertEquals(SyncStatus.SYNCED, riga(id).syncStatus)
+    }
+
+    @Test
+    fun modificaEdEliminazioneSenzaRispostaNonSonoAmbigue() = runBlocking {
+        server.onModify = { Behaviour.Timeout }
+        server.onDelete = { Behaviour.Timeout }
+        val a = sincronizzata()
+        val b = sincronizzata(suServer.copy(id = "501"))
+        modifica(a, 900)
+        elimina(b)
+
+        assertEquals(SyncState.Offline, sync().push())
+        assertEquals(SyncState.Offline, sync().push())
+
+        assertNull(coda(a).ambiguousSince)
+        assertNull(coda(b).ambiguousSince)
+    }
+
+    @Test
+    fun modificaConTroppiErroriServerDiventaErrore() = runBlocking {
+        server.onModify = { Behaviour.Throw(EzbException.Api(500001, "errore interno", 502)) }
+        val id = sincronizzata()
+        modifica(id, 900)
+
+        repeat(PushSync.MAX_TRANSIENT) { assertTrue(sync().push() is SyncState.Error) }
+
+        assertEquals(OutboxStatus.FAILED, coda(id).status)
+        assertEquals(SyncStatus.FAILED, riga(id).syncStatus)
+        // Riprova la rimette in coda
+        server.onModify = { Behaviour.Ok }
+        assertTrue(writer().retry(id))
+        assertEquals(SyncState.Done(now), sync().push())
+        assertEquals(900L, server.transactions.single().sourceAmount)
+    }
+
+    @Test
+    fun eliminazioneConTroppiErroriServerDiventaErroreVisibile() = runBlocking {
+        server.onDelete = { Behaviour.Throw(EzbException.Api(500001, "errore interno", 502)) }
+        val id = sincronizzata()
+        elimina(id)
+
+        repeat(PushSync.MAX_TRANSIENT) { assertTrue(sync().push() is SyncState.Error) }
+
+        assertEquals(OutboxStatus.FAILED, coda(id).status)
+        assertEquals(SyncStatus.FAILED, riga(id).syncStatus)
+        // In errore torna in Movimenti, con Riprova e Annulla l'eliminazione
+        assertTrue(db.transactionDao().observeVisible(10).first().any { it.localId == id })
     }
 }

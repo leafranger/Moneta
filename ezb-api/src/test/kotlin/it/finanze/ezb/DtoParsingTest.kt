@@ -4,6 +4,7 @@ import it.finanze.ezb.dto.AccountDto
 import it.finanze.ezb.dto.CategoryDto
 import it.finanze.ezb.dto.Envelope
 import it.finanze.ezb.dto.EzbJson
+import it.finanze.ezb.dto.GeoLocationDto
 import it.finanze.ezb.dto.TemplateDto
 import it.finanze.ezb.dto.TemplateType
 import it.finanze.ezb.dto.TransactionCreateDto
@@ -124,5 +125,22 @@ class DtoParsingTest {
         assertEquals(TemplateType.SCHEDULE, t.templateType)
         assertEquals(2196L, t.sourceAmount)
         assertEquals("8", t.scheduledFrequency)
+    }
+
+    @Test
+    fun transazioneConFotoEPosizione() {
+        val json = """
+            {"id":"9","type":3,"time":1,"sourceAccountId":"1","sourceAmount":1,
+             "pictures":[{"pictureId":"77","originalUrl":"https://h/pictures/77.jpg"},{"pictureId":"78","originalUrl":"https://h/pictures/78.png"}],
+             "geoLocation":{"latitude":45.46,"longitude":9.19}}
+        """.trimIndent()
+        val dto = EzbJson.decodeFromString(TransactionDto.serializer(), json)
+        assertEquals(2, dto.pictures.size)
+        assertEquals("77", dto.pictures[0].pictureId)
+        assertEquals(GeoLocationDto(45.46, 9.19), dto.geoLocation)
+
+        val senza = EzbJson.decodeFromString(TransactionDto.serializer(), transazioneJson)
+        assertEquals(emptyList(), senza.pictures)
+        assertEquals(null, senza.geoLocation)
     }
 }

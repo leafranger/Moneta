@@ -6,6 +6,7 @@ import androidx.room.Room
 import androidx.room.RoomDatabase
 import androidx.room.migration.Migration
 import androidx.sqlite.db.SupportSQLiteDatabase
+import it.finanze.app.sync.PullSync
 import net.zetetic.database.sqlcipher.SupportOpenHelperFactory
 
 @Database(
@@ -13,7 +14,7 @@ import net.zetetic.database.sqlcipher.SupportOpenHelperFactory
         AccountEntity::class, CategoryEntity::class, TagEntity::class, TagGroupEntity::class,
         TemplateEntity::class, TransactionEntity::class, MetadataEntity::class, OutboxEntity::class,
     ],
-    version = 3,
+    version = 4,
     exportSchema = true,
 )
 abstract class FinanzeDatabase : RoomDatabase() {
@@ -56,19 +57,37 @@ abstract class FinanzeDatabase : RoomDatabase() {
         }
 
         /**
+         * Versione 4: foto, posizione, modificabilità e modifiche locali delle transazioni. L'ultimo download
+         * completo si dimentica: il primo giro dopo l'aggiornamento riscarica tutto, così anche le righe vecchie
+         * prendono foto, posizione, `editable` e la nuova impronta.
+         */
+        val MIGRATION_3_4 = object : Migration(3, 4) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE transactions ADD COLUMN pictures TEXT NOT NULL DEFAULT '[]'")
+                db.execSQL("ALTER TABLE transactions ADD COLUMN geoLatitude REAL")
+                db.execSQL("ALTER TABLE transactions ADD COLUMN geoLongitude REAL")
+                db.execSQL("ALTER TABLE transactions ADD COLUMN editable INTEGER NOT NULL DEFAULT 1")
+                db.execSQL("ALTER TABLE transactions ADD COLUMN localChange TEXT")
+                db.execSQL("ALTER TABLE transactions ADD COLUMN serverSnapshot TEXT")
+                db.execSQL("ALTER TABLE transactions ADD COLUMN serverDeleted INTEGER NOT NULL DEFAULT 0")
+                db.execSQL("DELETE FROM metadata WHERE `key` = '${PullSync.KEY_LAST_FULL}'")
+            }
+        }
+
+        /**
          * Con [passphrase] apre il database cifrato con SQLCipher sul file [FILE_NAME].
          * Con null crea un database in memoria, senza cifratura: solo per i test.
          */
         fun create(context: Context, passphrase: ByteArray?): FinanzeDatabase {
             if (passphrase == null) {
                 return Room.inMemoryDatabaseBuilder(context, FinanzeDatabase::class.java)
-                    .addMigrations(MIGRATION_1_2, MIGRATION_2_3)
+                    .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4)
                     .build()
             }
             System.loadLibrary("sqlcipher")
             return Room.databaseBuilder(context, FinanzeDatabase::class.java, FILE_NAME)
                 .openHelperFactory(SupportOpenHelperFactory(passphrase))
-                .addMigrations(MIGRATION_1_2, MIGRATION_2_3)
+                .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4)
                 .build()
         }
     }

@@ -55,6 +55,14 @@ class UserPrefsTest {
     }
 
     @Test
+    fun fusoNascostoDiSerie() {
+        val p = nuove()
+        assertFalse(p.showTimeZone)
+        p.showTimeZone = true
+        assertTrue(nuove().showTimeZone)
+    }
+
+    @Test
     fun changesEmetteAdOgniModifica() {
         val p = nuove()
         val prima = p.changes.value

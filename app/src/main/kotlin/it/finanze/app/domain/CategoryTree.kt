@@ -7,7 +7,7 @@ import it.finanze.app.data.local.TransactionEntity
 data class CategoryNode(
     val id: String,
     val name: String,
-    val icon: IconKey2?,
+    val icon: EzbGlyph?,
     val color: Long?,
     val children: List<CategoryNode>,
 )
@@ -25,7 +25,7 @@ fun buildTree(categories: List<CategoryEntity>, categoryType: Int): List<Categor
         .mapNotNull { padre ->
             val figlie = figliPerPadre[padre.id].orEmpty().sortedBy { it.displayOrder }
             if (figlie.isEmpty()) return@mapNotNull null
-            val iconaPadre = EzbIcons.key(padre.icon, padre.name)
+            val iconaPadre = EzbIcons.category(padre.icon)
             val colorePadre = EzbIcons.color(padre.color)
             CategoryNode(
                 id = padre.id,
@@ -36,13 +36,25 @@ fun buildTree(categories: List<CategoryEntity>, categoryType: Int): List<Categor
                     CategoryNode(
                         id = f.id,
                         name = f.name,
-                        icon = if (f.icon.isBlank()) iconaPadre else EzbIcons.key(f.icon, f.name),
+                        icon = if (f.icon.isBlank()) iconaPadre else EzbIcons.category(f.icon),
                         color = EzbIcons.color(f.color) ?: colorePadre,
                         children = emptyList(),
                     )
                 },
             )
         }
+}
+
+/**
+ * Icona e colore già risolti di ogni categoria, per id: come [buildTree] ma senza escludere le nascoste,
+ * perché un movimento vecchio può usarne una. Le principali senza figlie non compaiono.
+ */
+fun categoryNodes(categories: List<CategoryEntity>): Map<String, CategoryNode> {
+    val tutte = categories.map { it.copy(hidden = false) }
+    return tutte.map { it.type }.distinct()
+        .flatMap { tipo -> buildTree(tutte, tipo) }
+        .flatMap { listOf(it) + it.children }
+        .associateBy { it.id }
 }
 
 /**

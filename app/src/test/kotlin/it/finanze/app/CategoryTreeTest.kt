@@ -2,7 +2,7 @@ package it.finanze.app
 
 import it.finanze.app.data.local.CategoryEntity
 import it.finanze.app.data.local.TransactionEntity
-import it.finanze.app.domain.IconKey2
+import it.finanze.app.domain.EzbIcons
 import it.finanze.app.domain.buildTree
 import it.finanze.app.domain.recentCategories
 import it.finanze.app.domain.recentNodes
@@ -48,9 +48,9 @@ class CategoryTreeTest {
             2,
         )
         val figli = albero.single().children
-        assertEquals(IconKey2.COFFEE, figli[0].icon)
+        assertEquals(EzbIcons.category("31"), figli[0].icon)
         assertEquals(0xFFFF6B00L, figli[0].color)
-        assertEquals(IconKey2.BEER, figli[1].icon)
+        assertEquals(EzbIcons.category("40"), figli[1].icon)
         assertEquals(0xFF00FF00L, figli[1].color)
     }
 

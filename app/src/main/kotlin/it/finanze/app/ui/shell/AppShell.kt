@@ -74,10 +74,13 @@ import it.finanze.app.ui.analysis.AnalysisPlaceholder
 import it.finanze.app.ui.amount.AmountScreen
 import it.finanze.app.ui.amount.AmountViewModel
 import it.finanze.app.ui.components.EmptyState
+import it.finanze.app.ui.conflict.ConflictScreen
+import it.finanze.app.ui.conflict.ConflictViewModel
 import it.finanze.app.ui.components.SaveSnackbarState
 import it.finanze.app.ui.components.EDGE_ZONE
 import it.finanze.app.ui.components.TxKind
 import it.finanze.app.ui.components.inEdgeZone
+import it.finanze.app.ui.edit.EditScreen
 import it.finanze.app.ui.insert.InsertScreen
 import it.finanze.app.ui.insert.InsertViewModel
 import it.finanze.app.ui.insert.statusText
@@ -105,6 +108,10 @@ sealed interface Overlay {
     data class Amount(val prefill: QuickEntry?, val kind: TxKind) : Overlay
     /** Classe e non object: ogni apertura è un'istanza nuova, quindi un ViewModel nuovo. */
     class Settings(val scrollToSync: Boolean = false) : Overlay
+    /** Modifica della transazione [localId]: classe, come Settings, per un ViewModel nuovo a ogni apertura. */
+    class Edit(val localId: String) : Overlay
+    /** Risoluzione del conflitto della transazione [localId]: classe, come Edit, per un ViewModel nuovo a ogni apertura. */
+    class Conflict(val localId: String) : Overlay
     data object ComingSoon : Overlay
 }
 
@@ -155,6 +162,8 @@ private fun Shell(
 ) {
     var tab by rememberSaveable { mutableStateOf(Tab.INSERT) }
     var overlay by stato::overlay
+    // Transazione di cui Movimenti apre il dettaglio appena compare (da un errore in Impostazioni)
+    var apriDettaglio by rememberSaveable { mutableStateOf<String?>(null) }
     val ridotte = LocalReducedMotion.current
 
     val syncState by container.syncState.collectAsState()
@@ -176,6 +185,7 @@ private fun Shell(
     // Un'unica conferma con "Annulla" per i salvataggi da Inserisci e da "+ Importo"
     val versionePrefs by container.prefs.changes.collectAsState()
     val secondiAnnulla = remember(versionePrefs) { container.prefs.undoSeconds }
+    val mostraFuso = remember(versionePrefs) { container.prefs.showTimeZone }
     val conferma = remember(secondiAnnulla) { stato.snackbar(secondiAnnulla) }
 
     // Finita la finestra di "Annulla" senza annullare, la spesa può partire: la push tiene ferme le righe più giovani.
@@ -251,7 +261,7 @@ private fun Shell(
                     AlertBanner(
                         it,
                         onReplaceToken = onReplaceToken,
-                        onShowTransactions = { overlay = null; tab = Tab.TRANSACTIONS },
+                        onShowSync = { overlay = Overlay.Settings(scrollToSync = true) },
                         modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
                     )
                 }
@@ -271,8 +281,17 @@ private fun Shell(
                             snackbar = conferma,
                         )
                         Tab.TRANSACTIONS -> TransactionsScreen(
-                            viewModel(factory = TransactionsViewModel.factory(db, container.writer, onQueued = container::requestSync)),
+                            viewModel(
+                                factory = TransactionsViewModel.factory(
+                                    db, container.writer, onQueued = container::requestSync,
+                                    onReverted = { container.requestSync(force = true) },
+                                ),
+                            ),
                             onOpenMenu = apriMenu,
+                            onEdit = { overlay = Overlay.Edit(it) },
+                            onResolve = { overlay = Overlay.Conflict(it) },
+                            openLocalId = apriDettaglio,
+                            onOpened = { apriDettaglio = null },
                         )
                         Tab.ANALYSIS -> AnalysisPlaceholder(onOpenMenu = apriMenu)
                         Tab.ACCOUNTS -> AccountsScreen(db, onOpenMenu = apriMenu)
@@ -303,6 +322,34 @@ private fun Shell(
                                 conferma.show(messaggio) { stato.viewModelScope.launch { container.writer.undo(localId) } }
                             },
                             modifier = Modifier.safeDrawingPadding(),
+                            showTimeZone = mostraFuso,
+                        )
+                    }
+                }
+                is Overlay.Edit -> Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
+                    ViewModelScope(stato, ShellState.PAGINA, pagina) {
+                        EditScreen(
+                            vm = viewModel(
+                                factory = AmountViewModel.factory(db, container.writer, null, TxKind.EXPENSE, editLocalId = pagina.localId),
+                            ),
+                            onClose = { overlay = null },
+                            onSaved = {
+                                overlay = null
+                                container.requestSync()
+                            },
+                            modifier = Modifier.safeDrawingPadding(),
+                            showTimeZone = mostraFuso,
+                        )
+                    }
+                }
+                is Overlay.Conflict -> Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
+                    ViewModelScope(stato, ShellState.PAGINA, pagina) {
+                        ConflictScreen(
+                            vm = viewModel(
+                                factory = ConflictViewModel.factory(db, container.writer, pagina.localId, onQueued = container::requestSync),
+                            ),
+                            onBack = { overlay = null },
+                            modifier = Modifier.safeDrawingPadding(),
                         )
                     }
                 }
@@ -319,6 +366,15 @@ private fun Shell(
                             onWipe = onWipe,
                             modifier = Modifier.safeDrawingPadding(),
                             scrollToSync = pagina.scrollToSync,
+                            onOpenProblem = { problema ->
+                                if (problema.conflict) {
+                                    overlay = Overlay.Conflict(problema.localId)
+                                } else {
+                                    apriDettaglio = problema.localId
+                                    overlay = null
+                                    tab = Tab.TRANSACTIONS
+                                }
+                            },
                         )
                     }
                 }

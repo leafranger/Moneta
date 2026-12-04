@@ -11,6 +11,7 @@ import java.util.Locale
 private val ITALIANO = Locale.ITALIAN
 private val NUMERI = DecimalFormatSymbols(Locale.ITALY)
 private val DATA = DateTimeFormatter.ofPattern("d MMM yyyy, HH:mm", ITALIANO)
+private val ORA = DateTimeFormatter.ofPattern("HH:mm", ITALIANO)
 private val ROMA: ZoneId = ZoneId.of("Europe/Rome")
 
 /**
@@ -31,6 +32,10 @@ fun formatCents(cents: Long, currency: String = "EUR", signed: Boolean = false):
 /** Data e ora di una transazione, nel fuso in cui è stata registrata. */
 fun formatTime(unix: Long, utcOffsetMinutes: Int): String =
     DATA.format(Instant.ofEpochSecond(unix).atOffset(ZoneOffset.ofTotalSeconds(utcOffsetMinutes * 60)))
+
+/** Ora di una transazione ("20:14"), nel fuso in cui è stata registrata. */
+fun formatHour(unix: Long, utcOffsetMinutes: Int): String =
+    ORA.format(Instant.ofEpochSecond(unix).atOffset(ZoneOffset.ofTotalSeconds(utcOffsetMinutes * 60)))
 
 /** Data e ora di un evento dell'app (es. ultima sync), nel fuso di Roma. */
 fun formatLocal(unix: Long): String = DATA.format(Instant.ofEpochSecond(unix).atZone(ROMA))

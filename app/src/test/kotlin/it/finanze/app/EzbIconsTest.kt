@@ -1,16 +1,17 @@
 package it.finanze.app
 
+import it.finanze.app.domain.EzbGlyph
+import it.finanze.app.domain.EzbIconFont
+import it.finanze.app.domain.EzbIconTable
 import it.finanze.app.domain.EzbIcons
-import it.finanze.app.domain.IconKey2
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
-import org.junit.Assert.assertTrue
 import org.junit.Test
 
-// Le categorie mostrano l'icona e il colore scelti su ezBookkeeping
+// Le categorie mostrano l'icona (lo stesso glifo Line Awesome della web UI) e il colore scelti su ezBookkeeping
 class EzbIconsTest {
 
-    // Copia degli id di docs/superpowers/specs/ezb-category-icons.md (236 voci)
+    // Id di ALL_CATEGORY_ICONS di ezBookkeeping v2.2.0, nello stesso ordine (236 voci)
     private val idEzb = listOf(
         "1", "2", "10", "11", "12", "13", "30", "31", "32", "40", "41", "42", "43", "44", "60", "61",
         "70", "71", "72", "100", "110", "130", "140", "150", "170", "171", "180", "190", "200", "201", "202", "210",
@@ -30,24 +31,41 @@ class EzbIconsTest {
     )
 
     @Test
-    fun iconeNote() {
-        assertEquals(IconKey2.COFFEE, EzbIcons.key("31", "x"))
-        assertEquals(IconKey2.FUEL, EzbIcons.key("341", "x"))
-        assertEquals(IconKey2.SHOPPING_CART, EzbIcons.key("5102", "x"))
+    fun stessoGlifoDellaWebUi() {
+        // Cibo > Sushi: id 581 = "las la-fish"
+        assertEquals(EzbGlyph(EzbIconFont.SOLID, 0xf578, "fish"), EzbIcons.category("581"))
+        assertEquals(EzbGlyph(EzbIconFont.SOLID, 0xf7ec, "bread-slice"), EzbIcons.category("13"))
+        assertEquals(EzbGlyph(EzbIconFont.SOLID, 0xf555, "wallet"), EzbIcons.account("1"))
     }
 
     @Test
-    fun idSconosciutoUsaIlNome() {
-        assertEquals(IconKey2.COFFEE, EzbIcons.key("999999", "Caffè"))
-        assertEquals(IconKey2.COFFEE, EzbIcons.key("0", "Caffè"))
-        assertEquals(IconKey2.COFFEE, EzbIcons.key("", "Caffè"))
-        assertEquals(IconKey2.OTHER, EzbIcons.key("", "Varie"))
+    fun marchiNelFontBrands() {
+        // 6000 = "lab la-amazon"
+        assertEquals(EzbGlyph(EzbIconFont.BRANDS, 0xf270, "amazon"), EzbIcons.category("6000"))
+    }
+
+    @Test
+    fun idSconosciutoOPersonalizzatoUsaShapes() {
+        val shapes = EzbGlyph(EzbIconFont.SOLID, 0xf61f, "shapes")
+        assertEquals(shapes, EzbIcons.FALLBACK)
+        assertEquals(shapes, EzbIcons.category("999999"))
+        assertEquals(shapes, EzbIcons.category("0"))
+        assertEquals(shapes, EzbIcons.category(""))
+        // le icone personalizzate hanno id generati dal server, enormi: non stanno nella tabella
+        assertEquals(shapes, EzbIcons.category("3438102395912192001"))
+        assertEquals(shapes, EzbIcons.account("999999"))
+    }
+
+    @Test
+    fun trasferimento() {
+        assertEquals(EzbGlyph(EzbIconFont.SOLID, 0xf362, "exchange-alt"), EzbIcons.TRANSFER)
     }
 
     @Test
     fun ogniIdHaUnaVoce() {
-        val mancanti = idEzb.filterNot { it in EzbIcons.mappedIds }
-        assertTrue("Id senza icona: $mancanti", mancanti.isEmpty())
+        assertEquals(idEzb, EzbIconTable.categorie.keys.toList())
+        // ALL_ACCOUNT_ICONS di ezBookkeeping v2.2.0
+        assertEquals(51, EzbIconTable.conti.size)
     }
 
     @Test

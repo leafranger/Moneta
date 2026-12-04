@@ -14,6 +14,10 @@ object Items {
     /** Testo prima di " — " (o tutta la descrizione), senza spazi ai bordi; null se vuoto. */
     fun itemOf(comment: String): String? = comment.substringBefore(SEPARATORE).trim().ifEmpty { null }
 
+    /** Testo dopo " — ", senza spazi ai bordi; null se non c'è. */
+    fun noteOf(comment: String): String? =
+        if (SEPARATORE in comment) comment.substringAfter(SEPARATORE).trim().ifEmpty { null } else null
+
     /** Chiave di confronto: "tè al limone" = " Tè al Limone ". */
     fun norm(item: String): String = item.trim().lowercase(Locale.ITALIAN)
 

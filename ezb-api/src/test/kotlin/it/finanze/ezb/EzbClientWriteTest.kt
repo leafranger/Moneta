@@ -1,6 +1,8 @@
 package it.finanze.ezb
 
 import it.finanze.ezb.dto.AccountCreateDto
+import it.finanze.ezb.dto.GeoLocationDto
+import it.finanze.ezb.dto.TransactionModifyDto
 import it.finanze.ezb.dto.TransactionCreateDto
 import it.finanze.ezb.dto.TxType
 import kotlinx.coroutines.runBlocking
@@ -12,6 +14,7 @@ import org.junit.jupiter.api.BeforeEach
 import java.util.concurrent.TimeUnit
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertFailsWith
 import kotlin.test.assertTrue
 
@@ -108,5 +111,44 @@ class EzbClientWriteTest {
         val body = req.body.readUtf8()
         assertTrue(body.contains("\"balance\":\"0\""), body)
         assertTrue(body.contains("\"clientSessionId\":\"$sessione\""), body)
+    }
+
+    private fun modifica(geo: GeoLocationDto?) = TransactionModifyDto(
+        id = "9", type = TxType.EXPENSE, categoryId = "11", time = 1764500000, utcOffset = 60,
+        sourceAccountId = "1", sourceAmount = 120, geoLocation = geo,
+    )
+
+    @Test
+    fun modifyMandaLaPosizione() = runBlocking {
+        risponde(transazione)
+        risponde(transazione)
+        client.modifyTransaction(modifica(GeoLocationDto(45.46, 9.19)))
+        client.modifyTransaction(modifica(null))
+        val con = server.takeRequest()
+        assertEquals("/api/v1/transactions/modify.json", con.path)
+        val bodyCon = con.body.readUtf8()
+        assertTrue(bodyCon.contains("\"geoLocation\":{\"latitude\":45.46,\"longitude\":9.19}"), bodyCon)
+        val bodySenza = server.takeRequest().body.readUtf8()
+        assertFalse(bodySenza.contains("geoLocation"), bodySenza)
+    }
+
+    private fun errore(codice: Int) = server.enqueue(
+        MockResponse().setResponseCode(400).setHeader("Content-Type", "application/json")
+            .setBody("""{"success":false,"errorCode":$codice,"errorMessage":"x"}"""),
+    )
+
+    @Test
+    fun erroriRiconosciuti() = runBlocking {
+        errore(205001)
+        errore(200004)
+        errore(202001)
+        val nonTrovata = assertFailsWith<EzbException.Api> { client.modifyTransaction(modifica(null)) }
+        assertTrue(nonTrovata.isNotFound)
+        assertFalse(nonTrovata.isNothingWillBeUpdated)
+        val nulla = assertFailsWith<EzbException.Api> { client.modifyTransaction(modifica(null)) }
+        assertTrue(nulla.isNothingWillBeUpdated)
+        assertFalse(nulla.isNotFound)
+        val altro = assertFailsWith<EzbException.Api> { client.modifyTransaction(modifica(null)) }
+        assertFalse(altro.isNotFound || altro.isNothingWillBeUpdated)
     }
 }

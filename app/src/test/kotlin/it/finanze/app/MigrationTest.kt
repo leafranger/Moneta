@@ -77,6 +77,42 @@ class MigrationTest {
         db.close()
     }
 
+    @Test
+    fun da3a4ConservaLeTransazioni() {
+        helper.createDatabase(DB, 3).apply {
+            execSQL(
+                "INSERT INTO transactions VALUES ('L2', '77', 3, '11', 1796047500, 60, '21', NULL, 120, NULL, 0, '1,2', 'caffè', 'synced', 'h', 50)",
+            )
+            execSQL("INSERT INTO metadata VALUES ('last_full_pull', '1796000000')")
+            execSQL("INSERT INTO metadata VALUES ('last_pull', '1796040000')")
+            close()
+        }
+
+        val db = helper.runMigrationsAndValidate(
+            DB, 4, true, FinanzeDatabase.MIGRATION_1_2, FinanzeDatabase.MIGRATION_2_3, FinanzeDatabase.MIGRATION_3_4,
+        )
+
+        db.query("SELECT remoteId, sourceAmount, tagIds, baseHash, pictures, editable, localChange, geoLatitude, serverDeleted FROM transactions WHERE localId = 'L2'").use { c ->
+            assertTrue(c.moveToFirst())
+            assertEquals("77", c.getString(0))
+            assertEquals(120L, c.getLong(1))
+            assertEquals("1,2", c.getString(2))
+            assertEquals("h", c.getString(3))
+            assertEquals("[]", c.getString(4))
+            assertEquals(1, c.getInt(5))
+            assertTrue(c.isNull(6))
+            assertTrue(c.isNull(7))
+            assertEquals(0, c.getInt(8))
+        }
+        // Il primo giro dopo l'aggiornamento scarica tutto: foto, posizione ed editable anche per le righe vecchie
+        db.query("SELECT key FROM metadata ORDER BY key").use { c ->
+            assertEquals(1, c.count)
+            assertTrue(c.moveToFirst())
+            assertEquals("last_pull", c.getString(0))
+        }
+        db.close()
+    }
+
     private companion object {
         const val DB = "migrazione-test.db"
     }

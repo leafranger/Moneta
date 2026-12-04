@@ -2,7 +2,7 @@ package it.finanze.app
 
 import it.finanze.app.data.local.SyncStatus
 import it.finanze.app.data.local.TransactionEntity
-import it.finanze.app.domain.IconKey
+import it.finanze.app.domain.EzbIcons
 import it.finanze.app.domain.RowStatus
 import it.finanze.app.domain.TxFilter
 import it.finanze.app.domain.TxRow
@@ -18,7 +18,7 @@ class DayGroupsTest {
     private val roma = ZoneId.of("Europe/Rome")
 
     private fun row(id: String, giorniFa: Int, ora: Int = 12, type: Int = 3, titolo: String = "Caffè", negozio: String = "Bar", t: TransactionEntity? = null) =
-        TxRow(t ?: tx(id, giorniFa, ora, type = type), titolo, negozio, IconKey.CAFE, "−1,20 €", false, RowStatus.OK)
+        TxRow(t ?: tx(id, giorniFa, ora, type = type), titolo, negozio, EzbIcons.category("31"), null, "12:00", "−1,20 €", false, RowStatus.OK)
 
     private fun etichette(rows: List<TxRow>) = groupByDay(rows, ADESSO, roma).map { it.label }
 
@@ -42,6 +42,17 @@ class DayGroupsTest {
         val t = ZonedDateTime.of(2026, 12, 1, 0, 30, 0, 0, roma).toEpochSecond()
         val r = row("n", 0, t = tx("n", 0, 12).copy(time = t))
         assertEquals(listOf("Oggi"), etichette(listOf(r)))
+    }
+
+    @Test fun totaleDelGiorno() {
+        val rows = listOf(
+            row("a", 0, type = 3, t = tx("a", 0, 9, importo = 950)),
+            row("b", 0, type = 3, t = tx("b", 0, 10, importo = 2180)),
+            row("t", 0, type = 4, t = tx("t", 0, 11, importo = 5000, type = 4, dest = "c2")),
+            row("i", 1, type = 2, t = tx("i", 1, 9, importo = 185000, type = 2)),
+        )
+        val g = groupByDay(rows, ADESSO, roma)
+        assertEquals(listOf("−31,30 €", "+1.850,00 €"), g.map { it.totalText })
     }
 
     @Test fun statiDiSincronizzazione() {

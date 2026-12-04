@@ -76,7 +76,7 @@ class EzbClientReadTest {
         risponde("""[{"id":"9","type":3,"time":1764500000,"sourceAccountId":"1","sourceAmount":120}]""")
         assertEquals("9", client.transactionsBetween(1764000000, 1764600000).single().id)
         assertEquals(
-            "/api/v1/transactions/list/all.json?start_time=1764000000&end_time=1764600000",
+            "/api/v1/transactions/list/all.json?start_time=1764000000&end_time=1764600000&with_pictures=true",
             server.takeRequest().path,
         )
     }
@@ -85,6 +85,23 @@ class EzbClientReadTest {
     fun transazioneSingola() = runBlocking {
         risponde("""{"id":"3827462938471625412","type":3,"time":1,"sourceAccountId":"1","sourceAmount":1}""")
         assertEquals("3827462938471625412", client.transaction("3827462938471625412").id)
-        assertEquals("/api/v1/transactions/get.json?id=3827462938471625412", server.takeRequest().path)
+        assertEquals("/api/v1/transactions/get.json?id=3827462938471625412&with_pictures=true", server.takeRequest().path)
+    }
+
+    @Test
+    fun getChiedeLeFoto() = runBlocking {
+        risponde("""{"id":"7","type":3,"time":1,"sourceAccountId":"1","sourceAmount":1}""")
+        client.transaction("7")
+        assertEquals("/api/v1/transactions/get.json?id=7&with_pictures=true", server.takeRequest().path)
+    }
+
+    @Test
+    fun elencoChiedeLeFoto() = runBlocking {
+        risponde("[]")
+        client.transactionsBetween(10, 20)
+        assertEquals(
+            "/api/v1/transactions/list/all.json?start_time=10&end_time=20&with_pictures=true",
+            server.takeRequest().path,
+        )
     }
 }

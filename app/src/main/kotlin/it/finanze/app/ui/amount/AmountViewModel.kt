@@ -7,13 +7,17 @@ import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
 import it.finanze.app.data.local.AccountEntity
 import it.finanze.app.data.local.CategoryEntity
+import it.finanze.app.data.local.EditResult
 import it.finanze.app.data.local.FinanzeDatabase
 import it.finanze.app.data.local.LocalWriter
 import it.finanze.app.data.local.MetaKeys
 import it.finanze.app.data.local.NewPlace
 import it.finanze.app.data.local.NewTransaction
 import it.finanze.app.data.local.TagEntity
+import it.finanze.app.data.local.TagGroupEntity
+import it.finanze.app.data.local.TransactionEdit
 import it.finanze.app.data.local.TransactionEntity
+import it.finanze.app.data.remote.picturesList
 import it.finanze.app.domain.AmountInput
 import it.finanze.app.domain.CategoryNode
 import it.finanze.app.domain.IconKey
@@ -53,6 +57,15 @@ data class PlaceChip(val id: String, val name: String, val icon: IconKey)
  * insieme fanno la descrizione. [category] è la categoria scelta come nodo dell'albero (icona e
  * colore), [categoryParentName] la sua principale. [missingData] è vero se nel database mancano
  * i conti o le categorie.
+ *
+ * Modulo ([editing] = modifica di una transazione esistente): [selectedTags] sono i tag scelti fra le
+ * sezioni di [AmountChoices.tagSections]; [destinationInput] è l'importo di arrivo, solo per i
+ * trasferimenti tra valute diverse; [utcOffset] il fuso in minuti che verrà salvato; [dirty] è vero se
+ * qualcosa è cambiato rispetto all'apertura; [tagLimitReached] se l'ultimo tag non è entrato (massimo 10);
+ * [notFound] se la transazione da modificare non c'è (o non si è potuta leggere): la pagina va chiusa;
+ * [pictureCount] le foto già sul server della transazione che si modifica (0 in creazione).
+ * In modifica [shopId] e [shopName] sono il negozio fra i tag, per ogni tipo; [showShop] è vero se la
+ * transazione aveva un negozio all'apertura: la riga Negozio resta anche cambiando tipo, per toglierlo.
  */
 data class AmountUi(
     val kind: TxKind,
@@ -75,15 +88,31 @@ data class AmountUi(
     val yesterday: Boolean,
     val canSave: Boolean,
     val missingData: Boolean,
+    val editing: Boolean,
+    val selectedTags: Set<String>,
+    val hideAmount: Boolean,
+    val destinationInput: AmountInput?,
+    val utcOffset: Int?,
+    val dirty: Boolean,
+    val tagLimitReached: Boolean,
+    val notFound: Boolean = false,
+    val pictureCount: Int = 0,
+    val showShop: Boolean = false,
+    val shopId: String? = null,
+    val shopName: String? = null,
 )
 
-/** Voce selezionabile nei Dettagli (un conto). */
+/** Voce selezionabile nei Dettagli (un conto, un tag). */
 data class Option(val id: String, val name: String)
+
+/** Un gruppo di tag del server con i suoi tag visibili; "Altri tag" raccoglie quelli senza gruppo. */
+data class TagSection(val groupId: String, val name: String, val tags: List<Option>)
 
 /**
  * Elenchi per i Dettagli, per il selettore di categoria (albero e recenti del tipo scelto) e per
  * la ricerca fra i negozi. [placeGroupId] è il gruppo Luogo (null se manca: allora non si possono
- * creare negozi nuovi).
+ * creare negozi nuovi). [tagSections] sono i tag da scegliere, per gruppo (Luogo escluso: è il negozio);
+ * [destinationCurrencyDiffers] è vero per un trasferimento tra conti di valuta diversa.
  */
 data class AmountChoices(
     val accounts: List<Option> = emptyList(),
@@ -91,6 +120,8 @@ data class AmountChoices(
     val recent: List<CategoryNode> = emptyList(),
     val places: List<PlaceChip> = emptyList(),
     val placeGroupId: String? = null,
+    val tagSections: List<TagSection> = emptyList(),
+    val destinationCurrencyDiffers: Boolean = false,
 )
 
 /** Testo della conferma dopo il salvataggio: l'articolo, se c'è, altrimenti la categoria ("Caffè · 2,50 €"). */
@@ -101,17 +132,38 @@ fun saveMessage(ui: AmountUi): String =
 const val NEW_PLACE_ID = "nuovo"
 
 private const val MAX_NOME_NEGOZIO = 32
+
+/** Limite del server per transazione, negozio compreso. */
+private const val MAX_TAG = 10
+
+/** Id di gruppo dei tag senza gruppo (come sul server). */
+private const val NESSUN_GRUPPO = "0"
+private const val ALTRI_TAG = "Altri tag"
+
+/** Fuso predefinito delle transazioni (spec §5). */
+private val FUSO_PREDEFINITO = ZoneId.of("Europe/Rome")
 private const val MAX_CHIP = 4
 private const val SEPARATORE_COPPIA = '>'
 private val ORA_MINUTI = DateTimeFormatter.ofPattern("H:mm")
 
 private fun idCoppia(da: String, a: String) = "$da$SEPARATORE_COPPIA$a"
 
+/** Importo in centesimi come se l'avesse digitato l'utente: 250 → "2,50", 300 → "3". */
+private fun inputDi(cents: Long): AmountInput =
+    AmountInput(if (cents % 100 == 0L) "${cents / 100}" else "${cents / 100},${"%02d".format(cents % 100)}")
+
+/** Scarto da UTC del fuso [zone] all'istante [epochSeconds], in minuti. */
+private fun offsetMinuti(zone: ZoneId, epochSeconds: Long): Int =
+    zone.rules.getOffset(Instant.ofEpochSecond(epochSeconds)).totalSeconds / 60
+
 /**
  * Scelte dell'utente. [luogo] vale solo per le uscite ([NEW_PLACE_ID] = negozio nuovo, di nome
  * [nuovoNome]); [altriTag] sono i tag non-luogo di un'abituale.
  * [categoriaScelta] è vero se la categoria l'ha scelta l'utente (selettore) o viene da un'abituale:
  * allora non la cambiano né l'articolo né il negozio (o la coppia di conti); altrimenti li segue. [ieri] = ieri alla stessa ora del salvataggio.
+ * [tagScelti] sono i tag delle sezioni del modulo ([limiteTag]: l'ultimo non è entrato); [altriTag]
+ * quelli che il modulo non mostra e che restano. [arrivo] è l'importo di arrivo digitato. [fuso] in
+ * minuti: null = quello del telefono all'ora salvata; con [fusoAuto] segue l'ora scelta (Europe/Rome).
  */
 private data class Scelte(
     val kind: TxKind,
@@ -127,13 +179,21 @@ private data class Scelte(
     val note: String = "",
     val altriTag: List<String> = emptyList(),
     val categoriaScelta: Boolean = false,
+    val tagScelti: Set<String> = emptySet(),
+    val limiteTag: Boolean = false,
+    val nascondi: Boolean = false,
+    val arrivo: AmountInput? = null,
+    val fuso: Int? = null,
+    val fusoAuto: Boolean = false,
+    val foto: Int = 0,
 )
 
 /** Dati letti una volta all'apertura. [storico] sono gli ultimi 90 giorni, dal più recente. */
 private class Dati(
     conti: List<AccountEntity>,
     private val categorie: List<CategoryEntity>,
-    luoghi: List<TagEntity>,
+    tag: List<TagEntity>,
+    gruppi: List<TagGroupEntity>,
     val gruppoLuogo: String?,
     private val storico: List<TransactionEntity>,
     private val predefinito: String?,
@@ -147,9 +207,28 @@ private class Dati(
     private val padri = conti.map { it.parentId }.toSet()
     val contiUsabili = conti.filter { !it.hidden && it.id !in padri }.map { Option(it.id, it.name) }
     private val nomeConto = contiUsabili.associate { it.id to it.name }
+    private val valuta = conti.associate { it.id to it.currency }
     private val categoriaPerId = categorie.associateBy { it.id }
-    private val nomeLuogo = luoghi.filterNot { it.hidden }.associate { it.id to it.name }
+    private val nomeLuogo = tag.filter { it.groupId == gruppoLuogo && !it.hidden }.associate { it.id to it.name }
     val idLuoghi: Set<String> = nomeLuogo.keys
+
+    /** Un gruppo per volta nell'ordine del server, Luogo escluso, solo tag visibili; poi "Altri tag". */
+    val sezioniTag: List<TagSection> = tag.filterNot { it.hidden }.let { visibili ->
+        fun sezione(id: String, nome: String) = visibili.filter { it.groupId == id }
+            .takeIf { it.isNotEmpty() }
+            ?.let { tags -> TagSection(id, nome, tags.map { Option(it.id, it.name) }) }
+        gruppi.filter { it.id != gruppoLuogo }.mapNotNull { sezione(it.id, it.name) } +
+            listOfNotNull(sezione(NESSUN_GRUPPO, ALTRI_TAG))
+    }
+    private val idTagSezioni: Set<String> = sezioniTag.flatMap { s -> s.tags.map { it.id } }.toSet()
+
+    /** Trasferimento tra conti di valuta diversa: serve l'importo di arrivo. */
+    fun valuteDiverse(s: Scelte): Boolean {
+        if (s.kind != TxKind.TRANSFER) return false
+        val da = valuta[s.accountId] ?: return false
+        val a = valuta[s.destinationId] ?: return false
+        return da != a
+    }
 
     private val suggeriti = mutableMapOf<TxKind, List<PlaceChip>>()
 
@@ -296,16 +375,48 @@ private class Dati(
         categoryId = categoria(q.categoryId, kind)?.id,
         accountId = q.sourceAccountId.takeIf { it in nomeConto } ?: contoPredefinito(),
         destinationId = q.destinationAccountId.takeIf { kind == TxKind.TRANSFER },
-        altriTag = q.tagIds.filterNot { it in idLuoghi },
+        altriTag = q.tagIds.filterNot { it in idLuoghi || it in idTagSezioni },
+        tagScelti = q.tagIds.filter { it in idTagSezioni }.toSet(),
         categoriaScelta = categoria(q.categoryId, kind) != null,
         item = q.item.orEmpty(),
     )
+
+    /**
+     * Scelte iniziali per modificare [r]: tutto dalla riga, categoria come scelta dall'utente (nessuna
+     * deduzione). Il negozio è il primo tag Luogo; i tag delle sezioni si possono togliere, gli altri
+     * (altri negozi, nascosti, di gruppi sconosciuti) restano come sono.
+     */
+    fun daRiga(r: TransactionEntity): Scelte {
+        val tag = r.tagIds.split(',').filter { it.isNotEmpty() }
+        val luogo = tag.firstOrNull { it in idLuoghi }
+        val (sezioni, altri) = tag.filterNot { it == luogo }.partition { it in idTagSezioni }
+        return Scelte(
+            kind = TxKind.entries.firstOrNull { it.code == r.type } ?: TxKind.EXPENSE,
+            input = inputDi(r.sourceAmount),
+            luogo = luogo,
+            categoryId = r.categoryId,
+            accountId = r.sourceAccountId,
+            destinationId = r.destinationAccountId,
+            time = r.time,
+            item = Items.itemOf(r.comment).orEmpty(),
+            note = Items.noteOf(r.comment).orEmpty(),
+            altriTag = altri,
+            categoriaScelta = true,
+            tagScelti = sezioni.toSet(),
+            nascondi = r.hideAmount,
+            arrivo = r.destinationAmount?.let(::inputDi),
+            fuso = r.utcOffset,
+            fusoAuto = r.utcOffset == offsetMinuti(FUSO_PREDEFINITO, r.time),
+            foto = r.picturesList().size,
+        )
+    }
 }
 
 /**
  * Schermata "+ Importo": tastierino, chip suggeriti, Adesso · conto · Dettagli.
  * [clock] in **secondi** epoch (qui non servono i millisecondi: niente doppi tocchi a tempo);
  * [zone] è il fuso del telefono: decide l'ora dei suggerimenti e l'utcOffset salvato.
+ * Con [editLocalId] è il modulo di modifica di quella transazione (si salva con [saveEdit]).
  */
 class AmountViewModel(
     db: FinanzeDatabase,
@@ -314,7 +425,13 @@ class AmountViewModel(
     val zone: ZoneId,
     prefill: QuickEntry?,
     initialKind: TxKind,
+    private val editLocalId: String? = null,
 ) : ViewModel() {
+
+    private val editing = editLocalId != null
+
+    /** Scelte all'apertura, per [AmountUi.dirty] e per sapere se l'ora è cambiata; null finché non c'è. */
+    @Volatile private var caricate: Scelte? = null
 
     private val tipoIniziale = prefill?.let { q -> TxKind.entries.firstOrNull { it.code == q.type } } ?: initialKind
     private val apertura = clock()
@@ -325,34 +442,51 @@ class AmountViewModel(
     /** Ora dei suggerimenti, per l'etichetta "suggeriti per le 9:41". */
     val suggestedAt: String = ORA_MINUTI.format(Instant.ofEpochSecond(apertura).atZone(zone))
 
-    val ui: StateFlow<AmountUi> = combine(dati, scelte, ::risolvi)
+    /** In modifica: la riga da modificare non c'è o non si è potuta leggere. */
+    private val nonTrovata = MutableStateFlow(false)
+
+    val ui: StateFlow<AmountUi> = combine(dati, scelte, nonTrovata) { d, s, n -> risolvi(d, s).copy(notFound = n) }
         .stateIn(viewModelScope, SharingStarted.Eagerly, risolvi(null, scelte.value))
 
     val choices: StateFlow<AmountChoices> = combine(dati, scelte) { d, s ->
-        if (d == null) AmountChoices() else AmountChoices(d.contiUsabili, d.albero(s.kind), d.recenti(s.kind), d.luoghi(), d.gruppoLuogo)
+        if (d == null) {
+            AmountChoices()
+        } else {
+            AmountChoices(
+                d.contiUsabili, d.albero(s.kind), d.recenti(s.kind), d.luoghi(), d.gruppoLuogo,
+                d.sezioniTag, d.valuteDiverse(s),
+            )
+        }
     }.stateIn(viewModelScope, SharingStarted.Eagerly, AmountChoices())
 
     init {
         viewModelScope.launch {
             try {
-                carica(db, prefill)
+                carica(db, prefill, editLocalId)
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
                 // Database chiuso dal blocco mentre la pagina si apriva: niente dati, niente salvataggio
+                if (editing) nonTrovata.value = true
             }
         }
     }
 
-    private suspend fun carica(db: FinanzeDatabase, prefill: QuickEntry?) {
+    private suspend fun carica(db: FinanzeDatabase, prefill: QuickEntry?, editLocalId: String?) {
         val dalle = apertura - Places.GIORNI_FINESTRA * 86_400L
         val gruppi = db.tagDao().observeGroups().first()
-        val gruppoLuogo = Places.groupId(gruppi)
+        val riga = editLocalId?.let { db.transactionDao().byLocalId(it) }
+        // Senza la riga non si applicano i valori della creazione: la pagina si chiude
+        if (editLocalId != null && riga == null) {
+            nonTrovata.value = true
+            return
+        }
         val d = Dati(
             conti = db.accountDao().observeAll().first(),
             categorie = db.categoryDao().observeAll().first(),
-            luoghi = db.tagDao().observeAll().first().filter { it.groupId == gruppoLuogo },
-            gruppoLuogo = gruppoLuogo,
+            tag = db.tagDao().observeAll().first(),
+            gruppi = gruppi,
+            gruppoLuogo = Places.groupId(gruppi),
             storico = db.transactionDao().since(dalle).filter { it.time <= apertura },
             predefinito = db.metadataDao().get(MetaKeys.DEFAULT_ACCOUNT),
             ora = Instant.ofEpochSecond(apertura).atZone(zone).hour,
@@ -361,6 +495,7 @@ class AmountViewModel(
         )
         // Ciò che è stato digitato nel frattempo resta
         scelte.update { s ->
+            if (riga != null) return@update d.daRiga(riga)
             val base = if (prefill != null) {
                 d.daAbituale(prefill, s.kind).let { it.copy(item = s.item.ifEmpty { it.item }) }
             } else {
@@ -368,6 +503,7 @@ class AmountViewModel(
             }
             base.copy(input = s.input, time = s.time, ieri = s.ieri, note = s.note)
         }
+        caricate = scelte.value
         dati.value = d
     }
 
@@ -389,9 +525,13 @@ class AmountViewModel(
             listOfNotNull(nuovo ?: d.chip(s.kind, scelto)) + suggeriti
         }
         val destinazioneOk = s.kind != TxKind.TRANSFER || (arrivo != null && arrivo != conto)
+        val valuteDiverse = d?.valuteDiverse(s) == true
+        val importoArrivo = if (valuteDiverse) s.arrivo ?: AmountInput() else null
         val chipScelto = chip.firstOrNull { it.id == scelto }
         val nodo = d?.nodo(categoria?.id, s.kind)
         val luogo = s.luogo.takeIf { s.kind == TxKind.EXPENSE && it != NEW_PLACE_ID }
+        // In modifica il negozio resta fra i tag anche negli altri tipi (Scelte.negozio)
+        val negozio = s.luogo.takeIf { editing }
         return AmountUi(
             kind = s.kind,
             input = s.input,
@@ -411,27 +551,95 @@ class AmountViewModel(
             destinationAccountId = arrivo,
             time = s.time,
             yesterday = s.ieri,
-            canSave = d != null && !d.vuoto && !s.input.isZero && categoria != null && conto != null && destinazioneOk,
+            canSave = d != null && !d.vuoto && !s.input.isZero && categoria != null && conto != null && destinazioneOk &&
+                importoArrivo?.isZero != true,
             missingData = d?.vuoto == true,
+            editing = editing,
+            selectedTags = s.tagScelti,
+            hideAmount = s.nascondi,
+            destinationInput = importoArrivo,
+            utcOffset = if (editing && s.fuso == null) null else fusoDi(s, quando(s)),
+            dirty = caricate.let { it != null && it.copy(limiteTag = false) != s.copy(limiteTag = false) },
+            tagLimitReached = s.limiteTag,
+            pictureCount = s.foto,
+            showShop = editing && caricate?.luogo != null,
+            shopId = negozio,
+            shopName = negozio?.let { if (it == NEW_PLACE_ID) s.nuovoNome else d?.chip(TxKind.EXPENSE, it)?.name },
         )
     }
+
+    /** Istante da salvare: l'ora scelta, oppure adesso (o ieri alla stessa ora). */
+    private fun quando(s: Scelte): Long = s.time ?: clock().let { if (s.ieri) ieri(it) else it }
+
+    /**
+     * Fuso da salvare per l'istante [quando]: quello scelto a mano o della riga; se la riga aveva il fuso
+     * di Europe/Rome e l'ora è cambiata, quello di Europe/Rome alla nuova ora; in creazione, del telefono.
+     */
+    private fun fusoDi(s: Scelte, quando: Long): Int = when {
+        s.fuso == null -> offsetMinuti(zone, quando)
+        s.fusoAuto && quando != caricate?.time -> offsetMinuti(FUSO_PREDEFINITO, quando)
+        else -> s.fuso
+    }
+
+    /**
+     * Il negozio fra i tag: in creazione solo per le uscite; in modifica resta anche cambiando tipo.
+     * [NEW_PLACE_ID] non è un tag: lo crea il salvataggio.
+     */
+    private fun Scelte.negozio(): String? = luogo.takeIf { editing || kind == TxKind.EXPENSE }
+
+    /** Tag da salvare (senza il negozio nuovo), senza doppioni. */
+    private fun Scelte.tagIds(): List<String> =
+        (altriTag + listOfNotNull(negozio()?.takeIf { it != NEW_PLACE_ID }) + tagScelti).distinct()
+
+    private fun Scelte.numeroTag(): Int = tagIds().size + if (negozio() == NEW_PLACE_ID) 1 else 0
 
     fun key(c: Char) = scelte.update { it.copy(input = it.input.press(c)) }
 
     fun backspace() = scelte.update { it.copy(input = it.input.backspace()) }
 
-    /** Cambia tipo: importo, data, articolo e nota restano; chip, categoria e conti ripartono dai suggerimenti. */
+    /**
+     * Cambia tipo: importo, data, articolo, nota e tag scelti restano; chip, categoria e conti ripartono
+     * dai suggerimenti. In modifica restano anche conti e negozio, e la categoria solo se è del tipo
+     * nuovo; un trasferimento chiede poi il conto di arrivo.
+     */
     fun selectKind(k: TxKind) {
         val d = dati.value
         scelte.update { s ->
             if (s.kind == k) return@update s
+            if (editing) {
+                val categoria = s.categoryId?.takeIf { d?.categoria(it, k) != null }
+                return@update s.copy(kind = k, categoryId = categoria, categoriaScelta = categoria != null, limiteTag = false)
+            }
             val nuovo = Scelte(
                 k, input = s.input, time = s.time, ieri = s.ieri, item = s.item, note = s.note,
-                accountId = d?.contoPredefinito(),
+                accountId = d?.contoPredefinito(), tagScelti = s.tagScelti, nascondi = s.nascondi,
+                fuso = s.fuso, fusoAuto = s.fusoAuto,
             )
             d?.predefinite(nuovo) ?: nuovo
         }
     }
+
+    /**
+     * Sceglie o toglie un tag delle sezioni. Oltre i 10 tag (negozio compreso) non entra:
+     * [AmountUi.tagLimitReached] diventa vero e nulla cambia.
+     */
+    fun toggleTag(id: String) = scelte.update { s ->
+        when {
+            id in s.tagScelti -> s.copy(tagScelti = s.tagScelti - id, limiteTag = false)
+            s.numeroTag() >= MAX_TAG -> s.copy(limiteTag = true)
+            else -> s.copy(tagScelti = s.tagScelti + id, limiteTag = false)
+        }
+    }
+
+    fun setHideAmount(v: Boolean) = scelte.update { it.copy(nascondi = v) }
+
+    /** Tastierino dell'importo di arrivo (trasferimenti tra valute diverse). */
+    fun destinationKey(c: Char) = scelte.update { it.copy(arrivo = (it.arrivo ?: AmountInput()).press(c)) }
+
+    fun destinationBackspace() = scelte.update { it.copy(arrivo = (it.arrivo ?: AmountInput()).backspace()) }
+
+    /** Fuso scelto a mano, in minuti: resta anche cambiando l'ora. */
+    fun setUtcOffset(minutes: Int) = scelte.update { it.copy(fuso = minutes, fusoAuto = false) }
 
     /**
      * Tocco su un chip. Uscita: sceglie il negozio (un secondo tocco lo toglie); Entrata: sceglie la
@@ -449,6 +657,15 @@ class AmountViewModel(
                 } ?: s
             }
         }
+    }
+
+    /**
+     * Modulo di modifica: sceglie il negozio, o lo toglie con un secondo tocco, per ogni tipo; per le uscite
+     * è [selectPlace]. Negli altri tipi la categoria non cambia.
+     */
+    fun selectShop(id: String) {
+        if (scelte.value.kind == TxKind.EXPENSE) return selectPlace(id)
+        scelte.update { s -> s.copy(luogo = if (s.luogo == id) null else id, nuovoNome = null) }
     }
 
     /**
@@ -516,11 +733,12 @@ class AmountViewModel(
         val d = dati.value ?: return null
         val s = scelte.value
         val ui = risolvi(d, s)
-        if (!ui.canSave || salvato) return null
+        if (editing || !ui.canSave || salvato) return null
         salvato = true
-        val quando = s.time ?: clock().let { if (s.ieri) ieri(it) else it }
+        val quando = quando(s)
         val tag = buildList {
             addAll(s.altriTag)
+            addAll(s.tagScelti)
             if (s.kind == TxKind.EXPENSE) ui.selectedPlaceId?.takeIf { it != NEW_PLACE_ID }?.let(::add)
         }
         val nuovoNegozio = s.nuovoNome?.takeIf { s.kind == TxKind.EXPENSE && ui.selectedPlaceId == NEW_PLACE_ID }
@@ -535,12 +753,50 @@ class AmountViewModel(
                 tagIds = tag.distinct(),
                 comment = Items.compose(s.item, s.note),
                 time = quando,
-                utcOffsetMinutes = zone.rules.getOffset(Instant.ofEpochSecond(quando)).totalSeconds / 60,
+                utcOffsetMinutes = fusoDi(s, quando),
                 newPlace = nuovoNegozio,
+                hideAmount = s.nascondi,
+                destinationAmountCents = ui.destinationInput?.cents.takeIf { s.kind == TxKind.TRANSFER },
             ),
         )
         if (localId == null) salvato = false
         return localId
+    }
+
+    /**
+     * Salva la modifica (spec §6.2): tutti i tag, anche quelli che il modulo non mostra, e la descrizione
+     * "Cosa — nota". Null se non si può salvare, se non è una modifica o se il salvataggio è già partito;
+     * con un esito diverso da OK si può riprovare.
+     */
+    suspend fun saveEdit(): EditResult? {
+        val id = editLocalId ?: return null
+        val d = dati.value ?: return null
+        val s = scelte.value
+        val ui = risolvi(d, s)
+        if (!ui.canSave || salvato) return null
+        salvato = true
+        val quando = quando(s)
+        val trasferimento = s.kind == TxKind.TRANSFER
+        val nuovoNegozio = s.nuovoNome?.takeIf { s.luogo == NEW_PLACE_ID }?.let { nome -> d.gruppoLuogo?.let { NewPlace(nome, it) } }
+        val esito = writer.modify(
+            id,
+            TransactionEdit(
+                type = s.kind.code,
+                categoryId = ui.categoryId!!,
+                sourceAccountId = ui.accountId!!,
+                destinationAccountId = ui.destinationAccountId.takeIf { trasferimento },
+                sourceAmount = s.input.cents,
+                destinationAmount = if (trasferimento) (ui.destinationInput ?: s.input).cents else null,
+                time = quando,
+                utcOffset = fusoDi(s, quando),
+                tagIds = s.tagIds(),
+                comment = Items.compose(s.item, s.note),
+                hideAmount = s.nascondi,
+                newPlace = nuovoNegozio,
+            ),
+        )
+        if (esito != EditResult.OK) salvato = false
+        return esito
     }
 
     /** Lo stesso orario del giorno prima nel fuso del telefono (anche a cavallo dell'ora legale). */
@@ -556,8 +812,9 @@ class AmountViewModel(
             initialKind: TxKind,
             clock: () -> Long = { System.currentTimeMillis() / 1000 },
             zone: ZoneId = ZoneId.systemDefault(),
+            editLocalId: String? = null,
         ): ViewModelProvider.Factory = viewModelFactory {
-            initializer { AmountViewModel(db, writer, clock, zone, prefill, initialKind) }
+            initializer { AmountViewModel(db, writer, clock, zone, prefill, initialKind, editLocalId) }
         }
     }
 }

@@ -46,6 +46,7 @@ import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
@@ -76,6 +77,7 @@ import it.finanze.app.ui.components.badge
 import it.finanze.app.ui.components.noKindSwipe
 import it.finanze.app.ui.components.swipeToChangeKind
 import it.finanze.app.ui.components.vector
+import it.finanze.app.ui.form.formActions
 import it.finanze.app.ui.theme.MonetaColors
 import java.text.Normalizer
 import kotlinx.coroutines.launch
@@ -90,9 +92,10 @@ private fun segno(kind: TxKind): String = when (kind) {
 /**
  * Movimento nuovo (spec §8.2, §14.2–14.3, §15): tipo a colori, importo dal tastierino, "Cosa" con i
  * suggerimenti del negozio, una riga con Categoria, Luogo e la matita dei Dettagli, Salva. Il
- * cassetto delle categorie si apre dalla riga Categoria, dai Dettagli o da Salva se manca la
- * categoria. Dopo il salvataggio chiama [onSaved] con il localId e il testo della conferma: la
- * shell torna a Inserisci e mostra lì la conferma con "Annulla".
+ * cassetto delle categorie si apre dalla riga Categoria o da Salva se manca la categoria. I Dettagli
+ * sono il modulo unico senza le righe già qui ([showTimeZone]: con la riga del fuso). Dopo il
+ * salvataggio chiama [onSaved] con il localId e il testo della conferma: la shell torna a Inserisci
+ * e mostra lì la conferma con "Annulla".
  */
 @Composable
 fun AmountScreen(
@@ -100,29 +103,20 @@ fun AmountScreen(
     onClose: () -> Unit,
     onSaved: (localId: String, message: String) -> Unit,
     modifier: Modifier = Modifier,
+    showTimeZone: Boolean = false,
 ) {
     val ui by vm.ui.collectAsStateWithLifecycle()
     val choices by vm.choices.collectAsStateWithLifecycle()
     var dettagli by rememberSaveable { mutableStateOf(false) }
     var ricerca by rememberSaveable { mutableStateOf(false) }
     var selettore by rememberSaveable { mutableStateOf(false) }
-    // Il selettore aperto dai Dettagli, chiudendosi, li riapre
-    var riapriDettagli by rememberSaveable { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
     val colori = animatedKindColors(ui.kind)
     val pieno = colori.fill
     val suPieno = colori.onFill
 
-    fun apriSelettore(daiDettagli: Boolean) {
-        riapriDettagli = daiDettagli
-        dettagli = false
-        selettore = true
-    }
-    fun chiudiSelettore() {
-        selettore = false
-        if (riapriDettagli) dettagli = true
-        riapriDettagli = false
-    }
+    // Categoria e negozio stanno sulla schermata: i Dettagli non li aprono
+    val azioni = remember(vm) { vm.formActions(onOpenCategory = { selettore = true }, onOpenPlace = { ricerca = true }) }
 
     Box(modifier.fillMaxSize()) {
         Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
@@ -150,7 +144,7 @@ fun AmountScreen(
                             SuggerimentiCosa(ui.itemSuggestions, ui.item, vm::setItem)
                         }
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            CellaCategoria(ui, onClick = { apriSelettore(daiDettagli = false) })
+                            CellaCategoria(ui, onClick = { selettore = true })
                             when (ui.kind) {
                                 TxKind.EXPENSE -> CellaLuogo(Icons.Rounded.Storefront, ui.placeName ?: "Dove?", onClick = { ricerca = true })
                                 TxKind.TRANSFER -> CellaLuogo(
@@ -171,7 +165,7 @@ fun AmountScreen(
                     Button(
                         onClick = {
                             if (ui.categoryId == null) {
-                                apriSelettore(daiDettagli = false)
+                                selettore = true
                             } else {
                                 val messaggio = saveMessage(ui)
                                 scope.launch { vm.save()?.let { onSaved(it, messaggio) } }
@@ -203,9 +197,9 @@ fun AmountScreen(
             selectedId = ui.categoryId,
             onPick = {
                 vm.setCategory(it)
-                chiudiSelettore()
+                selettore = false
             },
-            onDismiss = ::chiudiSelettore,
+            onDismiss = { selettore = false },
         )
     }
 
@@ -215,13 +209,8 @@ fun AmountScreen(
             choices = choices,
             zone = vm.zone,
             now = vm::now,
-            onTime = vm::setTime,
-            onYesterday = vm::setYesterday,
-            onAccount = vm::setAccount,
-            onDestination = vm::setDestination,
-            onOpenCategory = { apriSelettore(daiDettagli = true) },
-            onOpenPlace = { ricerca = true },
-            onNote = vm::setNote,
+            showTimeZone = showTimeZone,
+            actions = azioni,
             onDismiss = { dettagli = false },
         )
     }
@@ -263,7 +252,7 @@ private fun DatiMancanti() {
 
 /** Campo "Cosa" (facoltativo): il nome dell'articolo, va nella descrizione. */
 @Composable
-private fun CampoCosa(testo: String, onChange: (String) -> Unit) {
+internal fun CampoCosa(testo: String, onChange: (String) -> Unit) {
     val cs = MaterialTheme.colorScheme
     val focus = LocalFocusManager.current
     val stile = MaterialTheme.typography.bodyLarge.copy(color = cs.onSurface, fontWeight = FontWeight.SemiBold, fontSize = 16.sp)
@@ -300,7 +289,7 @@ private fun CampoCosa(testo: String, onChange: (String) -> Unit) {
 
 /** Articoli più comprati nel negozio: un tocco li scrive nel "Cosa". */
 @Composable
-private fun SuggerimentiCosa(suggeriti: List<String>, attuale: String, onSelect: (String) -> Unit) {
+internal fun SuggerimentiCosa(suggeriti: List<String>, attuale: String, onSelect: (String) -> Unit) {
     val cs = MaterialTheme.colorScheme
     val chiave = Items.norm(attuale)
     LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp), contentPadding = PaddingValues(end = 8.dp)) {
@@ -399,7 +388,7 @@ private fun normalizza(s: String): String =
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun RicercaNegozi(
+internal fun RicercaNegozi(
     suggeriti: List<PlaceChip>,
     negozi: List<PlaceChip>,
     scelto: String?,

@@ -2,6 +2,8 @@ package it.finanze.app.domain
 
 import it.finanze.app.data.local.SyncStatus
 import it.finanze.app.data.local.TransactionEntity
+import it.finanze.ezb.dto.TxType
+import it.finanze.app.ui.formatCents
 import java.time.Instant
 import java.time.LocalDate
 import java.time.ZoneId
@@ -15,12 +17,18 @@ enum class RowStatus { OK, PENDING, ERROR, REVIEW, CONFLICT }
 /** Filtro per tipo dell'elenco Movimenti. */
 enum class TxFilter { ALL, EXPENSE, INCOME, TRANSFER }
 
-/** Una riga già pronta da mostrare: testi, icona e importo con segno. */
+/**
+ * Una riga già pronta da mostrare: testi, icona e importo con segno. Icona e colore sono quelli della
+ * categoria (le figlie senza i propri ereditano dalla principale); null se la categoria non si conosce.
+ */
 data class TxRow(
     val tx: TransactionEntity,
     val title: String,
     val subtitle: String,
-    val icon: IconKey,
+    val categoryIcon: EzbGlyph?,
+    val categoryColor: Long?,
+    /** Ora della spesa nel fuso in cui è stata registrata, "20:14". */
+    val timeText: String,
     val amountText: String,
     val positive: Boolean,
     val status: RowStatus,
@@ -30,10 +38,21 @@ data class TxRow(
     val sending: Boolean = false,
     /** Un invio precedente ha avuto esito sconosciuto: la spesa potrebbe essere già sul server. */
     val maybeOnServer: Boolean = false,
+    /** Modifica consentita: nessun invio in corso, esito noto, nessun conflitto, e non una correzione di saldo. */
+    val canEdit: Boolean = false,
+    /** Eliminazione consentita: il server la lascia fare e non è in invio adesso. */
+    val canDelete: Boolean = false,
+    /** Modifica locale in attesa di conferma ([it.finanze.app.data.local.LocalChange]); null se la riga è quella del server. */
+    val pendingChange: String? = null,
+    /** Nome della categoria, anche quando il titolo è l'articolo: serve alla ricerca. */
+    val categoryName: String = "",
 )
 
-/** Le righe di un giorno, con l'etichetta da mostrare ("Oggi", "Ieri", "lun 18", "18 nov"). */
-data class DayGroup(val label: String, val rows: List<TxRow>)
+/**
+ * Le righe di un giorno, con l'etichetta da mostrare ("Oggi", "Ieri", "lun 18", "18 nov") e il totale
+ * del giorno: entrate meno uscite, trasferimenti esclusi, con segno ("−31,30 €", "+1.850,00 €").
+ */
+data class DayGroup(val label: String, val rows: List<TxRow>, val totalText: String)
 
 /** synced → OK; pending/processing → PENDING; failed → ERROR; needs_review → REVIEW; conflict → CONFLICT. */
 fun rowStatusOf(syncStatus: String): RowStatus = when (syncStatus) {
@@ -71,8 +90,20 @@ fun groupByDay(rows: List<TxRow>, now: Long, zone: ZoneId): List<DayGroup> {
         .groupBy { Instant.ofEpochSecond(it.tx.time).atZone(zone).toLocalDate() }
         .entries
         .sortedByDescending { it.key }
-        .map { (day, list) -> DayGroup(label(day, today), list) }
+        .map { (day, list) -> DayGroup(label(day, today), list, dayTotal(list)) }
 }
+
+private fun dayTotal(rows: List<TxRow>): String =
+    formatCents(
+        rows.sumOf { r ->
+            when (r.tx.type) {
+                TxType.INCOME.code -> r.tx.sourceAmount
+                TxType.EXPENSE.code -> -r.tx.sourceAmount
+                else -> 0L
+            }
+        },
+        signed = true,
+    )
 
 /** Applica il filtro per tipo e la ricerca (categoria, negozio, descrizione; senza maiuscole). */
 fun filterRows(rows: List<TxRow>, filter: TxFilter, query: String): List<TxRow> {
@@ -84,6 +115,6 @@ fun filterRows(rows: List<TxRow>, filter: TxFilter, query: String): List<TxRow> 
             TxFilter.INCOME -> r.tx.type == 2
             TxFilter.TRANSFER -> r.tx.type == 4
         }
-        tipoOk && (q.isEmpty() || listOf(r.title, r.subtitle, r.tx.comment).any { it.lowercase(ITALIANO).contains(q) })
+        tipoOk && (q.isEmpty() || listOf(r.title, r.subtitle, r.categoryName, r.tx.comment).any { it.lowercase(ITALIANO).contains(q) })
     }
 }

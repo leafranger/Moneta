@@ -36,6 +36,13 @@ class ItemsTest {
         assertNull(Items.itemOf("   — solo nota"))
     }
 
+    @Test fun notaDopoIlSeparatore() {
+        assertEquals("per Nicola", Items.noteOf("Monster — per Nicola"))
+        assertEquals("solo nota", Items.noteOf("   — solo nota "))
+        assertNull(Items.noteOf("Monster"))
+        assertNull(Items.noteOf("Monster — "))
+    }
+
     @Test fun confrontoSenzaMaiuscoleESpazi() {
         assertEquals("tè al limone", Items.norm(" Tè al Limone "))
     }

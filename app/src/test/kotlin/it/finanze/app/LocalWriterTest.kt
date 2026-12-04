@@ -2,7 +2,9 @@ package it.finanze.app
 
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
+import it.finanze.app.data.local.EditResult
 import it.finanze.app.data.local.FinanzeDatabase
+import it.finanze.app.data.local.LocalChange
 import it.finanze.app.data.local.LocalWriter
 import it.finanze.app.data.local.NewPlace
 import it.finanze.app.data.local.NewTransaction
@@ -11,7 +13,12 @@ import it.finanze.app.data.local.OutboxOp
 import it.finanze.app.data.local.OutboxStatus
 import it.finanze.app.data.local.TagEntity
 import it.finanze.app.data.local.SyncStatus
+import it.finanze.app.data.local.TransactionEdit
 import it.finanze.app.data.local.TransactionEntity
+import it.finanze.app.data.remote.baseHash
+import it.finanze.app.data.remote.toSnapshot
+import it.finanze.ezb.dto.TransactionDto
+import it.finanze.ezb.dto.TxType
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import org.junit.After
@@ -71,6 +78,21 @@ class LocalWriterTest {
     }
 
     @Test
+    fun salvaImportoNascostoEArrivo() = runBlocking {
+        writer.save(spesa.copy(type = 4, hideAmount = true, destinationAmountCents = 1400))
+        val riga = db.transactionDao().observeRecent(10).first().single()
+        assertTrue(riga.hideAmount)
+        assertEquals(1250L, riga.sourceAmount)
+        assertEquals(1400L, riga.destinationAmount)
+    }
+
+    @Test
+    fun uscitaIgnoraLArrivo() = runBlocking {
+        writer.save(spesa.copy(destinationAmountCents = 1400))
+        assertNull(db.transactionDao().observeRecent(10).first().single().destinationAmount)
+    }
+
+    @Test
     fun annullaCancella() = runBlocking {
         writer.save(spesa)
         assertTrue(writer.undo("L1"))
@@ -97,6 +119,9 @@ class LocalWriterTest {
         assertFalse(chiuso.discard("L1"))
         assertFalse(chiuso.retry("L1"))
         assertFalse(chiuso.sendAnyway("L1"))
+        assertEquals(EditResult.CLOSED, chiuso.modify("L1", modifica))
+        assertEquals(EditResult.CLOSED, chiuso.delete("L1"))
+        assertFalse(chiuso.revertChange("L1"))
     }
 
     @Test
@@ -211,5 +236,347 @@ class LocalWriterTest {
         assertNull(r.ambiguousSince)
         assertEquals(0, r.transientFailures)
         assertEquals(SyncStatus.PENDING, db.transactionDao().byLocalId("L1")!!.syncStatus)
+    }
+
+    // --- Modifiche e cancellazioni (fase 2b.2) ---
+
+    private val modifica = TransactionEdit(
+        type = 3, categoryId = "6", sourceAccountId = "2", destinationAccountId = null,
+        sourceAmount = 900, destinationAmount = null, time = 2000, utcOffset = 60,
+        tagIds = listOf("d", "c"), comment = "pane", hideAmount = false,
+    )
+
+    /** Una transazione già sul server, con foto e posizione. */
+    private suspend fun sulServer(type: Int = 3, stato: String = SyncStatus.SYNCED, editable: Boolean = true) =
+        db.transactionDao().insertLocal(
+            TransactionEntity(
+                "S1", "77", type, "5", 1000, 60, "2", null, 100, null, false, "a", "x",
+                stato, "h", 0, pictures = "[{\"id\":\"p\"}]", geoLatitude = 45.0, geoLongitude = 9.0,
+                editable = editable,
+            ),
+        )
+
+    private suspend fun righeDi(id: String) = db.outboxDao().active().filter { it.entityId == id }
+
+    @Test
+    fun modificaSyncedCreaUnaRigaModify() = runBlocking {
+        sulServer()
+        assertEquals(EditResult.OK, writer.modify("S1", modifica))
+        val r = riga("S1")
+        assertEquals(OutboxOp.MODIFY_TRANSACTION, r.op)
+        assertEquals(OutboxStatus.PENDING, r.status)
+        val tx = db.transactionDao().byLocalId("S1")!!
+        assertEquals(LocalChange.MODIFY, tx.localChange)
+        assertEquals(SyncStatus.PENDING, tx.syncStatus)
+        assertEquals(900L, tx.sourceAmount)
+        assertEquals("6", tx.categoryId)
+        assertEquals(2000L, tx.time)
+        assertEquals("c,d", tx.tagIds)
+        assertEquals("pane", tx.comment)
+        assertEquals(777L, tx.localUpdatedAt)
+        // Foto, posizione, editable e impronta del server restano
+        assertEquals("[{\"id\":\"p\"}]", tx.pictures)
+        assertEquals(45.0, tx.geoLatitude!!, 0.0)
+        assertEquals(9.0, tx.geoLongitude!!, 0.0)
+        assertTrue(tx.editable)
+        assertEquals("h", tx.baseHash)
+    }
+
+    @Test
+    fun dueModificheUnaSolaRiga() = runBlocking {
+        sulServer()
+        writer.modify("S1", modifica)
+        assertEquals(EditResult.OK, writer.modify("S1", modifica.copy(sourceAmount = 950)))
+        val righe = righeDi("S1")
+        assertEquals(1, righe.size)
+        assertEquals(OutboxOp.MODIFY_TRANSACTION, righe.single().op)
+        assertEquals(OutboxStatus.PENDING, righe.single().status)
+        assertEquals(950L, db.transactionDao().byLocalId("S1")!!.sourceAmount)
+    }
+
+    @Test
+    fun modificaPoiEliminaFaUnaRigaDelete() = runBlocking {
+        sulServer()
+        writer.modify("S1", modifica)
+        assertEquals(EditResult.OK, writer.delete("S1"))
+        val righe = righeDi("S1")
+        assertEquals(1, righe.size)
+        assertEquals(OutboxOp.DELETE_TRANSACTION, righe.single().op)
+        val tx = db.transactionDao().byLocalId("S1")!!
+        assertEquals(LocalChange.DELETE, tx.localChange)
+        assertEquals(SyncStatus.PENDING, tx.syncStatus)
+    }
+
+    @Test
+    fun eliminaSyncedCreaUnaRigaDelete() = runBlocking {
+        sulServer()
+        assertEquals(EditResult.OK, writer.delete("S1"))
+        assertEquals(OutboxOp.DELETE_TRANSACTION, riga("S1").op)
+        assertEquals(LocalChange.DELETE, db.transactionDao().byLocalId("S1")!!.localChange)
+    }
+
+    @Test
+    fun modificaDiUnaCreateInCodaNonAggiungeRighe() = runBlocking {
+        writer.save(spesa)
+        assertEquals(EditResult.OK, writer.modify("L1", modifica))
+        val righe = righeDi("L1")
+        assertEquals(1, righe.size)
+        assertEquals(OutboxOp.CREATE_TRANSACTION, righe.single().op)
+        val tx = db.transactionDao().byLocalId("L1")!!
+        assertNull(tx.remoteId)
+        assertNull(tx.localChange)
+        assertEquals(SyncStatus.PENDING, tx.syncStatus)
+        assertEquals(900L, tx.sourceAmount)
+        assertEquals("pane", tx.comment)
+    }
+
+    @Test
+    fun modificaDiUnaFailedLaRimetteInCoda() = runBlocking {
+        writer.save(spesa)
+        impostaStato("L1", OutboxStatus.FAILED)
+        assertEquals(EditResult.OK, writer.modify("L1", modifica))
+        assertEquals(OutboxStatus.PENDING, riga("L1").status)
+        assertEquals(OutboxOp.CREATE_TRANSACTION, riga("L1").op)
+        assertEquals(SyncStatus.PENDING, db.transactionDao().byLocalId("L1")!!.syncStatus)
+    }
+
+    @Test
+    fun modificaDiUnaModifyFailedAzzeraIContatori() = runBlocking {
+        sulServer()
+        writer.modify("S1", modifica)
+        db.outboxDao().update(riga("S1").copy(status = OutboxStatus.FAILED, transientFailures = 2))
+        db.transactionDao().save(db.transactionDao().byLocalId("S1")!!.copy(syncStatus = SyncStatus.FAILED))
+        assertEquals(EditResult.OK, writer.modify("S1", modifica.copy(sourceAmount = 950)))
+        val r = riga("S1")
+        assertEquals(OutboxStatus.PENDING, r.status)
+        assertEquals(0, r.transientFailures)
+        assertEquals(SyncStatus.PENDING, db.transactionDao().byLocalId("S1")!!.syncStatus)
+    }
+
+    @Test
+    fun modificaConNegozioNuovo() = runBlocking {
+        sulServer()
+        val w = sequenza("T1")
+        assertEquals(EditResult.OK, w.modify("S1", modifica.copy(newPlace = NewPlace(" Forno ", "5"))))
+        assertEquals("Forno", db.tagDao().byId("local:T1")!!.name)
+        assertEquals(OutboxOp.CREATE_TAG, riga("local:T1").op)
+        assertTrue(riga("local:T1").id < riga("S1").id)
+        assertEquals("c,d,local:T1", db.transactionDao().byLocalId("S1")!!.tagIds)
+    }
+
+    @Test
+    fun modificaBloccataConEsitoSconosciuto() = runBlocking {
+        writer.save(spesa)
+        impostaStato("L1", OutboxStatus.PENDING, ambiguousSince = 5)
+        val prima = db.transactionDao().byLocalId("L1")
+        val codaPrima = riga("L1")
+        assertEquals(EditResult.OUTCOME_UNKNOWN, writer.modify("L1", modifica))
+        assertEquals(prima, db.transactionDao().byLocalId("L1"))
+        assertEquals(codaPrima, riga("L1"))
+        impostaStato("L1", OutboxStatus.NEEDS_REVIEW)
+        assertEquals(EditResult.OUTCOME_UNKNOWN, writer.modify("L1", modifica))
+    }
+
+    @Test
+    fun modificaBloccataInInvio() = runBlocking {
+        writer.save(spesa)
+        impostaStato("L1", OutboxStatus.PROCESSING)
+        assertEquals(EditResult.SENDING, writer.modify("L1", modifica))
+        assertEquals(EditResult.SENDING, writer.delete("L1"))
+        assertEquals(1250L, db.transactionDao().byLocalId("L1")!!.sourceAmount)
+    }
+
+    @Test
+    fun correzioneDiSaldoNonModificabile() = runBlocking {
+        sulServer(type = 1)
+        assertEquals(EditResult.NOT_EDITABLE, writer.modify("S1", modifica))
+        assertNull(db.outboxDao().byEntity("S1"))
+        // Si può però eliminare
+        assertEquals(EditResult.OK, writer.delete("S1"))
+    }
+
+    @Test
+    fun nonModificabileDalServer() = runBlocking {
+        sulServer(editable = false)
+        assertEquals(EditResult.NOT_EDITABLE, writer.modify("S1", modifica))
+        assertEquals(EditResult.NOT_EDITABLE, writer.delete("S1"))
+        assertNull(db.outboxDao().byEntity("S1"))
+    }
+
+    @Test
+    fun inConflittoNonSiTocca() = runBlocking {
+        sulServer(stato = SyncStatus.CONFLICT)
+        assertEquals(EditResult.IN_CONFLICT, writer.modify("S1", modifica))
+        assertEquals(EditResult.IN_CONFLICT, writer.delete("S1"))
+        assertNull(db.outboxDao().byEntity("S1"))
+    }
+
+    @Test
+    fun nonTrovata() = runBlocking {
+        assertEquals(EditResult.NOT_FOUND, writer.modify("X", modifica))
+        assertEquals(EditResult.NOT_FOUND, writer.delete("X"))
+        assertFalse(writer.revertChange("X"))
+    }
+
+    @Test
+    fun eliminaSenzaRemoteIdComeDiscard() = runBlocking {
+        val w = sequenza("T1", "L1")
+        w.save(spesa.copy(newPlace = NewPlace("Bar", "5")))
+        assertEquals(EditResult.OK, w.delete("L1"))
+        assertEquals(0, db.transactionDao().count())
+        assertNull(db.outboxDao().byEntity("L1"))
+        assertNull(db.tagDao().byId("local:T1"))
+    }
+
+    @Test
+    fun annullaLaModificaTornaAlServer() = runBlocking {
+        sulServer()
+        writer.modify("S1", modifica)
+        assertTrue(writer.revertChange("S1"))
+        assertNull(db.outboxDao().byEntity("S1"))
+        val tx = db.transactionDao().byLocalId("S1")!!
+        assertNull(tx.baseHash)
+        assertNull(tx.localChange)
+        assertEquals(SyncStatus.SYNCED, tx.syncStatus)
+        // Senza modifiche non c'è nulla da annullare
+        assertFalse(writer.revertChange("S1"))
+    }
+
+    @Test
+    fun annullaLEliminazioneNonInInvio() = runBlocking {
+        sulServer()
+        writer.delete("S1")
+        db.outboxDao().update(riga("S1").copy(status = OutboxStatus.PROCESSING))
+        assertFalse(writer.revertChange("S1"))
+        db.outboxDao().update(riga("S1").copy(status = OutboxStatus.FAILED))
+        assertTrue(writer.revertChange("S1"))
+        assertNull(db.outboxDao().byEntity("S1"))
+        assertNull(db.transactionDao().byLocalId("S1")!!.localChange)
+    }
+
+    @Test
+    fun riprovaUnaModificaFailed() = runBlocking {
+        sulServer()
+        writer.modify("S1", modifica)
+        db.outboxDao().update(riga("S1").copy(status = OutboxStatus.FAILED, transientFailures = 2))
+        db.transactionDao().save(db.transactionDao().byLocalId("S1")!!.copy(syncStatus = SyncStatus.FAILED))
+        assertTrue(writer.retry("S1"))
+        assertEquals(OutboxStatus.PENDING, riga("S1").status)
+        assertEquals(OutboxOp.MODIFY_TRANSACTION, riga("S1").op)
+        assertEquals(SyncStatus.PENDING, db.transactionDao().byLocalId("S1")!!.syncStatus)
+    }
+
+    @Test
+    fun eliminataNascostaDaMovimentiEDaiTotali() = runBlocking {
+        sulServer()
+        val dao = db.transactionDao()
+        assertEquals(100L, dao.observeExpenseSum(0, 5000).first())
+        writer.delete("S1")
+        assertTrue(dao.observeVisible(10).first().isEmpty())
+        assertEquals(0L, dao.observeExpenseSum(0, 5000).first())
+        // Eliminazione rifiutata: torna in Movimenti con l'errore, ma non nei totali
+        db.outboxDao().update(riga("S1").copy(status = OutboxStatus.FAILED))
+        assertEquals(listOf("S1"), dao.observeVisible(10).first().map { it.localId })
+        assertEquals(0L, dao.observeExpenseSum(0, 5000).first())
+    }
+
+    // --- Risoluzione di un conflitto ---
+
+    private val deiServer = TransactionDto(
+        id = "77", type = TxType.EXPENSE, categoryId = "5", time = 1000, utcOffset = 60,
+        sourceAccountId = "2", sourceAmount = 2000, comment = "dal server", editable = true,
+    )
+
+    /** Una modifica o cancellazione locale messa in conflitto; [server] null = cancellata sul server. */
+    private suspend fun inConflitto(op: String, server: TransactionDto?) {
+        sulServer()
+        val w = db.transactionDao()
+        w.save(
+            w.byLocalId("S1")!!.copy(
+                localChange = if (op == OutboxOp.DELETE_TRANSACTION) LocalChange.DELETE else LocalChange.MODIFY,
+                sourceAmount = 900, syncStatus = SyncStatus.CONFLICT,
+                serverSnapshot = server?.toSnapshot(), serverDeleted = server == null,
+            ),
+        )
+        db.outboxDao().insert(
+            OutboxEntity(
+                op = op, entityId = "S1", status = OutboxStatus.CONFLICT, attempts = 3, transientFailures = 2,
+                createdAt = 1, updatedAt = 1,
+            ),
+        )
+    }
+
+    @Test
+    fun tieniIlTelefonoRimetteInCoda() = runBlocking {
+        inConflitto(OutboxOp.MODIFY_TRANSACTION, deiServer)
+        assertTrue(writer.keepLocal("S1"))
+        val tx = db.transactionDao().byLocalId("S1")!!
+        assertEquals(deiServer.baseHash(), tx.baseHash)
+        assertEquals(SyncStatus.PENDING, tx.syncStatus)
+        assertNull(tx.serverSnapshot)
+        assertEquals(LocalChange.MODIFY, tx.localChange)
+        assertEquals(900L, tx.sourceAmount)
+        assertEquals(OutboxStatus.PENDING, riga("S1").status)
+        assertEquals(OutboxOp.MODIFY_TRANSACTION, riga("S1").op)
+        // Non è più in conflitto
+        assertFalse(writer.keepLocal("S1"))
+    }
+
+    @Test
+    fun tieniIlServerPrendeLaSuaVersione() = runBlocking {
+        inConflitto(OutboxOp.MODIFY_TRANSACTION, deiServer)
+        assertTrue(writer.keepServer("S1"))
+        val tx = db.transactionDao().byLocalId("S1")!!
+        assertEquals(2000L, tx.sourceAmount)
+        assertEquals("dal server", tx.comment)
+        assertEquals(SyncStatus.SYNCED, tx.syncStatus)
+        assertEquals(deiServer.baseHash(), tx.baseHash)
+        assertNull(tx.localChange)
+        assertNull(tx.serverSnapshot)
+        assertNull(db.outboxDao().byEntity("S1"))
+    }
+
+    @Test
+    fun ripristinaDalTelefonoRicrea() = runBlocking {
+        inConflitto(OutboxOp.MODIFY_TRANSACTION, null)
+        assertTrue(writer.keepLocal("S1"))
+        val tx = db.transactionDao().byLocalId("S1")!!
+        assertNull(tx.remoteId)
+        assertNull(tx.localChange)
+        assertNull(tx.baseHash)
+        assertEquals(false, tx.serverDeleted)
+        assertEquals(SyncStatus.PENDING, tx.syncStatus)
+        val r = riga("S1")
+        assertEquals(OutboxOp.CREATE_TRANSACTION, r.op)
+        assertEquals(OutboxStatus.PENDING, r.status)
+        assertEquals("L1", r.clientSessionId)
+        assertNull(r.ambiguousSince)
+        assertEquals(0, r.attempts)
+        assertEquals(0, r.transientFailures)
+    }
+
+    @Test
+    fun ripristinaUnaCancellazioneLocaleTogliLaRiga() = runBlocking {
+        inConflitto(OutboxOp.DELETE_TRANSACTION, null)
+        assertTrue(writer.keepLocal("S1"))
+        assertNull(db.transactionDao().byLocalId("S1"))
+        assertNull(db.outboxDao().byEntity("S1"))
+    }
+
+    @Test
+    fun cancellaAncheQui() = runBlocking {
+        inConflitto(OutboxOp.MODIFY_TRANSACTION, null)
+        assertTrue(writer.keepServer("S1"))
+        assertNull(db.transactionDao().byLocalId("S1"))
+        assertNull(db.outboxDao().byEntity("S1"))
+    }
+
+    @Test
+    fun risolvereSenzaConflittoNonFaNulla() = runBlocking {
+        sulServer()
+        assertFalse(writer.keepLocal("S1"))
+        assertFalse(writer.keepServer("S1"))
+        assertFalse(writer.keepServer("X"))
+        assertEquals(SyncStatus.SYNCED, db.transactionDao().byLocalId("S1")!!.syncStatus)
     }
 }

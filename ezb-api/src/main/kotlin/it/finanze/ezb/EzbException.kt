@@ -14,7 +14,20 @@ sealed class EzbException(message: String, cause: Throwable? = null) : Exception
 
     /** Il server ha risposto `success:false`. */
     class Api(val errorCode: Int, val errorMessage: String, val httpStatus: Int) :
-        EzbException("Errore ezBookkeeping $errorCode (HTTP $httpStatus): $errorMessage")
+        EzbException("Errore ezBookkeeping $errorCode (HTTP $httpStatus): $errorMessage") {
+
+        /** `ErrTransactionNotFound` (205001): la transazione non esiste più sul server. */
+        val isNotFound: Boolean get() = errorCode == TRANSACTION_NOT_FOUND
+
+        /** `ErrNothingWillBeUpdated` (200004): la modifica non cambia nulla rispetto al server. */
+        val isNothingWillBeUpdated: Boolean get() = errorCode == NOTHING_WILL_BE_UPDATED
+
+        private companion object {
+            // Codice = categoria * 100000 + sottocategoria * 1000 + indice (pkg/errs/error.go, v2.2.0)
+            const val TRANSACTION_NOT_FOUND = 205001
+            const val NOTHING_WILL_BE_UPDATED = 200004
+        }
+    }
 
     /** Risposta non interpretabile, es. pagina HTML di Traefik con host sbagliato. */
     class UnexpectedResponse(val httpStatus: Int, val contentType: String?) :

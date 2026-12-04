@@ -10,6 +10,8 @@ import it.finanze.app.data.local.CategoryEntity
 import it.finanze.app.data.local.FinanzeDatabase
 import it.finanze.app.data.local.MetaKeys
 import it.finanze.app.data.local.OutboxOp
+import it.finanze.app.data.local.OutboxStatus
+import it.finanze.app.data.local.StoppedRow
 import it.finanze.app.data.local.SyncStatus
 import it.finanze.app.data.local.TagEntity
 import it.finanze.app.data.local.TagGroupEntity
@@ -21,6 +23,9 @@ import it.finanze.app.prefs.UserPrefs
 import it.finanze.app.sync.PullSync
 import it.finanze.app.ui.components.TxKind
 import it.finanze.app.ui.shell.ERROR_STATUSES
+import it.finanze.app.ui.transactions.DetailRefs
+import it.finanze.app.ui.transactions.Riferimenti as TxRiferimenti
+import it.finanze.app.ui.transactions.buildTxRow
 import java.time.Instant
 import java.time.ZoneId
 import kotlinx.coroutines.flow.SharingStarted
@@ -39,19 +44,26 @@ data class SettingsUi(
     val lockSeconds: Int,
     val undoSeconds: Int,
     val reducedMotion: Boolean,
+    /** Riga del fuso orario nei moduli (spenta di serie). */
+    val showTimeZone: Boolean = false,
     val entries: List<QuickEntry> = emptyList(),
     val accounts: List<AccountEntity> = emptyList(),
     val defaultAccountId: String? = null,
     val lastPull: Long? = null,
     val pending: Int = 0,
     val problems: Int = 0,
+    /** Le transazioni ferme in coda (errore, da controllare, conflitto), nell'ordine della coda. */
+    val problemList: List<SyncProblem> = emptyList(),
     /** Negozi nuovi ancora da creare sul server. */
     val pendingPlaces: Int = 0,
     /** Ultimo errore di invio, "spesa: motivo"; null se l'ultimo giro è andato bene. */
     val lastPushError: String? = null,
 )
 
-private data class Preferenze(val lock: Int, val undo: Int, val ridotte: Boolean)
+/** Una transazione ferma in coda: [reason] è il motivo dell'errore, "Conflitto" per i conflitti. */
+data class SyncProblem(val localId: String, val title: String, val reason: String, val conflict: Boolean)
+
+private data class Preferenze(val lock: Int, val undo: Int, val ridotte: Boolean, val fuso: Boolean)
 
 private data class Riferimenti(
     val categories: List<CategoryEntity>,
@@ -61,7 +73,14 @@ private data class Riferimenti(
     val accounts: List<AccountEntity>,
 )
 
-private data class Sync(val lastPull: Long?, val pending: Int, val problems: Int, val pendingPlaces: Int, val lastPushError: String?)
+private data class Sync(
+    val lastPull: Long?,
+    val pending: Int,
+    val problems: Int,
+    val pendingPlaces: Int,
+    val lastPushError: String?,
+    val ferme: List<StoppedRow> = emptyList(),
+)
 
 private fun csv(s: String?) = s.orEmpty().split(',').filter { it.isNotEmpty() }
 
@@ -78,7 +97,7 @@ class SettingsViewModel(
 
     private val meta = db.metadataDao()
 
-    private val preferenze = prefs.changes.map { Preferenze(prefs.lockTimeoutSeconds, prefs.undoSeconds, prefs.reducedMotion) }
+    private val preferenze = prefs.changes.map { Preferenze(prefs.lockTimeoutSeconds, prefs.undoSeconds, prefs.reducedMotion, prefs.showTimeZone) }
 
     private val riferimenti = combine(
         db.categoryDao().observeAll(),
@@ -101,12 +120,15 @@ class SettingsViewModel(
         .observeBetween(clock() / 1000 - Places.GIORNI_FINESTRA * 86_400L, Long.MAX_VALUE)
 
     private val sync = combine(
-        meta.observe(PullSync.KEY_LAST_PULL),
-        db.transactionDao().observePendingCount(),
-        db.transactionDao().observeCountIn(ERROR_STATUSES + SyncStatus.CONFLICT),
-        db.outboxDao().observeActiveCount(OutboxOp.CREATE_TAG),
-        meta.observe(MetaKeys.LAST_PUSH_ERROR),
-    ) { ultimo, inCoda, problemi, negozi, errore -> Sync(ultimo?.toLongOrNull(), inCoda, problemi, negozi, errore) }
+        combine(
+            meta.observe(PullSync.KEY_LAST_PULL),
+            db.transactionDao().observePendingCount(),
+            db.transactionDao().observeCountIn(ERROR_STATUSES + SyncStatus.CONFLICT),
+            db.outboxDao().observeActiveCount(OutboxOp.CREATE_TAG),
+            meta.observe(MetaKeys.LAST_PUSH_ERROR),
+        ) { ultimo, inCoda, problemi, negozi, errore -> Sync(ultimo?.toLongOrNull(), inCoda, problemi, negozi, errore) },
+        db.outboxDao().observeStopped(),
+    ) { s, ferme -> s.copy(ferme = ferme) }
 
     val ui: StateFlow<SettingsUi> = combine(preferenze, riferimenti, scelte, storico, sync) { p, rif, (fissate, senzaTocco, predefinito), stor, s ->
         val adesso = clock() / 1000
@@ -131,12 +153,14 @@ class SettingsViewModel(
             lockSeconds = p.lock,
             undoSeconds = p.undo,
             reducedMotion = p.ridotte,
+            showTimeZone = p.fuso,
             entries = voci,
             accounts = rif.accounts.filterNot { it.hidden },
             defaultAccountId = predefinito,
             lastPull = s.lastPull,
             pending = s.pending,
             problems = s.problems,
+            problemList = elencoProblemi(s.ferme, rif),
             pendingPlaces = s.pendingPlaces,
             lastPushError = s.lastPushError,
         )
@@ -145,8 +169,24 @@ class SettingsViewModel(
     }.stateIn(
         viewModelScope,
         SharingStarted.Eagerly,
-        SettingsUi(prefs.lockTimeoutSeconds, prefs.undoSeconds, prefs.reducedMotion),
+        SettingsUi(prefs.lockTimeoutSeconds, prefs.undoSeconds, prefs.reducedMotion, prefs.showTimeZone),
     )
+
+    private fun elencoProblemi(ferme: List<StoppedRow>, rif: Riferimenti): List<SyncProblem> {
+        val refs = DetailRefs(rif.categories, rif.accounts, rif.tags, rif.groups)
+        val ind = TxRiferimenti(refs)
+        return ferme.map { f ->
+            val conflitto = f.outStatus == OutboxStatus.CONFLICT
+            val titolo = buildTxRow(f.tx, ind.nomiCategoria, ind.conti, ind.nomiTag, ind.luoghi, nodi = ind.nodi).title
+            val motivo = when {
+                conflitto -> "Conflitto"
+                f.outError != null -> f.outError
+                f.outStatus == OutboxStatus.NEEDS_REVIEW -> "Esito sconosciuto, da controllare"
+                else -> "Non inviata"
+            }
+            SyncProblem(f.tx.localId, titolo, motivo, conflitto)
+        }
+    }
 
     fun setLockTimeout(seconds: Int) {
         prefs.lockTimeoutSeconds = seconds
@@ -158,6 +198,10 @@ class SettingsViewModel(
 
     fun setReducedMotion(enabled: Boolean) {
         prefs.reducedMotion = enabled
+    }
+
+    fun setShowTimeZone(v: Boolean) {
+        prefs.showTimeZone = v
     }
 
     /** Fissa l'abituale in fondo alle fissate, o la sblocca se lo era già. */

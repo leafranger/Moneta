@@ -2,6 +2,12 @@ package it.finanze.app
 
 import it.finanze.app.data.local.SyncStatus
 import it.finanze.app.data.remote.baseHash
+import it.finanze.app.data.remote.contentHash
+import it.finanze.app.data.remote.picturesList
+import it.finanze.app.data.remote.toModifyDto
+import it.finanze.ezb.dto.GeoLocationDto
+import it.finanze.ezb.dto.PictureDto
+import org.junit.Assert.assertNotNull
 import it.finanze.app.data.remote.flatten
 import it.finanze.app.data.remote.toCreateDto
 import it.finanze.app.data.remote.toEntity
@@ -84,6 +90,43 @@ class MappersTest {
         assertEquals(99L, e.localUpdatedAt)
         assertEquals("1,2", e.tagIds)
         assertEquals(tx().baseHash(), e.baseHash)
+    }
+
+    private fun txCompleta(
+        tagIds: List<String> = listOf("9", "3"),
+        foto: List<String> = listOf("p1", "p2"),
+        geo: GeoLocationDto? = GeoLocationDto(45.5, 9.2),
+    ) = TransactionDto(
+        id = "9", type = TxType.EXPENSE, categoryId = "11", time = 1796047500, utcOffset = 60,
+        sourceAccountId = "21", sourceAmount = 120, tagIds = tagIds, comment = "caffè",
+        pictures = foto.map { PictureDto(it, "http://x/$it.jpg") }, geoLocation = geo, editable = true,
+    )
+
+    @Test
+    fun stessaImprontaPerDtoERiga() {
+        val dto = txCompleta()
+        assertEquals(dto.baseHash(), dto.toEntity("l", 0).contentHash())
+    }
+
+    @Test
+    fun improntaCambiaConFotoEPosizione() {
+        val base = txCompleta().baseHash()
+        assertNotEquals(base, txCompleta(foto = listOf("p1")).baseHash())
+        assertNotEquals(base, txCompleta(geo = GeoLocationDto(45.6, 9.2)).baseHash())
+        assertNotEquals(base, txCompleta(geo = null).baseHash())
+        assertEquals(base, txCompleta(tagIds = listOf("3", "9")).baseHash())
+    }
+
+    @Test
+    fun modifyDtoConservaTutto() {
+        val riga = txCompleta().toEntity("l", 0)
+        val m = riga.toModifyDto()
+        assertEquals("9", m.id)
+        assertEquals(listOf("3", "9"), m.tagIds)
+        assertEquals(listOf("p1", "p2"), m.pictureIds)
+        assertNotNull(m.geoLocation)
+        assertEquals("0", m.destinationAccountId)
+        assertEquals(listOf("p1", "p2"), riga.picturesList().map { it.pictureId })
     }
 
     @Test

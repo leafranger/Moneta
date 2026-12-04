@@ -1,6 +1,7 @@
 package it.finanze.app.ui.settings
 
 import androidx.compose.foundation.clickable
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -71,6 +72,7 @@ fun SettingsScreen(
     onWipe: () -> Unit,
     modifier: Modifier = Modifier,
     scrollToSync: Boolean = false,
+    onOpenProblem: (SyncProblem) -> Unit = {},
 ) {
     val ui by vm.ui.collectAsStateWithLifecycle()
     var confermaCancella by rememberSaveable { mutableStateOf(false) }
@@ -115,6 +117,7 @@ fun SettingsScreen(
                 }
                 Voce("Annulla disponibile per", "${ui.undoSeconds} secondi")
                 Opzioni(UserPrefs.UNDO_OPTIONS, ui.undoSeconds, { "$it s" }, vm::setUndoSeconds)
+                RigaInterruttore("Mostra il fuso orario nei moduli", "nella modifica e nei Dettagli", ui.showTimeZone, vm::setShowTimeZone)
 
                 Sezione("Sincronizzazione", Modifier.onGloballyPositioned { sincronizzazioneY = it.positionInParent().y.toInt() })
                 Voce("Stato", statusUi(syncState, ui.lastPull).message)
@@ -122,7 +125,14 @@ fun SettingsScreen(
                 Voce("In coda", if (ui.pending == 0) "nessuna spesa da inviare" else "${ui.pending} da inviare")
                 if (ui.pendingPlaces > 0) Voce("Negozi in coda", "${ui.pendingPlaces} da creare sul server")
                 ui.lastPushError?.let { Voce("Ultimo errore", it) }
-                if (ui.problems > 0) Voce("Da controllare", "${ui.problems} movimenti in errore o in conflitto")
+                if (ui.problemList.isNotEmpty()) {
+                    Text(
+                        "Da controllare",
+                        style = MaterialTheme.typography.bodyLarge,
+                        modifier = Modifier.padding(top = 8.dp),
+                    )
+                    ui.problemList.forEach { RigaProblema(it, onClick = { p -> onOpenProblem(p) }) }
+                }
                 Button(onClick = onSyncNow, enabled = syncState != SyncState.Running, modifier = Modifier.padding(vertical = 8.dp)) {
                     Text("Sincronizza ora")
                 }
@@ -171,6 +181,21 @@ private fun Voce(titolo: String, dettaglio: String, modifier: Modifier = Modifie
     Column(modifier.fillMaxWidth().padding(vertical = 8.dp)) {
         Text(titolo, style = MaterialTheme.typography.bodyLarge)
         Text(dettaglio, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+    }
+}
+
+/** Una transazione ferma in coda: titolo e motivo; toccarla apre il conflitto o il dettaglio. */
+@Composable
+private fun RigaProblema(problema: SyncProblem, onClick: (SyncProblem) -> Unit) {
+    Column(Modifier.fillMaxWidth().heightIn(min = 56.dp).clickable { onClick(problema) }.padding(vertical = 8.dp)) {
+        Text(problema.title, style = MaterialTheme.typography.bodyMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        Text(
+            problema.reason,
+            style = MaterialTheme.typography.bodySmall,
+            color = if (problema.conflict) MonetaColors.Waiting else MaterialTheme.colorScheme.error,
+            maxLines = 2,
+            overflow = TextOverflow.Ellipsis,
+        )
     }
 }
 
