@@ -12,6 +12,7 @@ import it.finanze.app.update.SemVer
 import it.finanze.app.update.UpdateStatus
 import it.finanze.app.update.UpdateViewModel
 import it.finanze.app.update.cachedUpdate
+import it.finanze.app.update.hasInstallableUpdate
 import it.finanze.app.update.parseReleases
 import java.io.File
 import java.time.LocalDate
@@ -223,6 +224,13 @@ class UpdateViewModelTest {
     }
 
     private fun nuovaRelease() = parseReleases(RELEASES_JSON).first()
+
+    @Test fun pallinoSoloDoveSiInstalla() {
+        prefs.releasesCache = RELEASES_JSON
+        assertTrue(hasInstallableUpdate(prefs, SemVer(0, 3, 0), installable = true))
+        assertFalse(hasInstallableUpdate(prefs, SemVer(0, 3, 0), installable = false))
+        assertFalse(hasInstallableUpdate(prefs, SemVer(0, 3, 1), installable = true))
+    }
 
     @Test fun aggiornamentoInCache() {
         assertNull(cachedUpdate(prefs, SemVer(0, 3, 0)))

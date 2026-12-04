@@ -47,8 +47,14 @@ fun statusLine(ui: UpdateUi): String = when (val s = ui.status) {
     is UpdateStatus.Error -> s.message
 }
 
-/** "Accesso a GitHub valido fino al 4 dicembre 2027", o null se la scadenza non è nota. */
-fun expiryLine(expiry: LocalDate?): String? = expiry?.let { "Accesso a GitHub valido fino al ${GIORNO.format(it)}" }
+/** "Accesso a GitHub valido fino al 4 dicembre 2027" (o "scaduto il …" se è passata); null se la scadenza non è nota. */
+fun expiryLine(expiry: LocalDate?, today: LocalDate = LocalDate.now()): String? = expiry?.let {
+    if (it.isBefore(today)) {
+        "Accesso a GitHub scaduto il ${GIORNO.format(it)}: installa a mano una versione con un token nuovo"
+    } else {
+        "Accesso a GitHub valido fino al ${GIORNO.format(it)}"
+    }
+}
 
 /** Pagina Aggiornamenti: versione installata, controllo, download e installazione, e il changelog. */
 @Composable
@@ -138,7 +144,7 @@ private fun Scheda(ui: UpdateUi, onDownload: () -> Unit, onInstall: () -> Unit) 
         )
         expiryLine(ui.tokenExpiry)?.let { riga ->
             Text(
-                if (ui.expiryWarning) "$riga: rilascia una versione con un token nuovo prima di questa data" else riga,
+                if (ui.expiryWarning && !ui.tokenExpiry!!.isBefore(LocalDate.now())) "$riga: rilascia una versione con un token nuovo prima di questa data" else riga,
                 style = MaterialTheme.typography.bodySmall,
                 color = if (ui.expiryWarning) MaterialTheme.colorScheme.tertiary else MaterialTheme.colorScheme.onSurfaceVariant,
             )

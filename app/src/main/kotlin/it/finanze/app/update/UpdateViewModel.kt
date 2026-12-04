@@ -55,6 +55,10 @@ fun interface ApkInstall {
 /** La versione di questa build. */
 fun installedVersion(): SemVer = SemVer.parse(BuildConfig.VERSION_NAME) ?: SemVer(0, 0, 0)
 
+/** Pallino "nuova" nel menu: c'è una versione più nuova e questa build la può installare (non la debug). */
+fun hasInstallableUpdate(prefs: UserPrefs, installed: SemVer, installable: Boolean): Boolean =
+    installable && cachedUpdate(prefs, installed) != null
+
 /** La versione più nuova di [installed] nell'ultima risposta salvata, o null (anche se la cache non si legge). */
 fun cachedUpdate(prefs: UserPrefs, installed: SemVer): AppRelease? =
     prefs.releasesCache?.let { runCatching { newerThan(installed, parseReleases(it)) }.getOrNull() }

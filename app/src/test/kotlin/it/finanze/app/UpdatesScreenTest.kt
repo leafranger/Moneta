@@ -27,7 +27,16 @@ class UpdatesScreenTest {
     }
 
     @Test fun scadenzaDelToken() {
-        assertEquals("Accesso a GitHub valido fino al 4 dicembre 2027", expiryLine(LocalDate.of(2027, 12, 4)))
-        assertNull(expiryLine(null))
+        val oggi = LocalDate.of(2026, 12, 4)
+        assertEquals("Accesso a GitHub valido fino al 4 dicembre 2027", expiryLine(LocalDate.of(2027, 12, 4), oggi))
+        assertEquals("Accesso a GitHub valido fino al 4 dicembre 2026", expiryLine(oggi, oggi))
+        assertNull(expiryLine(null, oggi))
+    }
+
+    @Test fun tokenGiaScaduto() {
+        assertEquals(
+            "Accesso a GitHub scaduto il 3 dicembre 2026: installa a mano una versione con un token nuovo",
+            expiryLine(LocalDate.of(2026, 12, 3), LocalDate.of(2026, 12, 4)),
+        )
     }
 }

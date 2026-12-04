@@ -65,6 +65,7 @@ import androidx.lifecycle.viewModelScope
 import androidx.lifecycle.viewmodel.compose.LocalViewModelStoreOwner
 import androidx.lifecycle.viewmodel.compose.viewModel
 import it.finanze.app.AppContainer
+import it.finanze.app.BuildConfig
 import it.finanze.app.data.local.FinanzeDatabase
 import it.finanze.app.data.local.SyncStatus
 import it.finanze.app.domain.QuickEntry
@@ -97,7 +98,7 @@ import it.finanze.app.ui.transactions.TransactionsViewModel
 import it.finanze.app.ui.updates.UpdatesScreen
 import it.finanze.app.update.PackageApkInstaller
 import it.finanze.app.update.UpdateViewModel
-import it.finanze.app.update.cachedUpdate
+import it.finanze.app.update.hasInstallableUpdate
 import it.finanze.app.update.installedVersion
 import kotlin.math.abs
 import kotlinx.coroutines.delay
@@ -214,7 +215,7 @@ private fun Shell(
     val mostraFuso = remember(versionePrefs) { container.prefs.showTimeZone }
     val conferma = remember(secondiAnnulla) { stato.snackbar(secondiAnnulla) }
     // Pallino "nuova" nel menu: dall'ultima risposta di GitHub salvata, senza rete
-    val aggiornamento = remember(versionePrefs) { cachedUpdate(container.prefs, installedVersion()) != null }
+    val aggiornamento = remember(versionePrefs) { hasInstallableUpdate(container.prefs, installedVersion(), BuildConfig.UPDATES_INSTALLABLE) }
 
     // Finita la finestra di "Annulla" senza annullare, la spesa può partire: la push tiene ferme le righe più giovani.
     // Se si annulla (o arriva un'altra conferma) l'effetto riparte con un'altra chiave e questo invio non c'è.
