@@ -37,6 +37,7 @@ import it.finanze.app.ui.transactions.Riferimenti as TxRiferimenti
 import it.finanze.app.ui.transactions.buildTxRow
 import java.time.Instant
 import java.time.ZoneId
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.catch
@@ -274,15 +275,22 @@ class SettingsViewModel(
     /** Cancella le foto salvate (file e indice); le icone restano. Si riscaricano alla prossima sincronizzazione. */
     fun clearPictures() {
         viewModelScope.launch {
-            images.deleteAll(ImageKind.PICTURE)
+            // Prima le righe dell'indice, poi i file: il cambio di versione dell'archivio rilegge lo spazio a righe già tolte
             db.cachedImageDao().deleteKind(ImageKind.PICTURE)
+            images.deleteAll(ImageKind.PICTURE)
         }
     }
 
     /** Esce dall'account web (le foto salvate restano) e poi chiama [onLoggedOut]. */
     fun logout(onLoggedOut: () -> Unit) {
         viewModelScope.launch {
-            uscita()
+            try {
+                uscita()
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                // L'uscita sul server non riuscita non deve lasciare l'utente nelle Impostazioni
+            }
             onLoggedOut()
         }
     }
