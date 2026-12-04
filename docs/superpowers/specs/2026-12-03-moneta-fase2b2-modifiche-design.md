@@ -45,6 +45,14 @@ Le cose che la web UI non sa fare (analisi per luogo, tracciamento dei singoli a
   6. **Modifica senza cambiamenti:** il server risponde `ErrNothingWillBeUpdated` (da confermare il codice). Il telefono lo tratta come **successo**: succede per esempio quando un ritentativo trova la modifica già arrivata.
   7. Esiste già `EzbClient.transaction(id)` (`transactions/get.json`): serve al controllo prima dell'invio (§6.3).
 - ezBookkeeping non ha numeri di versione né date di modifica (design generale §8): il rischio di sovrascrittura si riduce, non si azzera.
+- **Fatti e scelte confermati alla chiusura (2026-12-04, dopo la prova sul telefono):**
+  1. **Correzioni di saldo (tipo 1):** non si modificano dal telefono, solo si eliminano. Le modifiche di saldo restano alla web UI (deviazione dalla bozza del modulo sopra, dove erano "bloccate" ma aperte).
+  2. **Foto solo come segnaposto:** le rotte `/pictures` (e `/icons`, per le icone personalizzate) del server v2.2.0 accettano solo un token non API nella query, quindi con il token API del telefono non si scaricano. Il dettaglio mostra il numero ("2 foto, visibili nella web UI"); `pictureBytes` è stato tolto. Il telefono conserva e rimanda comunque gli id delle foto (§6.1).
+  3. **Migrazione 3 → 4:** cancella `last_full_pull` e forza un download completo al primo avvio, invece di mettere `baseHash = null` (deviazione da §6.1, più sicura; costo: un download completo in più).
+  4. **`modify` e `delete` non diventano mai "esito sconosciuto" né `needs_review`:** il controllo prima dell'invio le rende idempotenti; dopo 3 errori temporanei vanno in `failed` (Riprova / Annulla).
+  5. **Dopo un `modify` riuscito** `baseHash` = `contentHash` della riga inviata, non della risposta (che potrebbe non avere le foto).
+  6. **Icone:** dal font Line Awesome 1.3.0 con tabella generata da `icon.ts` v2.2.0 (Task 13, `scripts/genera-icone-ezb.sh`); icona personalizzata o id sconosciuto → glifo "shapes". Provato sul Realme GT 2: uguali alla web UI.
+  7. **Negozio in modifica:** la riga Negozio compare per ogni tipo se la transazione ne ha già uno, così il dato si conserva e si può togliere.
 - Il controllo anti-duplicato del homelab è attivo (300 s). Riguarda solo le creazioni, già coperte dalla 2b.1.
 
 ## 4. Approcci considerati

@@ -40,6 +40,8 @@ Casi che la spec implica e che nessun criterio di accettazione nomina. Ciascuno 
 
 ### Task 1: ezb-api — foto, posizione, errori "non trovata" e "nulla da aggiornare"
 
+> **Nota (2026-12-04):** `pictureBytes` (e `getBytes` in `HttpCore`) introdotti qui sono stati rimossi: il server non accetta token API su `/pictures`. Vedi Task 11.
+
 **File:**
 - Modifica: `ezb-api/src/main/kotlin/it/finanze/ezb/dto/TransactionDto.kt`, `ezb-api/src/main/kotlin/it/finanze/ezb/EzbClient.kt`, `ezb-api/src/main/kotlin/it/finanze/ezb/EzbException.kt`
 - Test: `ezb-api/src/test/kotlin/it/finanze/ezb/DtoParsingTest.kt`, `EzbClientReadTest.kt`, `EzbClientWriteTest.kt`
@@ -488,6 +490,8 @@ data class SyncProblem(val localId: String, val title: String, val reason: Strin
 
 ### Task 11: foto in sola lettura
 
+> **Nota (2026-12-04):** realizzato solo con i segnaposto (numero di foto, niente miniature); `pictureBytes`/`getBytes` e la classe `Pictures` con la sua cache sono stati rimossi perché inutilizzati. Il testo sotto descrive il piano originale.
+
 **File:**
 - Crea: `app/src/main/kotlin/it/finanze/app/ui/components/PictureThumbs.kt`, `app/src/main/kotlin/it/finanze/app/data/remote/Pictures.kt`
 - Modifica: `RemoteSource.kt` (`EzbRemoteSource`), `TransactionsScreen.kt` (riga Foto del dettaglio), `TransactionForm.kt` (riga `PICTURES`), `AppContainer.kt`
@@ -529,3 +533,7 @@ class Pictures(private val fetch: suspend (url: String) -> ByteArray, maxEntries
   6. aprire Movimenti: icone e colori uguali a quelli del selettore di categorie.
 - [ ] **Passo 3:** scrivere nella spec e nel passaggio i risultati e le eventuali correzioni.
 - [ ] **Passo 4: commit** `docs: esito della fase 2b.2 e passaggio alla fase successiva`.
+
+## Appendice: Task 13 aggiunto dopo la prova
+
+La prova 6 sul Realme GT 2 (2026-12-04) ha mostrato icone diverse dalla web UI (Sushi: pesce vs zampa). Aggiunto nello stesso branch il **Task 13**: font Line Awesome 1.3.0 (`la_solid_900.ttf`, `la_brands_400.ttf`) e tabella delle icone generata da `icon.ts` v2.2.0 con `scripts/genera-icone-ezb.sh` (287 voci verificate). Le icone personalizzate e gli id sconosciuti usano il glifo "shapes" (il server serve `/icons` solo con token non API). Commit 11feca6. Non mostrate: icone dei conti (servirebbe una migrazione); le tile rapide usano ancora il nome.
