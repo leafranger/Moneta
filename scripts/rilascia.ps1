@@ -64,13 +64,7 @@ Write-Host "Note della release $($tag):" -ForegroundColor Cyan
 Write-Host $note
 if ($Prova) { Write-Host ''; Write-Host 'Prova riuscita: niente tag e niente pubblicazione.' -ForegroundColor Green; exit 0 }
 
-# Tag e push
-git tag -a $tag -m "Moneta $version"
-if ($LASTEXITCODE -ne 0) { Fail 'Tag non creato' }
-git push origin $ramo $tag
-if ($LASTEXITCODE -ne 0) { Fail 'Push non riuscito' }
-
-# Token di scrittura: variabile apposita o credenziali di git (mai stampato)
+# Tag e push. Se qualcosa fallisce da qui in poi, si torna indietro (tag e bozza) e si può rilanciare.
 $token = $env:MONETA_GITHUB_PUBLISH_TOKEN
 if (-not $token) {
     $cred = 'protocol=https', 'host=github.com', '' | git credential fill
@@ -79,13 +73,32 @@ if (-not $token) {
 if (-not $token) { Fail 'Nessuna credenziale per pubblicare: imposta MONETA_GITHUB_PUBLISH_TOKEN' }
 $headers = @{ Authorization = "Bearer $token"; Accept = 'application/vnd.github+json'; 'X-GitHub-Api-Version' = '2022-11-28' }
 
-$corpo = @{ tag_name = $tag; name = "Moneta $version"; body = $note; draft = $false; prerelease = $false } | ConvertTo-Json
-$release = Invoke-RestMethod -Method Post -Uri "https://api.github.com/repos/$Repo/releases" -Headers $headers `
-    -ContentType 'application/json; charset=utf-8' -Body ([Text.Encoding]::UTF8.GetBytes($corpo))
+git tag -a $tag -m "Moneta $version"
+if ($LASTEXITCODE -ne 0) { Fail 'Tag non creato' }
+git push origin $ramo $tag
+if ($LASTEXITCODE -ne 0) { git tag -d $tag | Out-Null; Fail 'Push non riuscito: tag locale tolto, puoi rilanciare' }
 
-$nome = "moneta-$version.apk"
-Invoke-RestMethod -Method Post -Uri "https://uploads.github.com/repos/$Repo/releases/$($release.id)/assets?name=$nome" `
-    -Headers $headers -ContentType 'application/vnd.android.package-archive' -InFile $apk | Out-Null
+$release = $null
+try {
+    # Prima come bozza (l'app ignora le bozze), poi l'APK, infine la pubblicazione
+    $corpo = @{ tag_name = $tag; name = "Moneta $version"; body = $note; draft = $true; prerelease = $false } | ConvertTo-Json
+    $release = Invoke-RestMethod -Method Post -Uri "https://api.github.com/repos/$Repo/releases" -Headers $headers `
+        -ContentType 'application/json; charset=utf-8' -Body ([Text.Encoding]::UTF8.GetBytes($corpo))
+
+    $nome = "moneta-$version.apk"
+    Invoke-RestMethod -Method Post -Uri "https://uploads.github.com/repos/$Repo/releases/$($release.id)/assets?name=$nome" `
+        -Headers $headers -ContentType 'application/vnd.android.package-archive' -InFile $apk | Out-Null
+
+    $pubblica = @{ draft = $false } | ConvertTo-Json
+    $release = Invoke-RestMethod -Method Patch -Uri "https://api.github.com/repos/$Repo/releases/$($release.id)" -Headers $headers `
+        -ContentType 'application/json; charset=utf-8' -Body ([Text.Encoding]::UTF8.GetBytes($pubblica))
+} catch {
+    $motivo = $_.Exception.Message
+    if ($release) { try { Invoke-RestMethod -Method Delete -Uri "https://api.github.com/repos/$Repo/releases/$($release.id)" -Headers $headers | Out-Null } catch { } }
+    git push origin ":refs/tags/$tag" | Out-Null
+    git tag -d $tag | Out-Null
+    Fail "Pubblicazione non riuscita ($motivo): bozza e tag tolti, puoi rilanciare"
+}
 
 Write-Host ''
 Write-Host "Pubblicata: $($release.html_url)" -ForegroundColor Green

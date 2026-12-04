@@ -10,7 +10,10 @@ import it.finanze.app.BuildConfig
 import it.finanze.app.prefs.UserPrefs
 import java.io.File
 import java.time.LocalDate
+import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -27,7 +30,8 @@ sealed interface UpdateStatus {
     data class Available(val release: AppRelease) : UpdateStatus
     data class Downloading(val release: AppRelease, val progress: Float) : UpdateStatus
     data class Ready(val release: AppRelease, val apk: File) : UpdateStatus
-    data class Error(val message: String) : UpdateStatus
+    /** [retry]: la release da riscaricare o reinstallare con "Riprova", se l'errore viene da lì. */
+    data class Error(val message: String, val retry: AppRelease? = null) : UpdateStatus
 }
 
 data class UpdateUi(
@@ -65,6 +69,7 @@ class UpdateViewModel(
     private val installer: ApkInstall,
     private val clock: () -> Long,
     private val today: () -> LocalDate,
+    private val io: CoroutineDispatcher = Dispatchers.IO,
 ) : ViewModel() {
 
     private val dir = File(cacheDir, "updates")
@@ -93,7 +98,10 @@ class UpdateViewModel(
     fun check() {
         val src = source ?: return
         // Un controllo alla volta, e mai durante un download
-        if (controllo?.isActive == true || _ui.value.status is UpdateStatus.Downloading) return
+        val stato = _ui.value.status
+        if (controllo?.isActive == true || stato is UpdateStatus.Downloading) return
+        // L'APK di un aggiornamento già installato (o abbandonato) non serve più
+        if (stato !is UpdateStatus.Ready) cancellaApk()
         _ui.update { it.copy(status = UpdateStatus.Checking) }
         controllo = viewModelScope.launch {
             when (val esito = src.fetch()) {
@@ -118,12 +126,16 @@ class UpdateViewModel(
 
     fun download() {
         val src = source ?: return
-        val release = (_ui.value.status as? UpdateStatus.Available)?.release ?: return
+        val release = when (val s = _ui.value.status) {
+            is UpdateStatus.Available -> s.release
+            is UpdateStatus.Error -> s.retry
+            else -> null
+        } ?: return
         val apk = release.apk ?: return
         if (!_ui.value.canInstall) return
         _ui.update { it.copy(status = UpdateStatus.Downloading(release, 0f)) }
         viewModelScope.launch {
-            dir.listFiles { f -> f.name.startsWith("moneta-") && f.name.endsWith(".apk") }?.forEach { it.delete() }
+            cancellaApk()
             val dest = File(dir, "moneta-${release.version}.apk")
             var ultimo = -1
             val esito = src.download(apk, dest) { p ->
@@ -138,7 +150,7 @@ class UpdateViewModel(
                 it.copy(
                     status = when (esito) {
                         is DownloadResult.Ok -> UpdateStatus.Ready(release, esito.file)
-                        is DownloadResult.Failed -> UpdateStatus.Error("Download interrotto: riprova")
+                        is DownloadResult.Failed -> UpdateStatus.Error("Download interrotto: riprova", release)
                     },
                 )
             }
@@ -148,7 +160,15 @@ class UpdateViewModel(
     fun install() {
         val pronto = _ui.value.status as? UpdateStatus.Ready ?: return
         if (!_ui.value.canInstall) return
-        installer.install(pronto.apk)
+        // Copia dell'APK nella sessione: fuori dal thread principale, e un errore non chiude l'app
+        viewModelScope.launch {
+            val esito = withContext(io) { runCatching { installer.install(pronto.apk) } }
+            if (esito.isFailure) _ui.update { it.copy(status = UpdateStatus.Error("Installazione non riuscita: riprova", pronto.release)) }
+        }
+    }
+
+    private fun cancellaApk() {
+        dir.listFiles { f -> f.name.startsWith("moneta-") && f.name.endsWith(".apk") }?.forEach { it.delete() }
     }
 
     private fun messaggio(esito: FetchResult): String = when (esito) {

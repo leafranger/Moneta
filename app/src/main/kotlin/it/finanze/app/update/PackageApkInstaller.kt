@@ -33,6 +33,7 @@ class PackageApkInstaller(private val context: Context) : ApkInstall {
         }
         val id = installer.createSession(parametri)
         installer.openSession(id).use { sessione ->
+            try {
             apk.inputStream().use { input ->
                 sessione.openWrite("moneta.apk", 0, apk.length()).use { out ->
                     input.copyTo(out)
@@ -43,6 +44,11 @@ class PackageApkInstaller(private val context: Context) : ApkInstall {
             // Mutabile: il sistema aggiunge stato e richiesta di conferma; l'intent è esplicito
             val pending = PendingIntent.getBroadcast(context, id, esito, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_MUTABLE)
             sessione.commit(pending.intentSender)
+            } catch (e: Exception) {
+                // Niente sessioni orfane: chi chiama mostra l'errore
+                sessione.abandon()
+                throw e
+            }
         }
     }
 }

@@ -54,6 +54,7 @@ class UpdateViewModelTest {
     private lateinit var cache: File
     private val source = FakeSource()
     private val installati = mutableListOf<File>()
+    private var installaErrore: Exception? = null
 
     @Before fun apri() {
         Dispatchers.setMain(UnconfinedTestDispatcher())
@@ -73,7 +74,7 @@ class UpdateViewModelTest {
 
     private fun vm(installed: String = "0.3.0", src: ReleaseSource? = source, installable: Boolean = true) = UpdateViewModel(
         source = src, prefs = prefs, installed = SemVer.parse(installed)!!, cacheDir = cache, installable = installable,
-        installer = { installati += it }, clock = { adesso }, today = { oggi },
+        installer = { f -> installaErrore?.let { throw it }; installati += f }, clock = { adesso }, today = { oggi }, io = Dispatchers.Unconfined,
     )
 
     @Test fun senzaTokenNonConfigurato() {
@@ -165,9 +166,36 @@ class UpdateViewModelTest {
         source.downloadOk = false
         val vm = vm()
         vm.download()
-        assertEquals(UpdateStatus.Error("Download interrotto: riprova"), vm.ui.value.status)
+        assertEquals("Download interrotto: riprova", (vm.ui.value.status as UpdateStatus.Error).message)
         vm.install()
         assertTrue(installati.isEmpty())
+    }
+
+    @Test fun installazioneFallitaNonChiudeLApp() {
+        source.fetchResult = ok()
+        val vm = vm()
+        vm.download()
+        installaErrore = java.io.IOException("disco pieno")
+        vm.install()
+        assertEquals(UpdateStatus.Error("Installazione non riuscita: riprova", nuovaRelease()), vm.ui.value.status)
+    }
+
+    @Test fun riprovaDopoDownloadFallito() {
+        source.fetchResult = ok()
+        source.downloadOk = false
+        val vm = vm()
+        vm.download()
+        assertEquals(SemVer(0, 3, 1), (vm.ui.value.status as UpdateStatus.Error).retry?.version)
+        source.downloadOk = true
+        vm.download()
+        assertTrue(vm.ui.value.status is UpdateStatus.Ready)
+    }
+
+    @Test fun ilControlloCancellaGliApkVecchi() {
+        val vecchio = File(cache, "updates/moneta-0.3.0.apk").also { it.parentFile!!.mkdirs(); it.writeText("x") }
+        source.fetchResult = ok()
+        vm(installed = "0.3.1")
+        assertFalse(vecchio.exists())
     }
 
     @Test fun debugNonInstalla() {
@@ -193,6 +221,8 @@ class UpdateViewModelTest {
         assertTrue(vm.ui.value.status is UpdateStatus.Available)
         assertEquals(2, source.chiamateFetch)
     }
+
+    private fun nuovaRelease() = parseReleases(RELEASES_JSON).first()
 
     @Test fun aggiornamentoInCache() {
         assertNull(cachedUpdate(prefs, SemVer(0, 3, 0)))

@@ -109,6 +109,9 @@ private fun Scheda(ui: UpdateUi, onDownload: () -> Unit, onInstall: () -> Unit) 
                     Text("Scarica e installa" + (s.release.apk?.let { " · ${formatBytes(it.size)}" } ?: ""))
                 }
             }
+            is UpdateStatus.Error -> if (s.retry != null && ui.canInstall) {
+                Button(onClick = onDownload) { Text("Riprova") }
+            }
             is UpdateStatus.Downloading -> LinearProgressIndicator(progress = { s.progress }, modifier = Modifier.fillMaxWidth())
             is UpdateStatus.Ready -> {
                 Text(

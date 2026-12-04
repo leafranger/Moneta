@@ -9,6 +9,7 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import it.finanze.app.update.SemVer
 import org.junit.runner.RunWith
 
 // I dati finanziari non devono mai finire nel backup Android. I test girano sulla variante debug.
@@ -44,10 +45,11 @@ class ManifestTest {
         assertTrue("android.permission.REQUEST_INSTALL_PACKAGES" in info.requestedPermissions!!)
     }
 
+    // Formato e minimo, non il valore: il test non deve cambiare a ogni rilascio
     @Test
     fun versione() {
-        assertEquals("0.3.0", BuildConfig.VERSION_NAME)
-        assertEquals(2, BuildConfig.VERSION_CODE)
+        assertTrue(SemVer.parse(BuildConfig.VERSION_NAME) != null)
+        assertTrue(BuildConfig.VERSION_CODE >= 2)
     }
 
     @Test
