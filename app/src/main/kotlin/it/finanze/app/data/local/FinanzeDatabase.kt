@@ -13,8 +13,9 @@ import net.zetetic.database.sqlcipher.SupportOpenHelperFactory
     entities = [
         AccountEntity::class, CategoryEntity::class, TagEntity::class, TagGroupEntity::class,
         TemplateEntity::class, TransactionEntity::class, MetadataEntity::class, OutboxEntity::class,
+        CachedImageEntity::class,
     ],
-    version = 4,
+    version = 5,
     exportSchema = true,
 )
 abstract class FinanzeDatabase : RoomDatabase() {
@@ -25,6 +26,7 @@ abstract class FinanzeDatabase : RoomDatabase() {
     abstract fun transactionDao(): TransactionDao
     abstract fun metadataDao(): MetadataDao
     abstract fun outboxDao(): OutboxDao
+    abstract fun cachedImageDao(): CachedImageDao
 
     companion object {
         const val FILE_NAME = "finanze.db"
@@ -75,19 +77,34 @@ abstract class FinanzeDatabase : RoomDatabase() {
         }
 
         /**
+         * Versione 5: indice delle immagini scaricate e tipo di icona delle categorie. Le categorie si
+         * riscaricano per intero a ogni pull, quindi `iconType` si riempie da solo al primo giro.
+         */
+        val MIGRATION_4_5 = object : Migration(4, 5) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE categories ADD COLUMN iconType INTEGER NOT NULL DEFAULT 0")
+                db.execSQL(
+                    "CREATE TABLE IF NOT EXISTS cached_images (path TEXT NOT NULL, kind TEXT NOT NULL, " +
+                        "transactionRemoteId TEXT, transactionTime INTEGER, bytes INTEGER NOT NULL, " +
+                        "downloadedAt INTEGER NOT NULL, PRIMARY KEY(path))",
+                )
+            }
+        }
+
+        /**
          * Con [passphrase] apre il database cifrato con SQLCipher sul file [FILE_NAME].
          * Con null crea un database in memoria, senza cifratura: solo per i test.
          */
         fun create(context: Context, passphrase: ByteArray?): FinanzeDatabase {
             if (passphrase == null) {
                 return Room.inMemoryDatabaseBuilder(context, FinanzeDatabase::class.java)
-                    .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4)
+                    .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5)
                     .build()
             }
             System.loadLibrary("sqlcipher")
             return Room.databaseBuilder(context, FinanzeDatabase::class.java, FILE_NAME)
                 .openHelperFactory(SupportOpenHelperFactory(passphrase))
-                .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4)
+                .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5)
                 .build()
         }
     }

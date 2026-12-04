@@ -113,6 +113,43 @@ class MigrationTest {
         db.close()
     }
 
+    @Test
+    fun da4a5CreaIndiceImmaginiETipoIcona() {
+        helper.createDatabase(DB, 4).apply {
+            execSQL("INSERT INTO categories VALUES ('11', '0', 'Caffè', 2, 0, 3, '5', 'ff0000')")
+            execSQL(
+                "INSERT INTO transactions VALUES ('L2', '77', 3, '11', 1796047500, 60, '21', NULL, 120, NULL, 0, '1,2', 'caffè', 'synced', 'h', 50, '[]', NULL, NULL, 1, NULL, NULL, 0)",
+            )
+            close()
+        }
+
+        val db = helper.runMigrationsAndValidate(
+            DB, 5, true, FinanzeDatabase.MIGRATION_1_2, FinanzeDatabase.MIGRATION_2_3, FinanzeDatabase.MIGRATION_3_4,
+            FinanzeDatabase.MIGRATION_4_5,
+        )
+
+        db.query("SELECT name, icon, iconType FROM categories WHERE id = '11'").use { c ->
+            assertTrue(c.moveToFirst())
+            assertEquals("Caffè", c.getString(0))
+            assertEquals("5", c.getString(1))
+            assertEquals(0, c.getInt(2))
+        }
+        db.query("SELECT remoteId, sourceAmount, tagIds, baseHash FROM transactions WHERE localId = 'L2'").use { c ->
+            assertTrue(c.moveToFirst())
+            assertEquals("77", c.getString(0))
+            assertEquals(120L, c.getLong(1))
+            assertEquals("1,2", c.getString(2))
+            assertEquals("h", c.getString(3))
+        }
+        db.execSQL("INSERT INTO cached_images VALUES ('pictures/1.jpg', 'picture', '77', 1796047500, 1000, 5)")
+        db.query("SELECT kind, bytes FROM cached_images").use { c ->
+            assertTrue(c.moveToFirst())
+            assertEquals("picture", c.getString(0))
+            assertEquals(1000L, c.getLong(1))
+        }
+        db.close()
+    }
+
     private companion object {
         const val DB = "migrazione-test.db"
     }

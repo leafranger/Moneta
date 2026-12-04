@@ -26,6 +26,8 @@ import it.finanze.ezb.dto.TemplateDto
 import it.finanze.ezb.dto.TemplateType
 import it.finanze.ezb.dto.TransactionDto
 import it.finanze.ezb.dto.TxType
+import it.finanze.ezb.dto.UserInfoDto
+import it.finanze.app.data.local.MetaKeys
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.json.Json
@@ -71,7 +73,15 @@ class PullSyncTest {
         var failOnTransactions: Exception? = null,
         var failOnVersion: Exception? = null,
         var failOnGet: Exception? = null,
+        var profile: UserInfoDto? = null,
+        var failOnProfile: Exception? = null,
     ) : RemoteSource {
+        var profileCalls = 0
+        override suspend fun profile(): UserInfoDto? {
+            profileCalls++
+            failOnProfile?.let { throw it }
+            return profile
+        }
         val windows = mutableListOf<Pair<Long, Long>>()
         val gets = mutableListOf<String>()
         override suspend fun version(): String = failOnVersion?.let { throw it } ?: version
@@ -109,6 +119,22 @@ class PullSyncTest {
         assertEquals(0L, remote.windows.single().first)
         assertEquals(now.toString(), db.metadataDao().get("last_full_pull"))
         assertEquals(2, db.templateDao().observeAll().first().size)
+    }
+
+    @Test
+    fun profiloSalvato() = runBlocking {
+        val remote = FakeRemote(profile = UserInfoDto("mirko", "Mirko"))
+        assertEquals(SyncState.Done(now), sync(remote).pull())
+        assertEquals(1, remote.profileCalls)
+        assertEquals("mirko", db.metadataDao().get(MetaKeys.PROFILE_USERNAME))
+        assertEquals("Mirko", db.metadataDao().get(MetaKeys.PROFILE_NICKNAME))
+
+        // Un errore del profilo non cambia l'esito né i metadati
+        remote.profile = UserInfoDto("altro", "Altro")
+        remote.failOnProfile = EzbException.Api(200001, "errore", 400)
+        assertEquals(SyncState.Done(now), sync(remote).pull())
+        assertEquals("mirko", db.metadataDao().get(MetaKeys.PROFILE_USERNAME))
+        assertEquals("Mirko", db.metadataDao().get(MetaKeys.PROFILE_NICKNAME))
     }
 
     @Test

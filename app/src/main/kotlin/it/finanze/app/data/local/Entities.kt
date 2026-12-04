@@ -33,6 +33,8 @@ data class CategoryEntity(
     val icon: String = "",
     /** Colore esadecimale senza #; vuoto se non noto. */
     val color: String = "",
+    /** 0 = icona di ezBookkeeping, 1 = icona personalizzata (l'id in [icon] è quello dell'immagine). */
+    val iconType: Int = 0,
 )
 
 @Entity(tableName = "tags")
@@ -163,6 +165,26 @@ object OutboxStatus {
     const val NEEDS_REVIEW = "needs_review"
     const val CONFLICT = "conflict"
 }
+
+/** Tipi di immagine tenuti sul telefono. */
+object ImageKind {
+    const val PICTURE = "picture"
+    const val ICON = "icon"
+}
+
+/**
+ * Indice delle immagini scaricate (i file stanno fuori dal database). [path] è il percorso relativo
+ * senza token (`pictures/123.jpg`). Le foto portano la transazione e la sua data, per la pulizia.
+ */
+@Entity(tableName = "cached_images")
+data class CachedImageEntity(
+    @PrimaryKey val path: String,
+    val kind: String,
+    val transactionRemoteId: String?,
+    val transactionTime: Long?,
+    val bytes: Long,
+    val downloadedAt: Long,
+)
 
 /** Stati di sincronizzazione di una transazione (design §7). */
 object SyncStatus {

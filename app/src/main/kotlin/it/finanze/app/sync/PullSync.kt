@@ -3,6 +3,7 @@ package it.finanze.app.sync
 import androidx.room.withTransaction
 import it.finanze.app.data.local.FinanzeDatabase
 import it.finanze.app.data.local.LocalChange
+import it.finanze.app.data.local.MetaKeys
 import it.finanze.app.data.local.TransactionEntity
 import it.finanze.app.data.remote.RemoteSource
 import it.finanze.app.data.remote.flatten
@@ -70,6 +71,12 @@ class PullSync(
         val tags = remote.tags().map { it.toEntity() }
         val groups = remote.tagGroups().map { it.toEntity() }
         val templates = (remote.templates(TemplateType.NORMAL) + remote.templates(TemplateType.SCHEDULE)).map { it.toEntity() }
+        // Il profilo serve solo a riconoscere l'account della sessione: un suo errore non cambia l'esito
+        val profile = try {
+            remote.profile()
+        } catch (e: EzbException) {
+            null
+        }
         val dtos = remote.transactionsBetween(start, end)
         val downloaded = dtos.map { it.id }.toSet()
         // Modifiche locali e conflitti che il server non ha dato: forse sparite, forse solo con un'ora
@@ -90,6 +97,10 @@ class PullSync(
             val gone = db.transactionDao().syncedRemoteIdsBetween(start, end).filterNot { it in downloaded }
             gone.chunked(500).forEach { db.transactionDao().deleteSyncedByRemoteIds(it) }
             removedOnServer(reread.filter { it.second == null }.map { it.first })
+            profile?.let {
+                db.metadataDao().put(MetaKeys.PROFILE_USERNAME, it.username)
+                db.metadataDao().put(MetaKeys.PROFILE_NICKNAME, it.nickname)
+            }
             db.metadataDao().put(KEY_LAST_PULL, now.toString())
             if (full) db.metadataDao().put(KEY_LAST_FULL, now.toString())
         }

@@ -55,6 +55,21 @@ class UserPrefsTest {
     }
 
     @Test
+    fun giorniFoto() {
+        val p = nuove()
+        assertEquals(60, p.photoRetentionDays)
+        p.photoRetentionDays = 0
+        assertEquals(0, nuove().photoRetentionDays)
+        context.getSharedPreferences("moneta_prefs", Context.MODE_PRIVATE).edit().putInt("photo_retention_days", 45).commit()
+        assertEquals(60, nuove().photoRetentionDays)
+        try {
+            p.photoRetentionDays = 45
+            org.junit.Assert.fail("atteso IllegalArgumentException")
+        } catch (_: IllegalArgumentException) {
+        }
+    }
+
+    @Test
     fun fusoNascostoDiSerie() {
         val p = nuove()
         assertFalse(p.showTimeZone)

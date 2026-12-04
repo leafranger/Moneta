@@ -6,6 +6,7 @@ import android.os.SystemClock
 import androidx.work.WorkManager
 import it.finanze.app.data.local.FinanzeDatabase
 import it.finanze.app.data.local.LocalWriter
+import it.finanze.app.data.local.MetaKeys
 import it.finanze.app.data.remote.EzbRemoteSource
 import it.finanze.app.prefs.UserPrefs
 import it.finanze.app.security.AppLock
@@ -13,6 +14,7 @@ import it.finanze.app.security.KeystoreCipher
 import it.finanze.app.security.SecretStore
 import it.finanze.app.session.EzbSessionApi
 import it.finanze.app.session.SessionManager
+import it.finanze.app.session.SessionStatus
 import it.finanze.app.sync.PullSync
 import it.finanze.app.sync.PushSync
 import it.finanze.app.sync.SyncJobs
@@ -46,8 +48,14 @@ class AppContainer(private val context: Context, scope: CoroutineScope) {
     val secrets = SecretStore(context.noBackupFilesDir, cipher)
     private val syncJobs = SyncJobs(scope)
 
-    /** Sessione (nome e password) per foto e icone personalizzate; il Task 3 collega expectedUsername. */
-    val sessions = SessionManager(secrets, EzbSessionApi(), { System.currentTimeMillis() / 1000 }) { null }
+    /**
+     * Sessione (nome e password) per foto e icone personalizzate. L'account atteso è quello del profilo
+     * letto dal pull; senza, quello della sessione già salvata; senza nemmeno quella, nessun controllo.
+     */
+    val sessions: SessionManager = SessionManager(secrets, EzbSessionApi(), { System.currentTimeMillis() / 1000 }) {
+        database()?.metadataDao()?.get(MetaKeys.PROFILE_USERNAME)
+            ?: (sessions.status.value as? SessionStatus.Valid)?.username
+    }
 
     /** Chi tiene il database aperto (la shell con i suoi ViewModel) si registra qui per il blocco. */
     val session = SessionHooks()
