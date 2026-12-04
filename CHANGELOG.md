@@ -7,6 +7,8 @@ Le note di ogni versione diventano il testo della release su GitHub e compaiono 
 
 ## [Non rilasciato]
 
+## [0.3.3] - 2026-12-04
+
 ### Correzioni
 - Dopo "Accedi senza login" (o dopo "Esci") la schermata di accesso non ricompare più girando il telefono.
 - Dopo il blocco, la schermata di accesso riparte pulita dal nome utente e dalla password.
