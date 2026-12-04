@@ -13,6 +13,7 @@ import it.finanze.ezb.dto.TemplateType
 import it.finanze.ezb.dto.TransactionCreateDto
 import it.finanze.ezb.dto.TransactionDto
 import it.finanze.ezb.dto.TransactionModifyDto
+import it.finanze.ezb.dto.UserInfoDto
 import kotlinx.serialization.KSerializer
 import kotlinx.serialization.builtins.ListSerializer
 import kotlinx.serialization.json.JsonElement
@@ -33,6 +34,10 @@ class EzbClient(config: EzbConfig, logger: ((String) -> Unit)? = null) {
     suspend fun serverVersion(): String =
         http.get("systems/version.json", emptyMap(), MapSerializer(String.serializer(), String.serializer()))["version"]
             ?: throw EzbException.UnexpectedResponse(200, "application/json")
+
+    /** Utente del token (accetta anche il token API): serve a mostrare il nome nel profilo. */
+    suspend fun profile(): UserInfoDto =
+        http.get("users/profile/get.json", emptyMap(), UserInfoDto.serializer())
 
     /** Conti di primo livello, con i figli in `subAccounts`. */
     suspend fun accounts(): List<AccountDto> =

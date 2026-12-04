@@ -1,6 +1,7 @@
 package it.finanze.ezb
 
 import it.finanze.ezb.dto.TemplateType
+import it.finanze.ezb.dto.UserInfoDto
 import kotlinx.coroutines.runBlocking
 import okhttp3.mockwebserver.MockResponse
 import okhttp3.mockwebserver.MockWebServer
@@ -37,6 +38,13 @@ class EzbClientReadTest {
         risponde("""{"version":"2.2.0","commitHash":"abc"}""")
         assertEquals("2.2.0", client.serverVersion())
         assertEquals("/api/v1/systems/version.json", server.takeRequest().path)
+    }
+
+    @Test
+    fun profilo() = runBlocking {
+        risponde("""{"username":"mirko","nickname":"Mirko","email":"a@b.c"}""")
+        assertEquals(UserInfoDto("mirko", "Mirko"), client.profile())
+        assertEquals("/api/v1/users/profile/get.json", server.takeRequest().path)
     }
 
     @Test

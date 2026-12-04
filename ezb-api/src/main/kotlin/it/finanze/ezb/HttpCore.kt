@@ -16,12 +16,13 @@ import okhttp3.RequestBody.Companion.toRequestBody
 import okhttp3.Response
 import okhttp3.logging.HttpLoggingInterceptor
 import java.io.IOException
+import java.net.InetAddress
 import java.util.concurrent.TimeUnit
 import kotlin.coroutines.resume
 import kotlin.coroutines.resumeWithException
 
 /**
- * Trasporto HTTP verso `/api/v1/`: aggiunge autenticazione e fuso orario, interpreta la busta
+ * Trasporto HTTP verso `/api/v1/` (o `/api/` con `root`): aggiunge autenticazione e fuso orario, interpreta la busta
  * JSON e trasforma ogni problema in una [EzbException]. Nessun retry automatico sulle scritture:
  * decide il Sync Engine, con lo stesso `clientSessionId`.
  *
@@ -31,11 +32,8 @@ internal class HttpCore(
     private val config: EzbConfig,
     logger: ((String) -> Unit)? = null,
 ) {
-    private val reads: OkHttpClient = OkHttpClient.Builder().apply {
-        connectTimeout(5, TimeUnit.SECONDS)
-        readTimeout(20, TimeUnit.SECONDS)
-        config.lanOverride?.let { (host, address) -> dns(LanDns(host, address)) }
-        addInterceptor { chain ->
+    private val reads: OkHttpClient = baseClient(config.lanOverride, logger).newBuilder()
+        .addInterceptor { chain ->
             chain.proceed(
                 chain.request().newBuilder()
                     .header("Authorization", "Bearer ${config.token}")
@@ -43,15 +41,7 @@ internal class HttpCore(
                     .build(),
             )
         }
-        if (logger != null) {
-            addNetworkInterceptor(
-                HttpLoggingInterceptor { logger(it) }.apply {
-                    level = HttpLoggingInterceptor.Level.HEADERS
-                    redactHeader("Authorization")
-                },
-            )
-        }
-    }.build()
+        .build()
 
     // Le scritture non vengono mai ripetute da OkHttp: né dopo un errore di connessione né seguendo
     // un redirect (307/308 rimanderebbe il corpo). Un redirect diventa UnexpectedResponse.
@@ -64,8 +54,9 @@ internal class HttpCore(
 
     private val jsonType = "application/json; charset=utf-8".toMediaType()
 
-    suspend fun <T> get(path: String, query: Map<String, String>, resultSer: KSerializer<T>): T {
-        val url = config.baseUrl.newBuilder().addPathSegments("api/v1/$path").apply {
+    /** Con [root] il percorso è `api/<path>` invece di `api/v1/<path>` (es. `logout.json`). */
+    suspend fun <T> get(path: String, query: Map<String, String>, resultSer: KSerializer<T>, root: Boolean = false): T {
+        val url = config.baseUrl.newBuilder().addPathSegments(apiPath(path, root)).apply {
             query.forEach { (k, v) -> addQueryParameter(k, v) }
         }.build()
         return execute(reads, Request.Builder().url(url).get().build(), resultSer)
@@ -76,9 +67,10 @@ internal class HttpCore(
         body: JsonElement,
         resultSer: KSerializer<T>,
         retryOnConnectionFailure: Boolean = false,
+        root: Boolean = false,
     ): T {
         val request = Request.Builder()
-            .url(apiUrl(path))
+            .url(apiUrl(path, root))
             .post(EzbJson.encodeToString(JsonElement.serializer(), body).toRequestBody(jsonType))
             .build()
         return execute(if (retryOnConnectionFailure) reads else writes, request, resultSer)
@@ -98,45 +90,72 @@ internal class HttpCore(
         return execute(uploads, Request.Builder().url(apiUrl(path)).post(body).build(), resultSer)
     }
 
-    private fun apiUrl(path: String) = config.baseUrl.newBuilder().addPathSegments("api/v1/$path").build()
+    private fun apiPath(path: String, root: Boolean) = if (root) "api/$path" else "api/v1/$path"
 
-    private suspend fun <T> execute(client: OkHttpClient, request: Request, resultSer: KSerializer<T>): T {
-        val response = try {
-            client.newCall(request).await()
-        } catch (e: IOException) {
-            throw EzbException.Network(e)
-        }
-        return response.use { decode(it, resultSer) }
-    }
+    private fun apiUrl(path: String, root: Boolean = false) =
+        config.baseUrl.newBuilder().addPathSegments(apiPath(path, root)).build()
 
-    private fun <T> decode(response: Response, resultSer: KSerializer<T>): T {
-        if (response.code == 401) {
-            // Il corpo, se è JSON, dice perché il token è stato rifiutato
-            val body = runCatching { response.body?.string().orEmpty() }.getOrDefault("")
-            val envelope = runCatching { EzbJson.decodeFromString(Envelope.serializer(JsonElement.serializer()), body) }.getOrNull()
-            throw EzbException.Unauthorized(envelope?.errorCode, envelope?.errorMessage)
+    private suspend fun <T> execute(client: OkHttpClient, request: Request, resultSer: KSerializer<T>): T =
+        executeEnvelope(client, request, resultSer)
+}
+
+/**
+ * Client di base: timeout, DNS di casa e log (se richiesto) con Authorization oscurato.
+ * Senza interceptor di autenticazione: lo aggiunge chi lo usa.
+ */
+internal fun baseClient(lanOverride: Pair<String, InetAddress>?, logger: ((String) -> Unit)? = null): OkHttpClient =
+    OkHttpClient.Builder().apply {
+        connectTimeout(5, TimeUnit.SECONDS)
+        readTimeout(20, TimeUnit.SECONDS)
+        lanOverride?.let { (host, address) -> dns(LanDns(host, address)) }
+        if (logger != null) {
+            addNetworkInterceptor(
+                HttpLoggingInterceptor { logger(it) }.apply {
+                    level = HttpLoggingInterceptor.Level.HEADERS
+                    redactHeader("Authorization")
+                },
+            )
         }
-        val contentType = response.header("Content-Type")
-        if (contentType == null || !contentType.contains("json", ignoreCase = true)) {
-            throw EzbException.UnexpectedResponse(response.code, contentType)
-        }
-        val text = try {
-            response.body?.string().orEmpty()
-        } catch (e: IOException) {
-            throw EzbException.Network(e)
-        }
-        val envelope = try {
-            EzbJson.decodeFromString(Envelope.serializer(resultSer), text)
-        } catch (e: SerializationException) {
-            throw EzbException.UnexpectedResponse(response.code, contentType)
-        } catch (e: IllegalArgumentException) {
-            throw EzbException.UnexpectedResponse(response.code, contentType)
-        }
-        if (!envelope.success) {
-            throw EzbException.Api(envelope.errorCode ?: 0, envelope.errorMessage.orEmpty(), response.code)
-        }
-        return envelope.result ?: throw EzbException.UnexpectedResponse(response.code, contentType)
+    }.build()
+
+/** Esegue la richiesta e interpreta la busta; ogni problema di rete diventa [EzbException.Network]. */
+internal suspend fun <T> executeEnvelope(client: OkHttpClient, request: Request, resultSer: KSerializer<T>): T {
+    val response = try {
+        client.newCall(request).await()
+    } catch (e: IOException) {
+        throw EzbException.Network(e)
     }
+    return response.use { decodeEnvelope(it, resultSer) }
+}
+
+/** Interpreta la busta JSON di una risposta già ricevuta. */
+internal fun <T> decodeEnvelope(response: Response, resultSer: KSerializer<T>): T {
+    if (response.code == 401) {
+        // Il corpo, se è JSON, dice perché il token è stato rifiutato
+        val body = runCatching { response.body?.string().orEmpty() }.getOrDefault("")
+        val envelope = runCatching { EzbJson.decodeFromString(Envelope.serializer(JsonElement.serializer()), body) }.getOrNull()
+        throw EzbException.Unauthorized(envelope?.errorCode, envelope?.errorMessage)
+    }
+    val contentType = response.header("Content-Type")
+    if (contentType == null || !contentType.contains("json", ignoreCase = true)) {
+        throw EzbException.UnexpectedResponse(response.code, contentType)
+    }
+    val text = try {
+        response.body?.string().orEmpty()
+    } catch (e: IOException) {
+        throw EzbException.Network(e)
+    }
+    val envelope = try {
+        EzbJson.decodeFromString(Envelope.serializer(resultSer), text)
+    } catch (e: SerializationException) {
+        throw EzbException.UnexpectedResponse(response.code, contentType)
+    } catch (e: IllegalArgumentException) {
+        throw EzbException.UnexpectedResponse(response.code, contentType)
+    }
+    if (!envelope.success) {
+        throw EzbException.Api(envelope.errorCode ?: 0, envelope.errorMessage.orEmpty(), response.code)
+    }
+    return envelope.result ?: throw EzbException.UnexpectedResponse(response.code, contentType)
 }
 
 /** Esegue la chiamata OkHttp in modo sospendibile; annullare la coroutine annulla la richiesta. */

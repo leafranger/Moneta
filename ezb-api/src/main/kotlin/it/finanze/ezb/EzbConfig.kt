@@ -31,6 +31,13 @@ class EzbConfig(
         "EzbConfig(baseUrl=$baseUrl, timezone=$timezone, lanOverride=${lanOverride?.first})"
 }
 
+/** Server senza token: serve al login, che avviene prima di avere un token. */
+data class EzbBase(
+    val baseUrl: HttpUrl,
+    val timezone: String = "Europe/Rome",
+    val lanOverride: Pair<String, InetAddress>? = null,
+)
+
 /** Configurazioni dei due accessi esistenti del homelab (vedi documento di setup). */
 object EzbConfigs {
     const val LAN_HOST = "finanze.leafhomelab.duckdns.org"
@@ -44,6 +51,8 @@ object EzbConfigs {
         token = token,
         lanOverride = LAN_HOST to LAN_ADDRESS,
     )
+
+    fun lanBase() = EzbBase(baseUrl = "https://$LAN_HOST/".toHttpUrl(), lanOverride = LAN_HOST to LAN_ADDRESS)
 
     fun tailnet(token: String) = EzbConfig(baseUrl = "https://$TAILNET_HOST/".toHttpUrl(), token = token)
 }
