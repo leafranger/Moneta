@@ -7,6 +7,15 @@ Le note di ogni versione diventano il testo della release su GitHub e compaiono 
 
 ## [Non rilasciato]
 
+## [0.3.1] - 2026-12-04
+
+### Correzioni
+- Aggiornamenti: se l'accesso a GitHub è già scaduto, la pagina lo dice e spiega come rimediare.
+- Aggiornamenti: l'etichetta "nuova" nel menu compare solo dove l'aggiornamento si può installare.
+
+### Da sapere
+- È la prima versione arrivata dall'app: se la stai leggendo dopo averla installata dalla pagina Aggiornamenti, il sistema funziona.
+
 ## [0.3.0] - 2026-12-04
 
 ### Novità

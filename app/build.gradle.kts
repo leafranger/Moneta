@@ -29,8 +29,8 @@ android {
         minSdk = 31
         targetSdk = 36
         // A ogni rilascio: versionCode +1 e versionName secondo CLAUDE.md, più la voce in CHANGELOG.md
-        versionCode = 2
-        versionName = "0.3.0"
+        versionCode = 3
+        versionName = "0.3.1"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
 
         buildConfigField("String", "GITHUB_TOKEN", "\"$githubToken\"")
