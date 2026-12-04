@@ -8,6 +8,10 @@ import it.finanze.app.data.local.FinanzeDatabase
 import it.finanze.app.data.local.LocalWriter
 import it.finanze.app.data.local.MetaKeys
 import it.finanze.app.data.remote.EzbRemoteSource
+import it.finanze.app.images.EzbImageRemote
+import it.finanze.app.images.ImageCrypto
+import it.finanze.app.images.ImageStore
+import it.finanze.app.images.ImageSync
 import it.finanze.app.prefs.UserPrefs
 import it.finanze.app.security.AppLock
 import it.finanze.app.security.KeystoreCipher
@@ -29,12 +33,13 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import java.io.File
 import it.finanze.app.security.tokenFingerprint as fingerprintOf
 
 /**
- * Dipendenze dell'app, costruite a mano. Database e token esistono solo dopo lo sblocco:
- * al blocco si svuotano i ViewModel della sessione, si fermano le sync in corso, poi si chiude il
- * database e il token esce dalla memoria.
+ * Dipendenze dell'app, costruite a mano. Database, token e chiave delle immagini esistono solo dopo lo
+ * sblocco: al blocco si svuotano i ViewModel della sessione, si fermano sync e giri di immagini in corso,
+ * poi si chiudono archivio delle immagini e database e il token esce dalla memoria.
  */
 class AppContainer(private val context: Context, scope: CoroutineScope) {
 
@@ -65,6 +70,21 @@ class AppContainer(private val context: Context, scope: CoroutineScope) {
     private var token: String? = null
     private var runner: SyncRunner? = null
 
+    private val imagesDir = File(context.noBackupFilesDir, "immagini")
+
+    /** Foto e icone personalizzate salvate, cifrate: leggibili solo da sbloccato. */
+    val images = ImageStore(imagesDir)
+
+    /** Giro delle immagini con la sessione; `fetchOne` scarica una foto aperta a mano. */
+    val imageSync = ImageSync(
+        db = ::database,
+        store = images,
+        remote = EzbImageRemote(),
+        sessions = sessions,
+        clock = { System.currentTimeMillis() / 1000 },
+        retentionDays = { prefs.photoRetentionDays },
+    )
+
     /**
      * Lucchetto e stato di tutti i runner, per tutta la vita del processo: un runner nuovo (dopo un
      * cambio di token) non parte finché il giro di quello vecchio non è finito.
@@ -86,6 +106,7 @@ class AppContainer(private val context: Context, scope: CoroutineScope) {
     fun onUnlocked() {
         if (db == null) db = FinanzeDatabase.create(context, secrets.dbPassphrase())
         if (token == null) token = secrets.loadToken()
+        images.open(ImageCrypto(ImageCrypto.keyFrom(secrets.dbPassphrase())))
         sessions.onUnlocked()
         syncJobs.resume()
         // Fuori dal syncGate: il rinnovo della sessione non fa aspettare né è fatto aspettare dalla sync
@@ -100,6 +121,7 @@ class AppContainer(private val context: Context, scope: CoroutineScope) {
     suspend fun lockAndClose() {
         session.beforeClose()
         syncJobs.stopAndJoin()
+        images.close()
         synchronized(this) {
             runner = null
             token = null
@@ -155,15 +177,28 @@ class AppContainer(private val context: Context, scope: CoroutineScope) {
         if (lock.locked.value) return
         syncJobs.launch {
             val esito = syncRunner()?.run(force)
-            if (esito is SyncState.Done) sessions.refresh()
+            if (esito is SyncState.Done) {
+                sessions.refresh()
+                requestImages()
+            }
         }
     }
 
-    /** Cancella tutto ciò che è sul telefono: database, token, chiave, lavori pianificati. */
+    /**
+     * Avvia un giro di immagini (dopo una sync riuscita o un login) se l'app è sbloccata. Fuori dal
+     * syncGate: non aspetta la sync e non ne cambia l'esito. Il blocco lo ferma come le sync.
+     */
+    fun requestImages() {
+        if (lock.locked.value) return
+        syncJobs.launch { imageSync.run() }
+    }
+
+    /** Cancella tutto ciò che è sul telefono: database, immagini, token, chiave, lavori pianificati. */
     suspend fun resetAll() {
         lock.lock()
         lockAndClose()
         context.deleteDatabase(FinanzeDatabase.FILE_NAME)
+        imagesDir.deleteRecursively()
         sessions.clearLocal()
         secrets.wipe()
         cipher.deleteKey()
