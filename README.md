@@ -104,6 +104,7 @@ scaricano a casa e restano visibili offline; "Libera spazio" le cancella.
 | 2026-12-01 | Emulatore Finanze_Test (Android 16) | Sblocco PIN; download reale (3 conti, server senza transazioni); token e database cifrati su disco; backup disattivato; modalità aereo → dati locali e "Fuori casa o server spento" in pochi secondi; ritorno rete → aggiornato |
 | 2026-12-01 | Realme GT 2 (Android 14) | Installazione via debug wireless; sblocco; download reale; token e database cifrati; backup disattivato |
 | 2026-12-02 | Realme GT 2 (Android 14) | Interfaccia Moneta (fasi 2a, 2a.1, 2a.2) provata dall'utente: inserimento, abituali, categorie con icone, menu laterale, sblocco automatico; correzioni dai riscontri. Le spese restano in locale (invio al server: fase 2b) |
+| 2026-12-04 | Realme GT 2 (Android 14) | Fase 3a: foto caricate dalla web UI visibili nell'app (gli altri criteri §9 della spec non provati a mano) |
 | 2026-12-04 | Realme GT 2 (Android 14) | Fase 2b.2: modifica con negozio e foto conservate; conflitto con "Tieni questa"; cancellata nella web UI con modifica in coda; eliminazione dal telefono; cambio di tipo (uscita → trasferimento); icone uguali alla web UI (font Line Awesome) |
 
 ## Terze parti
