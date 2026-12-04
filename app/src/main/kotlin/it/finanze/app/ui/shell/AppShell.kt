@@ -94,6 +94,11 @@ import it.finanze.app.ui.theme.LocalReducedMotion
 import it.finanze.app.ui.theme.MonetaMotion
 import it.finanze.app.ui.transactions.TransactionsScreen
 import it.finanze.app.ui.transactions.TransactionsViewModel
+import it.finanze.app.ui.updates.UpdatesScreen
+import it.finanze.app.update.PackageApkInstaller
+import it.finanze.app.update.UpdateViewModel
+import it.finanze.app.update.cachedUpdate
+import it.finanze.app.update.installedVersion
 import kotlin.math.abs
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.catch
@@ -118,6 +123,8 @@ sealed interface Overlay {
     class Conflict(val localId: String) : Overlay
     /** Foto a schermo intero, dalla [start]-esima di [paths]; classe, come Edit, per uno stato di zoom nuovo a ogni apertura. */
     class Gallery(val paths: List<String>, val start: Int) : Overlay
+    /** Pagina Aggiornamenti: classe, come Settings, per un controllo nuovo a ogni apertura. */
+    class Updates : Overlay
     data object ComingSoon : Overlay
 }
 
@@ -206,6 +213,8 @@ private fun Shell(
     val secondiAnnulla = remember(versionePrefs) { container.prefs.undoSeconds }
     val mostraFuso = remember(versionePrefs) { container.prefs.showTimeZone }
     val conferma = remember(secondiAnnulla) { stato.snackbar(secondiAnnulla) }
+    // Pallino "nuova" nel menu: dall'ultima risposta di GitHub salvata, senza rete
+    val aggiornamento = remember(versionePrefs) { cachedUpdate(container.prefs, installedVersion()) != null }
 
     // Finita la finestra di "Annulla" senza annullare, la spesa può partire: la push tiene ferme le righe più giovani.
     // Se si annulla (o arriva un'altra conferma) l'effetto riparte con un'altra chiave e questo invio non c'è.
@@ -240,6 +249,7 @@ private fun Shell(
                         when (voce) {
                             MenuItem.SETTINGS -> overlay = Overlay.Settings()
                             MenuItem.SYNC -> overlay = Overlay.Settings(scrollToSync = true)
+                            MenuItem.UPDATES -> overlay = Overlay.Updates()
                             else -> Unit
                         }
                     },
@@ -247,6 +257,7 @@ private fun Shell(
                         scope.launch { drawerState.close() }
                         container.lock.lock()
                     },
+                    updateAvailable = aggiornamento,
                 )
             },
         ) {
@@ -379,6 +390,14 @@ private fun Shell(
                     }
                 }
                 is Overlay.Gallery -> GalleryScreen(pagina.paths, pagina.start, onClose = { overlay = null })
+                is Overlay.Updates -> ViewModelScope(stato, ShellState.PAGINA, pagina) {
+                    val context = LocalContext.current.applicationContext
+                    UpdatesScreen(
+                        vm = viewModel(factory = UpdateViewModel.factory(container, context.cacheDir, PackageApkInstaller(context))),
+                        onBack = { overlay = null },
+                        modifier = Modifier.safeDrawingPadding(),
+                    )
+                }
                 is Overlay.Settings -> Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
                     // Ogni apertura ricalcola la finestra delle abituali e l'ora dei suggerimenti
                     ViewModelScope(stato, ShellState.PAGINA, pagina) {

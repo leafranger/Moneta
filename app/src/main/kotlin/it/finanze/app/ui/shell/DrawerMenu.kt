@@ -20,6 +20,7 @@ import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.rounded.Store
 import androidx.compose.material.icons.rounded.Sync
+import androidx.compose.material.icons.rounded.SystemUpdate
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -42,16 +43,21 @@ import it.finanze.app.R
 enum class MenuItem(val label: String, val enabled: Boolean, val icon: ImageVector) {
     SETTINGS("Impostazioni", true, Icons.Rounded.Settings),
     SYNC("Sincronizzazione", true, Icons.Rounded.Sync),
+    UPDATES("Aggiornamenti", true, Icons.Rounded.SystemUpdate),
     CATEGORIES("Categorie", false, Icons.Rounded.Category),
     PLACES("Negozi", false, Icons.Rounded.Store),
     PEOPLE("Persone", false, Icons.Rounded.Group),
     AI("Modello AI", false, Icons.Rounded.AutoAwesome),
 }
 
-/** Etichetta a destra della voce: "N in coda" per la sincronizzazione, "presto" per le voci disattivate. */
-fun menuBadge(item: MenuItem, pending: Int): String? = when {
+/**
+ * Etichetta a destra della voce: "N in coda" per la sincronizzazione, "nuova" per gli aggiornamenti
+ * quando c'è una versione più nuova, "presto" per le voci disattivate.
+ */
+fun menuBadge(item: MenuItem, pending: Int, updateAvailable: Boolean = false): String? = when {
     !item.enabled -> "presto"
     item == MenuItem.SYNC && pending > 0 -> "$pending in coda"
+    item == MenuItem.UPDATES && updateAvailable -> "nuova"
     else -> null
 }
 
@@ -60,7 +66,14 @@ fun profileName(nickname: String?): String = nickname?.takeIf { it.isNotBlank() 
 
 /** Contenuto del menu laterale: intestazione con foto del profilo, nome e stato di connessione, voci e "Blocca ora". */
 @Composable
-fun DrawerMenu(nome: String, statoConnessione: String, pending: Int, onItem: (MenuItem) -> Unit, onLock: () -> Unit) {
+fun DrawerMenu(
+    nome: String,
+    statoConnessione: String,
+    pending: Int,
+    onItem: (MenuItem) -> Unit,
+    onLock: () -> Unit,
+    updateAvailable: Boolean = false,
+) {
     ModalDrawerSheet(drawerContainerColor = MaterialTheme.colorScheme.surfaceContainer) {
         Row(Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 24.dp), verticalAlignment = Alignment.CenterVertically) {
             Image(
@@ -75,7 +88,7 @@ fun DrawerMenu(nome: String, statoConnessione: String, pending: Int, onItem: (Me
                 Text(statoConnessione, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
         }
-        MenuItem.entries.forEach { RigaMenu(it.label, it.icon, menuBadge(it, pending), it.enabled) { onItem(it) } }
+        MenuItem.entries.forEach { RigaMenu(it.label, it.icon, menuBadge(it, pending, updateAvailable), it.enabled) { onItem(it) } }
         Spacer(Modifier.weight(1f))
         HorizontalDivider(color = MaterialTheme.colorScheme.surfaceContainerHigh)
         RigaMenu("Blocca ora", Icons.Rounded.Lock, null, true, onLock)

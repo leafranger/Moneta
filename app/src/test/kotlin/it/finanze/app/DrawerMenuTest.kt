@@ -47,6 +47,18 @@ class DrawerMenuTest {
         assertEquals("84 MB", formatBytes(88_080_384))
     }
 
+    @Test fun aggiornamentiDopoSincronizzazione() {
+        assertTrue(MenuItem.UPDATES.enabled)
+        assertEquals("Aggiornamenti", MenuItem.UPDATES.label)
+        assertEquals(MenuItem.entries.indexOf(MenuItem.SYNC) + 1, MenuItem.entries.indexOf(MenuItem.UPDATES))
+    }
+
+    @Test fun badgeDegliAggiornamenti() {
+        assertNull(menuBadge(MenuItem.UPDATES, 3))
+        assertEquals("nuova", menuBadge(MenuItem.UPDATES, 0, updateAvailable = true))
+        assertNull(menuBadge(MenuItem.SETTINGS, 0, updateAvailable = true))
+    }
+
     @Test fun impostazioniESincronizzazioneSonoAbilitate() {
         assertTrue(MenuItem.SETTINGS.enabled)
         assertTrue(MenuItem.SYNC.enabled)

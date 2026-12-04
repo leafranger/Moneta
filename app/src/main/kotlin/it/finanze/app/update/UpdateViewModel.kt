@@ -48,6 +48,9 @@ fun interface ApkInstall {
     fun install(apk: File)
 }
 
+/** La versione di questa build. */
+fun installedVersion(): SemVer = SemVer.parse(BuildConfig.VERSION_NAME) ?: SemVer(0, 0, 0)
+
 /** La versione più nuova di [installed] nell'ultima risposta salvata, o null (anche se la cache non si legge). */
 fun cachedUpdate(prefs: UserPrefs, installed: SemVer): AppRelease? =
     prefs.releasesCache?.let { runCatching { newerThan(installed, parseReleases(it)) }.getOrNull() }
@@ -165,7 +168,7 @@ class UpdateViewModel(
                         GitHubReleases(OkHttpClient(), "https://api.github.com/".toHttpUrl(), BuildConfig.GITHUB_OWNER, BuildConfig.GITHUB_REPO, it)
                     },
                     prefs = container.prefs,
-                    installed = SemVer.parse(BuildConfig.VERSION_NAME) ?: SemVer(0, 0, 0),
+                    installed = installedVersion(),
                     cacheDir = cacheDir,
                     installable = BuildConfig.UPDATES_INSTALLABLE,
                     installer = installer,

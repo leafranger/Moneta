@@ -16,6 +16,11 @@
         android:supportsRtl="true"
         android:theme="@style/Theme.Moneta">
 
+        <!-- Esito dell'installazione di un aggiornamento (solo da PackageInstaller) -->
+        <receiver
+            android:name=".update.InstallResultReceiver"
+            android:exported="false" />
+
         <activity
             android:name=".MainActivity"
             android:exported="true">
