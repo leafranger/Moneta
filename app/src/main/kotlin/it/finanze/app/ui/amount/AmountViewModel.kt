@@ -188,7 +188,8 @@ private data class Scelte(
     val arrivo: AmountInput? = null,
     val fuso: Int? = null,
     val fusoAuto: Boolean = false,
-    val foto: List<String> = emptyList(),
+    val foto: Int = 0,
+    val fotoPercorsi: List<String> = emptyList(),
 )
 
 /** Dati letti una volta all'apertura. [storico] sono gli ultimi 90 giorni, dal più recente. */
@@ -410,7 +411,8 @@ private class Dati(
             arrivo = r.destinationAmount?.let(::inputDi),
             fuso = r.utcOffset,
             fusoAuto = r.utcOffset == offsetMinuti(FUSO_PREDEFINITO, r.time),
-            foto = r.picturesList().map { SignedUrls.path(it.originalUrl).orEmpty() },
+            foto = r.picturesList().size,
+            fotoPercorsi = r.picturesList().mapNotNull { SignedUrls.path(it.originalUrl) },
         )
     }
 }
@@ -564,8 +566,8 @@ class AmountViewModel(
             utcOffset = if (editing && s.fuso == null) null else fusoDi(s, quando(s)),
             dirty = caricate.let { it != null && it.copy(limiteTag = false) != s.copy(limiteTag = false) },
             tagLimitReached = s.limiteTag,
-            pictureCount = s.foto.size,
-            picturePaths = s.foto,
+            pictureCount = s.foto,
+            picturePaths = s.fotoPercorsi,
             showShop = editing && caricate?.luogo != null,
             shopId = negozio,
             shopName = negozio?.let { if (it == NEW_PLACE_ID) s.nuovoNome else d?.chip(TxKind.EXPENSE, it)?.name },

@@ -25,6 +25,12 @@ internal fun sampleSizeFor(width: Int, height: Int, maxPx: Int): Int {
     return sample
 }
 
+/**
+ * Se una decodifica iniziata alla versione [avvio] dell'archivio può entrare nella memoria: solo se l'archivio
+ * non è cambiato nel frattempo (una chiusura, cioè un blocco, fa crescere la versione).
+ */
+internal fun puoEntrareInMemoria(avvio: Int, adesso: Int): Boolean = avvio == adesso
+
 /** Immagini già decodificate, per percorso e dimensione; si svuota al blocco (vedi [clear]). */
 object ImageMemory {
     private const val BYTES = 24 * 1024 * 1024
@@ -42,7 +48,7 @@ object ImageMemory {
 /**
  * L'immagine salvata in [path], decifrata e decodificata fuori dal thread principale con lato lungo
  * al più circa [maxPx]. null finché non c'è, se manca o se l'archivio è chiuso. Si rilegge a ogni
- * cambio di [ImageStore.version]; una lettura vuota svuota la memoria delle immagini.
+ * cambio di [ImageStore.version]. La memoria delle immagini si svuota solo al blocco ([ImageMemory.clear]).
  */
 @Composable
 fun rememberCachedImage(path: String, maxPx: Int): ImageBitmap? {
@@ -50,6 +56,7 @@ fun rememberCachedImage(path: String, maxPx: Int): ImageBitmap? {
     val version by store.version.collectAsState()
     val key = "$path@$maxPx"
     val state: State<ImageBitmap?> = produceState(ImageMemory.get(key), key, version, store) {
+        val avvio = store.version.value
         val bitmap = withContext(Dispatchers.IO) {
             val bytes = store.read(path) ?: return@withContext null
             val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
@@ -57,8 +64,10 @@ fun rememberCachedImage(path: String, maxPx: Int): ImageBitmap? {
             val options = BitmapFactory.Options().apply { inSampleSize = sampleSizeFor(bounds.outWidth, bounds.outHeight, maxPx) }
             BitmapFactory.decodeByteArray(bytes, 0, bytes.size, options)?.asImageBitmap()
         }
-        if (bitmap != null) ImageMemory.put(key, bitmap) else ImageMemory.clear()
-        value = bitmap
+        // Archivio chiuso o cambiato mentre si decodificava: niente in memoria e niente da mostrare
+        val valida = bitmap != null && puoEntrareInMemoria(avvio, store.version.value)
+        if (valida) ImageMemory.put(key, bitmap!!)
+        value = bitmap.takeIf { valida }
     }
     return state.value
 }

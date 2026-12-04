@@ -28,6 +28,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -112,10 +113,14 @@ private fun FotoZoom(path: String, indice: Int, totale: Int, maxPx: Int, isCurre
         val my = misura.height * (s - 1f) / 2f
         return Offset(o.x.coerceIn(-mx, mx), o.y.coerceIn(-my, my))
     }
+    // Il gesto del doppio tocco vive in pointerInput(Unit): deve leggere i valori correnti, non quelli della prima composizione
+    val corrente by rememberUpdatedState(isCurrent)
+    val segnalaZoom by rememberUpdatedState(onZoomed)
+
     fun imposta(s: Float, o: Offset) {
         scala = s.coerceIn(1f, ZOOM_MAX)
         spostamento = if (scala <= 1f) Offset.Zero else contenuto(o, scala)
-        if (isCurrent) onZoomed(scala > 1f)
+        if (corrente) segnalaZoom(scala > 1f)
     }
 
     val stato = rememberTransformableState { zoom, pan, _ -> imposta(scala * zoom, spostamento + pan * scala) }

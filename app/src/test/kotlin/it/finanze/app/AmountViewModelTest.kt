@@ -668,6 +668,19 @@ class AmountViewModelTest {
     }
 
     @Test
+    fun percorsiDelleFotoSenzaIndirizziNonRiconosciuti() = runTest {
+        semina()
+        storicoUscite()
+        rigaDaModificare(
+            pictures = "[{\"pictureId\":\"p1\",\"originalUrl\":\"http://s/pictures/p1.jpg?token=x\"},{\"pictureId\":\"p2\"}]",
+        )
+        val ui = vm(editLocalId = "m1").attendi { it.editing && it.input.cents == 250L }
+        // Il conteggio resta quello del server; i percorsi saltano l'indirizzo che non si riconosce
+        assertEquals(2, ui.pictureCount)
+        assertEquals(listOf("pictures/p1.jpg"), ui.picturePaths)
+    }
+
+    @Test
     fun creazioneSenzaFoto() = runTest {
         semina()
         assertEquals(0, vm().attendi { true }.pictureCount)

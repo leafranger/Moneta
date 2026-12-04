@@ -4,7 +4,10 @@ import it.finanze.app.session.SessionStatus
 import it.finanze.app.ui.images.PictureMissing
 import it.finanze.app.ui.images.pictureMissing
 import it.finanze.app.ui.components.fotoVisibili
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import it.finanze.app.ui.images.puoEntrareInMemoria
 import it.finanze.app.ui.images.sampleSizeFor
 import org.junit.Assert.assertEquals
 import org.junit.Test
@@ -37,6 +40,13 @@ class PictureThumbsTest {
         assertEquals("Accedi per vederla", PictureMissing.NO_SESSION.text(60))
         assertEquals("Si scarica a casa", PictureMissing.OFFLINE.text(60))
         assertEquals("Oltre i 60 giorni", PictureMissing.OUT_OF_WINDOW.text(60))
+    }
+
+    @Test
+    fun decodificaInVoloDopoIlBloccoNonEntraInMemoria() {
+        assertTrue(puoEntrareInMemoria(3, 3))
+        // close() fa crescere la versione: la decodifica partita prima non si salva
+        assertFalse(puoEntrareInMemoria(3, 4))
     }
 
     @Test
