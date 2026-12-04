@@ -80,12 +80,15 @@ class ImageSyncTest {
         val calls = mutableListOf<String>()
         var icons = listOf<CustomIconDto>()
         var iconsError: Exception? = null
+        var onIcons: () -> Unit = {}
+        var transactionError: Exception? = null
         val downloadErrors = ArrayDeque<Exception>()
         var onDownload: suspend (Int) -> Unit = {}
         private var emessi = 0
 
         override suspend fun customIcons(token: String): CustomIconListDto {
             calls += "icons:$token"
+            onIcons()
             iconsError?.let { throw it }
             return CustomIconListDto(icons, expiresAt = 0)
         }
@@ -93,6 +96,7 @@ class ImageSyncTest {
         // Ogni risposta porta un token .p nuovo nell'URL firmato della prima foto
         override suspend fun transaction(token: String, remoteId: String): TransactionDto {
             calls += "tx:$token:$remoteId"
+            transactionError?.let { throw it }
             emessi++
             return TransactionDto(
                 id = remoteId, type = TxType.EXPENSE, time = 1, sourceAccountId = "1", sourceAmount = 1,
@@ -210,6 +214,44 @@ class ImageSyncTest {
 
         assertEquals(SessionStatus.Expired, sessions.status.value)
         assertEquals(0, remote.count("dl:"))
+    }
+
+    @Test
+    fun rifiutoDiUnTokenGiaSostituitoNonChiudeLaSessione() = runBlocking {
+        val secrets = SecretStore(tmp.newFolder(), XorCipher)
+        fun salva(token: String) =
+            secrets.saveSession(Json.encodeToString(SessionData.serializer(), SessionData(token, ora, "mirko", "Mirko")))
+        salva("vecchio")
+        val sessions = SessionManager(secrets, NoApi, { ora }) { null }.apply { onUnlocked() }
+        // Mentre il giro è in corso un rinnovo concorrente mette un token nuovo; il server rifiuta quello vecchio
+        remote.iconsError = EzbException.Unauthorized(202002)
+        remote.onIcons = { salva("nuovo"); sessions.onUnlocked() }
+
+        assertEquals(ImageRound.SessionExpired, sync(sessions).run())
+
+        assertTrue(sessions.status.value is SessionStatus.Valid)
+        assertEquals("nuovo", sessions.token())
+    }
+
+    @Test
+    fun tokenFotoNonSiPerdeSeIlRinnovoFallisce() = runBlocking {
+        conFoto("10", 5, "a", "b")
+        // Il primo download è rifiutato (202003) e la richiesta del token nuovo fallisce: il token buono non si perde
+        remote.downloadErrors += EzbException.Unauthorized(202003)
+        remote.onDownload = { n -> if (n == 1) remote.transactionError = EzbException.Api(1, "x", 500) }
+
+        sync().run()
+
+        // Il secondo download usa ancora p1, non un token nullo
+        assertTrue("dl:pictures/b.jpg:p1" in remote.calls)
+    }
+
+    @Test
+    fun erroreLocaleDiventaUnEsito() = runBlocking {
+        conFoto("10", 5, "a")
+        store.close()
+
+        assertEquals(ImageRound.LocalError, sync().run())
     }
 
     @Test

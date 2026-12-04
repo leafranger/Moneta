@@ -20,11 +20,10 @@ import it.finanze.app.data.local.TagGroupEntity
 import it.finanze.app.data.local.TransactionEntity
 import it.finanze.app.data.local.PictureRef
 import it.finanze.app.data.remote.picturesList
-import it.finanze.app.images.ImagePolicy
 import it.finanze.app.session.SessionStatus
 import it.finanze.app.ui.images.PictureMissing
 import it.finanze.app.ui.images.PictureThumb
-import it.finanze.app.ui.images.pictureMissing
+import it.finanze.app.ui.images.pictureThumbs
 import it.finanze.ezb.SignedUrls
 import it.finanze.app.domain.DayGroup
 import it.finanze.app.domain.CategoryNode
@@ -183,7 +182,6 @@ internal fun buildTxDetail(
     zone: ZoneId,
     images: ImageContext = ImageContext(),
 ): TxDetail {
-    val inizioFinestra = ImagePolicy.windowStart(now, images.retentionDays)
     val trasferimento = t.type == TxType.TRANSFER.code
     val categoria = rif.categorie[t.categoryId]?.takeUnless { trasferimento }
     val padre = categoria?.takeIf { it.parentId != "0" }?.let { rif.categorie[it.parentId] }
@@ -200,11 +198,10 @@ internal fun buildTxDetail(
         whenText = whenText(t.time, now, zone),
         tags = t.tagIds.split(',').filter { it.isNotEmpty() && it != luogo }.mapNotNull { rif.nomiTag[it] },
         note = Items.noteOf(t.comment),
-        pictures = t.picturesList().map { p ->
-            val path = SignedUrls.path(p.originalUrl).orEmpty()
-            val inFinestra = inizioFinestra == null || t.time >= inizioFinestra
-            PictureThumb(path, pictureMissing(path in images.saved, images.session, inFinestra))
-        },
+        pictures = pictureThumbs(
+            t.picturesList().mapNotNull { SignedUrls.path(it.originalUrl) },
+            images.saved, images.session, t.time, now, images.retentionDays,
+        ),
         retentionDays = images.retentionDays,
     )
 }

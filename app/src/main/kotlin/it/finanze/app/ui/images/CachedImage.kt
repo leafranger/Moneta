@@ -10,12 +10,29 @@ import androidx.compose.runtime.produceState
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
+import it.finanze.app.data.local.ImageKind
 import it.finanze.app.images.ImageStore
+import it.finanze.app.session.SessionStatus
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
 /** L'archivio delle immagini, fornito dalla shell; null fuori dalla shell (anteprime, test). */
 val LocalImageStore = staticCompositionLocalOf<ImageStore?> { null }
+
+/** Stato della sessione e giorni di conservazione delle foto, forniti dalla shell, per spiegare le foto mancanti nel modulo. */
+val LocalSessionStatus = staticCompositionLocalOf<SessionStatus> { SessionStatus.None }
+val LocalPhotoRetentionDays = staticCompositionLocalOf { 60 }
+
+/** Percorsi delle foto presenti nell'archivio, riletti a ogni cambio di [ImageStore.version]; vuoto fuori dalla shell. */
+@Composable
+fun rememberSavedPicturePaths(): Set<String> {
+    val store = LocalImageStore.current ?: return emptySet()
+    val version by store.version.collectAsState()
+    val paths by produceState(emptySet<String>(), store, version) {
+        value = withContext(Dispatchers.IO) { store.paths(ImageKind.PICTURE) }
+    }
+    return paths
+}
 
 /** Lato del sottocampionamento: la potenza di 2 più grande che lascia il lato lungo almeno [maxPx]. */
 internal fun sampleSizeFor(width: Int, height: Int, maxPx: Int): Int {

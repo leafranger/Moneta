@@ -84,6 +84,8 @@ import it.finanze.app.ui.components.inEdgeZone
 import it.finanze.app.ui.edit.EditScreen
 import it.finanze.app.ui.images.GalleryScreen
 import it.finanze.app.ui.images.LocalImageStore
+import it.finanze.app.ui.images.LocalPhotoRetentionDays
+import it.finanze.app.ui.images.LocalSessionStatus
 import it.finanze.app.ui.insert.InsertScreen
 import it.finanze.app.ui.insert.InsertViewModel
 import it.finanze.app.ui.insert.statusText
@@ -151,7 +153,14 @@ fun AppShell(
     // Nell'archivio dell'activity: sopravvive ai cambi di configurazione
     val stato: ShellState = viewModel { ShellState(container.session) }
     // I ViewModel tengono il database, che cambia a ogni sblocco: un archivio per sessione
-    CompositionLocalProvider(LocalImageStore provides container.images) {
+    val sessione by container.sessions.status.collectAsState()
+    val versionePrefs by container.prefs.changes.collectAsState()
+    val giorniFoto = remember(versionePrefs) { container.prefs.photoRetentionDays }
+    CompositionLocalProvider(
+        LocalImageStore provides container.images,
+        LocalSessionStatus provides sessione,
+        LocalPhotoRetentionDays provides giorniFoto,
+    ) {
         ViewModelScope(stato, ShellState.SESSIONE, db) { Shell(container, db, stato, onReplaceToken, onWipe, onLogin, onLoggedOut) }
     }
 }

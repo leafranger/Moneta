@@ -75,6 +75,22 @@ class EzbSessionClientTest {
     }
 
     @Test
+    fun downloadNonSegueIRedirect() = runBlocking {
+        server.enqueue(MockResponse().setResponseCode(302).setHeader("Location", server.url("/altrove.jpg").toString()))
+        val e = runCatching { client.download("pictures/5.jpg", "x") }.exceptionOrNull()
+        assertIs<EzbException.UnexpectedResponse>(e)
+        assertEquals(1, server.requestCount)
+    }
+
+    @Test
+    fun downloadRifiutaUnTipoCheNonEUnImmagine() = runBlocking {
+        server.enqueue(MockResponse().setHeader("Content-Type", "text/html").setBody("<html>"))
+        val e = runCatching { client.download("pictures/5.jpg", "x") }.exceptionOrNull()
+        assertIs<EzbException.UnexpectedResponse>(e)
+        Unit
+    }
+
+    @Test
     fun downloadStatoInatteso() = runBlocking {
         server.enqueue(MockResponse().setResponseCode(404).setBody("no"))
         val e = runCatching { client.download("pictures/5.jpg", "x") }.exceptionOrNull()

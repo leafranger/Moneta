@@ -20,7 +20,11 @@ import java.io.IOException
 class EzbSessionClient(private val config: EzbConfig) {
 
     private val http = HttpCore(config)
-    private val downloads = baseClient(config.lanOverride)
+    // Niente redirect: il token è nella query e non deve seguire il server altrove
+    private val downloads = baseClient(config.lanOverride).newBuilder()
+        .followRedirects(false)
+        .followSslRedirects(false)
+        .build()
 
     suspend fun refresh(): TokenRefreshDto =
         http.postJson("tokens/refresh.json", JsonObject(emptyMap()), TokenRefreshDto.serializer())
@@ -55,6 +59,11 @@ class EzbSessionClient(private val config: EzbConfig) {
             when {
                 it.code == 401 -> decodeEnvelope(it, Boolean.serializer())
                 !it.isSuccessful -> throw EzbException.UnexpectedResponse(it.code, it.header("Content-Type"))
+            }
+            // Una pagina o un JSON al posto dell'immagine non si salva: se il tipo c'è, deve essere image/*
+            val tipo = it.header("Content-Type")
+            if (tipo != null && !tipo.trim().startsWith("image/", ignoreCase = true)) {
+                throw EzbException.UnexpectedResponse(it.code, tipo)
             }
             try {
                 withContext(Dispatchers.IO) { it.body?.bytes() }

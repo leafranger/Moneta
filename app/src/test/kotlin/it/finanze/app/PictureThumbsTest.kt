@@ -3,6 +3,7 @@ package it.finanze.app
 import it.finanze.app.session.SessionStatus
 import it.finanze.app.ui.images.PictureMissing
 import it.finanze.app.ui.images.pictureMissing
+import it.finanze.app.ui.images.pictureThumbs
 import it.finanze.app.ui.components.fotoVisibili
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -24,6 +25,20 @@ class PictureThumbsTest {
     fun oltreQuattroIlResto() {
         assertEquals(4 to 1, fotoVisibili(5))
         assertEquals(4 to 8, fotoVisibili(12))
+    }
+
+    @Test
+    fun miniatureConMotivoEPercorsiVuotiScartati() {
+        val valida = SessionStatus.Valid("u", "n", 1)
+        val ora = 1_796_047_500L
+        val giorno = 86_400L
+        val foto = pictureThumbs(listOf("pictures/a.jpg", "", "pictures/b.jpg"), setOf("pictures/a.jpg"), valida, ora - 100 * giorno, ora, 60)
+        assertEquals(listOf("pictures/a.jpg", "pictures/b.jpg"), foto.map { it.path })
+        assertNull(foto[0].missing)
+        assertEquals(PictureMissing.OUT_OF_WINDOW, foto[1].missing)
+        assertEquals(PictureMissing.NO_SESSION, pictureThumbs(listOf("pictures/b.jpg"), emptySet(), SessionStatus.None, ora, ora, 60).single().missing)
+        // "Sempre" (0 giorni): mai fuori finestra
+        assertEquals(PictureMissing.OFFLINE, pictureThumbs(listOf("pictures/b.jpg"), emptySet(), valida, 1L, ora, 0).single().missing)
     }
 
     @Test

@@ -18,6 +18,7 @@ import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
+import java.io.IOException
 
 /** Chiamate al server per le immagini; nei test è finta. Gli errori sono EzbException. */
 interface ImageRemote {
@@ -44,6 +45,9 @@ sealed interface ImageRound {
     data object NoSession : ImageRound
     data object Offline : ImageRound
     data object SessionExpired : ImageRound
+
+    /** Errore sul telefono (disco, archivio chiuso): non dipende dalla rete né dalla sessione. */
+    data object LocalError : ImageRound
 }
 
 /**
@@ -73,11 +77,21 @@ class ImageSync(
                 round.pictures(database)
                 round.cleanup()
                 ImageRound.Done(round.downloaded, round.removed)
-            } catch (_: SessionRejected) {
-                sessions.markExpired()
+            } catch (e: SessionRejected) {
+                // Solo se il token rifiutato è ancora quello in uso: un rinnovo concorrente lo può aver già sostituito
+                sessions.markExpired(token)
                 ImageRound.SessionExpired
             } catch (_: EzbException.Network) {
                 ImageRound.Offline
+            } catch (e: CancellationException) {
+                // Prima di IllegalStateException: l'annullamento ne è una sottoclasse e deve risalire
+                throw e
+            } catch (_: IOException) {
+                ImageRound.LocalError
+            } catch (_: IllegalArgumentException) {
+                ImageRound.LocalError
+            } catch (_: IllegalStateException) {
+                ImageRound.LocalError
             }
         }
     }
@@ -96,7 +110,7 @@ class ImageSync(
                 save(database.cachedImageDao(), ref.path, ImageKind.PICTURE, ref, bytes)
                 true
             } catch (_: SessionRejected) {
-                sessions.markExpired()
+                sessions.markExpired(token)
                 false
             } catch (e: CancellationException) {
                 throw e
@@ -158,8 +172,10 @@ class ImageSync(
         }
 
         private suspend fun newToken(ref: PictureRef): String? {
-            picturesToken = pictureToken(token, ref)
-            return picturesToken
+            // Se la richiesta fallisce il token buono già in mano non si butta
+            val fresh = pictureToken(token, ref)
+            if (fresh != null) picturesToken = fresh
+            return fresh
         }
 
         /** Cancella le immagini non più cercate, i file senza riga (anche `.tmp`) e le righe senza file. */

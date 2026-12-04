@@ -78,7 +78,10 @@ import it.finanze.app.ui.components.Keypad
 import it.finanze.app.ui.components.MonetaChip
 import it.finanze.app.ui.components.PictureThumbs
 import it.finanze.app.ui.images.GalleryScreen
-import it.finanze.app.ui.images.PictureThumb
+import it.finanze.app.ui.images.LocalPhotoRetentionDays
+import it.finanze.app.ui.images.LocalSessionStatus
+import it.finanze.app.ui.images.pictureThumbs
+import it.finanze.app.ui.images.rememberSavedPicturePaths
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import androidx.compose.ui.window.SecureFlagPolicy
@@ -293,7 +296,13 @@ fun TransactionForm(
         }
         if (FormRow.PICTURES in rows && ui.picturePaths.isNotEmpty()) {
             Gruppo("Foto") {
-                PictureThumbs(ui.picturePaths.map { PictureThumb(it, null) }, retentionDays = 0) { galleria = ui.picturePaths to it }
+                // Stesso motivo del dettaglio per le foto che non sono sul telefono
+                val salvate = rememberSavedPicturePaths()
+                val sessione = LocalSessionStatus.current
+                val giorni = LocalPhotoRetentionDays.current
+                val adesso = now()
+                val miniature = pictureThumbs(ui.picturePaths, salvate, sessione, ui.time ?: adesso, adesso, giorni)
+                PictureThumbs(miniature, retentionDays = giorni) { galleria = ui.picturePaths to it }
             }
         }
     }

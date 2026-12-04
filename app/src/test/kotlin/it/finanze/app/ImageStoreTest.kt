@@ -38,6 +38,14 @@ class ImageStoreTest {
     }
 
     @Test
+    fun percorsoNonValidoSiLeggeComeAssente() {
+        store.write("pictures/1.jpg", foto)
+        assertNull(store.read(""))
+        assertNull(store.read("../fuori.jpg"))
+        assertNull(store.read("pictures/../../fuori.jpg"))
+    }
+
+    @Test
     fun nessunTmpDopoLaScrittura() {
         store.write("pictures/1.jpg", foto)
         store.write("pictures/1.jpg", foto + foto)

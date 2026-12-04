@@ -7,6 +7,15 @@ Le note di ogni versione diventano il testo della release su GitHub e compaiono 
 
 ## [Non rilasciato]
 
+### Correzioni
+- Dopo "Accedi senza login" (o dopo "Esci") la schermata di accesso non ricompare più girando il telefono.
+- Dopo il blocco, la schermata di accesso riparte pulita dal nome utente e dalla password.
+- Il campo dell'accesso si chiama "Nome utente o email". Se il server non è raggiungibile, "Accedi senza login" è ben in vista.
+- Nel modulo di modifica, sotto le miniature delle foto compare il motivo per cui una foto non si vede (accedi, si scarica a casa, oltre i giorni di conservazione).
+- Foto con un indirizzo non riconosciuto non fanno più chiudere l'app.
+- "Esci" non può più essere annullato da un rinnovo dell'accesso in corso, e un accesso rifiutato per un vecchio codice non chiude più quello nuovo.
+- Il download delle foto non segue più i reindirizzamenti e scarta le risposte che non sono immagini.
+
 ## [0.3.2] - 2026-12-04
 
 ### Novità

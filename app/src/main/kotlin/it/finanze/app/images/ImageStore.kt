@@ -36,12 +36,11 @@ class ImageStore(private val dir: File) {
         bump()
     }
 
-    /** I byte in chiaro; null se l'archivio è chiuso, il file manca o non si decifra. */
+    /** I byte in chiaro; null se l'archivio è chiuso, il percorso non è valido, il file manca o non si decifra. */
     fun read(path: String): ByteArray? {
         val c = crypto ?: return null
-        val file = fileOf(path)
         return try {
-            c.decrypt(file.readBytes())
+            c.decrypt(fileOf(path).readBytes())
         } catch (_: IOException) {
             null
         } catch (_: GeneralSecurityException) {
