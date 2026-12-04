@@ -1,10 +1,15 @@
 // App Android "Moneta": client di ezBookkeeping 2.2.0
 import java.time.Duration
 
-// Segreti delle release, solo da variabili d'ambiente (mai nella repo): vedi CLAUDE.md
-val githubToken: String = System.getenv("MONETA_GITHUB_TOKEN").orEmpty()
-val keystoreFile = file(System.getenv("MONETA_KEYSTORE_PATH") ?: "${System.getProperty("user.home")}/.moneta/moneta-release.jks")
-val keystorePassword: String? = System.getenv("MONETA_KEYSTORE_PASSWORD")
+// Segreti delle release: variabili d'ambiente o, in mancanza, il file .env della radice (ignorato da git). Vedi CLAUDE.md
+val dotEnv: Map<String, String> = rootProject.file(".env").takeIf { it.exists() }?.readLines().orEmpty()
+    .map { it.trim() }
+    .filter { it.isNotEmpty() && !it.startsWith("#") && "=" in it }
+    .associate { riga -> riga.substringBefore("=").trim() to riga.substringAfter("=").trim().removeSurrounding("\"").removeSurrounding("'") }
+fun segreto(nome: String): String? = System.getenv(nome)?.takeIf { it.isNotBlank() } ?: dotEnv[nome]?.takeIf { it.isNotBlank() }
+val githubToken: String = segreto("MONETA_GITHUB_TOKEN").orEmpty()
+val keystoreFile = file(segreto("MONETA_KEYSTORE_PATH") ?: "${System.getProperty("user.home")}/.moneta/moneta-release.jks")
+val keystorePassword: String? = segreto("MONETA_KEYSTORE_PASSWORD")
 val releaseSigning = keystorePassword != null && keystoreFile.exists()
 
 plugins {
@@ -40,7 +45,7 @@ android {
                 storeFile = keystoreFile
                 storePassword = keystorePassword
                 keyAlias = "moneta"
-                keyPassword = System.getenv("MONETA_KEY_PASSWORD") ?: keystorePassword
+                keyPassword = segreto("MONETA_KEY_PASSWORD") ?: keystorePassword
             }
         }
     }

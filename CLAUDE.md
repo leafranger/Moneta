@@ -40,7 +40,7 @@ Tipi: `feat`, `fix`, `docs`, `test`, `refactor`, `build`, `chore`, `perf`. Ambit
 ## Segreti
 
 Mai nella repo, nei log, negli URL o nei messaggi: token di ezBookkeeping, token di GitHub, password della chiave.
-Arrivano solo da variabili d'ambiente:
+Arrivano da variabili d'ambiente o, in mancanza, dal file `.env` nella radice (ignorato da git; lo leggono Gradle e lo script):
 
 | Variabile | A cosa serve |
 | --- | --- |

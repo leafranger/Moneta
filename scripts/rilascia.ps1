@@ -19,6 +19,17 @@ $code = $Matches[1]
 $tag = "v$version"
 Write-Host "Moneta $version (versionCode $code)" -ForegroundColor Cyan
 
+# Segreti dal file .env della radice (ignorato da git), se non sono già variabili d'ambiente
+if (Test-Path .env) {
+    foreach ($riga in Get-Content .env -Encoding UTF8) {
+        $riga = $riga.Trim()
+        if (-not $riga -or $riga.StartsWith('#') -or -not $riga.Contains('=')) { continue }
+        $nome = $riga.Substring(0, $riga.IndexOf('=')).Trim()
+        $valore = $riga.Substring($riga.IndexOf('=') + 1).Trim().Trim('"').Trim("'")
+        if ($valore -and -not [Environment]::GetEnvironmentVariable($nome)) { [Environment]::SetEnvironmentVariable($nome, $valore) }
+    }
+}
+
 # Controlli prima di compilare
 if (git status --porcelain --untracked-files=no) { Fail 'Ci sono modifiche non salvate: fai commit prima di rilasciare' }
 if (-not $env:MONETA_GITHUB_TOKEN) { Fail 'Manca MONETA_GITHUB_TOKEN (token di sola lettura per gli aggiornamenti)' }
