@@ -3,6 +3,8 @@ package it.finanze.app
 import it.finanze.app.ui.components.inEdgeZone
 import it.finanze.app.ui.shell.MenuItem
 import it.finanze.app.ui.shell.menuBadge
+import it.finanze.app.ui.shell.profileName
+import it.finanze.app.ui.settings.formatBytes
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -31,6 +33,18 @@ class DrawerMenuTest {
         assertFalse(inEdgeZone(63f, bordo))
         assertFalse(inEdgeZone(500f, bordo))
         assertFalse(inEdgeZone(-1f, bordo))
+    }
+
+    @Test fun nomeProfilo() {
+        assertEquals("Moneta", profileName(null))
+        assertEquals("Moneta", profileName(""))
+        assertEquals("Mirko", profileName("Mirko"))
+    }
+
+    @Test fun byteLeggibili() {
+        assertEquals("0 MB", formatBytes(0))
+        assertEquals("4,2 MB", formatBytes(4_404_019))
+        assertEquals("84 MB", formatBytes(88_080_384))
     }
 
     @Test fun impostazioniESincronizzazioneSonoAbilitate() {

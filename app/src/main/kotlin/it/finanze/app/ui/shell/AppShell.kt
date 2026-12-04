@@ -86,6 +86,8 @@ import it.finanze.app.ui.images.LocalImageStore
 import it.finanze.app.ui.insert.InsertScreen
 import it.finanze.app.ui.insert.InsertViewModel
 import it.finanze.app.ui.insert.statusText
+import it.finanze.app.data.local.MetaKeys
+import it.finanze.app.session.SessionStatus
 import it.finanze.app.ui.settings.SettingsScreen
 import it.finanze.app.ui.settings.SettingsViewModel
 import it.finanze.app.ui.theme.LocalReducedMotion
@@ -124,12 +126,19 @@ sealed interface Overlay {
  * Si apre sempre su Inserisci. Back chiude la pagina aperta, poi torna a Inserisci, poi esce.
  */
 @Composable
-fun AppShell(container: AppContainer, db: FinanzeDatabase, onReplaceToken: () -> Unit, onWipe: () -> Unit) {
+fun AppShell(
+    container: AppContainer,
+    db: FinanzeDatabase,
+    onReplaceToken: () -> Unit,
+    onWipe: () -> Unit,
+    onLogin: () -> Unit,
+    onLoggedOut: () -> Unit,
+) {
     // Nell'archivio dell'activity: sopravvive ai cambi di configurazione
     val stato: ShellState = viewModel { ShellState(container.session) }
     // I ViewModel tengono il database, che cambia a ogni sblocco: un archivio per sessione
     CompositionLocalProvider(LocalImageStore provides container.images) {
-        ViewModelScope(stato, ShellState.SESSIONE, db) { Shell(container, db, stato, onReplaceToken, onWipe) }
+        ViewModelScope(stato, ShellState.SESSIONE, db) { Shell(container, db, stato, onReplaceToken, onWipe, onLogin, onLoggedOut) }
     }
 }
 
@@ -165,6 +174,8 @@ private fun Shell(
     stato: ShellState,
     onReplaceToken: () -> Unit,
     onWipe: () -> Unit,
+    onLogin: () -> Unit,
+    onLoggedOut: () -> Unit,
 ) {
     var tab by rememberSaveable { mutableStateOf(Tab.INSERT) }
     var overlay by stato::overlay
@@ -173,6 +184,8 @@ private fun Shell(
     val ridotte = LocalReducedMotion.current
 
     val syncState by container.syncState.collectAsState()
+    val sessione by container.sessions.status.collectAsState()
+    val nicknameProfilo by remember(db) { db.metadataDao().observe(MetaKeys.PROFILE_NICKNAME) }.collectAsState(initial = null)
     val errori by remember(db) {
         db.transactionDao().observeCountIn(ERROR_STATUSES).catch { emit(0) }
     }.collectAsState(initial = 0)
@@ -219,6 +232,7 @@ private fun Shell(
             gesturesEnabled = drawerState.isOpen,
             drawerContent = {
                 DrawerMenu(
+                    nome = profileName(nicknameProfilo?.takeIf { it.isNotBlank() } ?: (sessione as? SessionStatus.Valid)?.nickname),
                     statoConnessione = statusText(syncState == SyncState.Offline, inCoda) ?: "online",
                     pending = inCoda,
                     onItem = { voce ->
@@ -369,13 +383,15 @@ private fun Shell(
                     // Ogni apertura ricalcola la finestra delle abituali e l'ora dei suggerimenti
                     ViewModelScope(stato, ShellState.PAGINA, pagina) {
                         SettingsScreen(
-                            vm = viewModel(factory = SettingsViewModel.factory(db, container.prefs)),
+                            vm = viewModel(factory = SettingsViewModel.factory(db, container)),
                             syncState = syncState,
                             tokenFingerprint = container.tokenFingerprint(),
                             onBack = { overlay = null },
                             onSyncNow = { container.requestSync(force = true) },
                             onReplaceToken = { overlay = null; onReplaceToken() },
                             onWipe = onWipe,
+                            onLogin = onLogin,
+                            onLoggedOut = onLoggedOut,
                             modifier = Modifier.safeDrawingPadding(),
                             scrollToSync = pagina.scrollToSync,
                             onOpenProblem = { problema ->

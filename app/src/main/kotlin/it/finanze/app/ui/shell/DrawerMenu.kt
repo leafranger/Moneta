@@ -1,9 +1,7 @@
 package it.finanze.app.ui.shell
 
 import androidx.compose.foundation.Image
-import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -13,7 +11,7 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.Category
@@ -32,11 +30,11 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.scale
-import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import it.finanze.app.R
 
@@ -57,23 +55,23 @@ fun menuBadge(item: MenuItem, pending: Int): String? = when {
     else -> null
 }
 
-private val SfondoIcona = Color(0xFF0F0D14)
+/** Nome nell'intestazione del menu: il nickname del profilo, o "Moneta" se manca. */
+fun profileName(nickname: String?): String = nickname?.takeIf { it.isNotBlank() } ?: "Moneta"
 
-/** Contenuto del menu laterale: intestazione con icona e stato di connessione, voci e "Blocca ora". */
+/** Contenuto del menu laterale: intestazione con foto del profilo, nome e stato di connessione, voci e "Blocca ora". */
 @Composable
-fun DrawerMenu(statoConnessione: String, pending: Int, onItem: (MenuItem) -> Unit, onLock: () -> Unit) {
+fun DrawerMenu(nome: String, statoConnessione: String, pending: Int, onItem: (MenuItem) -> Unit, onLock: () -> Unit) {
     ModalDrawerSheet(drawerContainerColor = MaterialTheme.colorScheme.surfaceContainer) {
         Row(Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 24.dp), verticalAlignment = Alignment.CenterVertically) {
-            Box(Modifier.size(48.dp).clip(RoundedCornerShape(12.dp)).background(SfondoIcona)) {
-                Image(
-                    painterResource(R.drawable.ic_launcher_foreground),
-                    contentDescription = null,
-                    modifier = Modifier.fillMaxSize().scale(108f / 66f),
-                )
-            }
+            Image(
+                painterResource(R.drawable.profilo_drago),
+                contentDescription = null,
+                contentScale = ContentScale.Crop,
+                modifier = Modifier.size(48.dp).clip(CircleShape),
+            )
             Spacer(Modifier.width(14.dp))
             Column {
-                Text("Moneta", style = MaterialTheme.typography.titleMedium)
+                Text(nome, style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 Text(statoConnessione, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
         }

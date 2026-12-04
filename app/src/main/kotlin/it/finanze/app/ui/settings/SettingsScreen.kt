@@ -4,6 +4,8 @@ import androidx.compose.foundation.clickable
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -45,8 +47,10 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import java.time.ZoneId
 import it.finanze.app.domain.QuickEntry
 import it.finanze.app.prefs.UserPrefs
+import it.finanze.app.session.SessionStatus
 import it.finanze.app.sync.SyncState
 import it.finanze.app.ui.components.MonetaChip
 import it.finanze.app.ui.components.MonetaTopBar
@@ -70,12 +74,16 @@ fun SettingsScreen(
     onSyncNow: () -> Unit,
     onReplaceToken: () -> Unit,
     onWipe: () -> Unit,
+    onLogin: () -> Unit,
+    onLoggedOut: () -> Unit,
     modifier: Modifier = Modifier,
     scrollToSync: Boolean = false,
     onOpenProblem: (SyncProblem) -> Unit = {},
 ) {
     val ui by vm.ui.collectAsStateWithLifecycle()
     var confermaCancella by rememberSaveable { mutableStateOf(false) }
+    var confermaEsci by rememberSaveable { mutableStateOf(false) }
+    var confermaFoto by rememberSaveable { mutableStateOf(false) }
     val scroll = rememberScrollState()
     var sincronizzazioneY by remember { mutableStateOf<Int?>(null) }
     // Aperta dal menu "Sincronizzazione": scorre alla sezione appena se ne conosce la posizione
@@ -119,6 +127,18 @@ fun SettingsScreen(
                 Opzioni(UserPrefs.UNDO_OPTIONS, ui.undoSeconds, { "$it s" }, vm::setUndoSeconds)
                 RigaInterruttore("Mostra il fuso orario nei moduli", "nella modifica e nei Dettagli", ui.showTimeZone, vm::setShowTimeZone)
 
+                Sezione("Account web")
+                Voce("Stato", accountLine(ui.session, ZoneId.systemDefault()))
+                if (ui.session is SessionStatus.Valid) {
+                    OutlinedButton(onClick = { confermaEsci = true }, modifier = Modifier.padding(vertical = 8.dp)) { Text("Esci") }
+                } else {
+                    Button(onClick = onLogin, modifier = Modifier.padding(vertical = 8.dp)) { Text("Accedi") }
+                }
+                Voce("Tieni le foto per", if (ui.photoDays == 0) "sempre" else "${ui.photoDays} giorni")
+                Opzioni(UserPrefs.PHOTO_DAYS_OPTIONS, ui.photoDays, { if (it == 0) "Sempre" else "$it giorni" }, vm::setRetention)
+                Voce("Spazio delle foto", formatBytes(ui.photoBytes))
+                OutlinedButton(onClick = { confermaFoto = true }, modifier = Modifier.padding(vertical = 8.dp)) { Text("Libera spazio") }
+
                 Sezione("Sincronizzazione", Modifier.onGloballyPositioned { sincronizzazioneY = it.positionInParent().y.toInt() })
                 Voce("Stato", statusUi(syncState, ui.lastPull).message)
                 Voce("Ultimo aggiornamento", ui.lastPull?.let(::formatLocal) ?: "mai")
@@ -151,6 +171,26 @@ fun SettingsScreen(
                 }
             }
         }
+    }
+
+    if (confermaEsci) {
+        AlertDialog(
+            onDismissRequest = { confermaEsci = false },
+            title = { Text("Uscire dall'account web?") },
+            text = { Text("Le foto già salvate restano.") },
+            confirmButton = { TextButton(onClick = { confermaEsci = false; vm.logout(onLoggedOut) }) { Text("Esci") } },
+            dismissButton = { TextButton(onClick = { confermaEsci = false }) { Text("Annulla") } },
+        )
+    }
+
+    if (confermaFoto) {
+        AlertDialog(
+            onDismissRequest = { confermaFoto = false },
+            title = { Text("Cancellare le foto salvate?") },
+            text = { Text("Si riscaricano alla prossima sincronizzazione da casa.") },
+            confirmButton = { TextButton(onClick = { confermaFoto = false; vm.clearPictures() }) { Text("Cancella") } },
+            dismissButton = { TextButton(onClick = { confermaFoto = false }) { Text("Annulla") } },
+        )
     }
 
     if (confermaCancella) {
@@ -201,7 +241,8 @@ private fun RigaProblema(problema: SyncProblem, onClick: (SyncProblem) -> Unit) 
 
 @Composable
 private fun Opzioni(valori: List<Int>, scelto: Int, etichetta: (Int) -> String, onScegli: (Int) -> Unit) {
-    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+    @OptIn(ExperimentalLayoutApi::class)
+    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         valori.forEach { v ->
             MonetaChip(etichetta(v), icon = null, selected = v == scelto, onClick = { onScegli(v) }, modifier = Modifier.heightIn(min = 48.dp))
         }

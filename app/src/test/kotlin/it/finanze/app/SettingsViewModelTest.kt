@@ -18,9 +18,19 @@ import it.finanze.app.ui.settings.SettingsUi
 import it.finanze.app.ui.settings.SyncProblem
 import it.finanze.app.ui.settings.SettingsViewModel
 import it.finanze.app.ui.settings.wipeWarning
+import it.finanze.app.ui.settings.accountLine
+import it.finanze.app.ui.settings.formatBytes
+import it.finanze.app.session.SessionStatus
+import it.finanze.app.images.ImageStore
+import it.finanze.app.data.local.CachedImageEntity
+import it.finanze.app.data.local.ImageKind
+import java.io.File
+import java.time.ZoneId
+import java.time.ZonedDateTime
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.test.setMain
@@ -55,8 +65,21 @@ class SettingsViewModelTest {
         val sp = context.getSharedPreferences("test_impostazioni", Context.MODE_PRIVATE)
         sp.edit().clear().commit()
         prefs = UserPrefs(sp)
-        vm = SettingsViewModel(db, prefs, clock = { adesso * 1000 })
+        immagini = ImageStore(File(context.cacheDir, "test_immagini_impostazioni").also { it.deleteRecursively() })
+        vm = nuovoVm()
     }
+
+    private lateinit var immagini: ImageStore
+    private var richiesteImmagini = 0
+    private var uscite = 0
+
+    private fun nuovoVm() = SettingsViewModel(
+        db, prefs, immagini,
+        sessionStatus = MutableStateFlow(SessionStatus.None),
+        uscita = { uscite++ },
+        requestImages = { richiesteImmagini++ },
+        clock = { adesso * 1000 },
+    )
 
     @After
     fun chiudi() = chiudiViewModelEDatabase(listOf(vm), db)
@@ -195,6 +218,45 @@ class SettingsViewModelTest {
         db.metadataDao().put(MetaKeys.LAST_PUSH_ERROR, "Spesa: server non raggiungibile")
         val ui = attendi { it.pendingPlaces == 1 && it.lastPushError != null }
         assertEquals("Spesa: server non raggiungibile", ui.lastPushError)
+    }
+
+    @Test
+    fun rigaAccount() {
+        val zona = ZoneId.of("Europe/Rome")
+        val scade = ZonedDateTime.of(2027, 1, 3, 12, 0, 0, 0, zona).toEpochSecond()
+        assertEquals("Accesso come Mirko · scade il 3 gen", accountLine(SessionStatus.Valid("mirko", "Mirko", scade), zona))
+        assertEquals("Non hai fatto l'accesso", accountLine(SessionStatus.None, zona))
+        assertEquals("Accesso scaduto", accountLine(SessionStatus.Expired, zona))
+    }
+
+    @Test
+    fun liberaSpazio() = runTest {
+        val dao = db.cachedImageDao()
+        dao.upsert(CachedImageEntity("pictures/1.jpg", ImageKind.PICTURE, "1", 10L, 4_404_019L, 1L))
+        dao.upsert(CachedImageEntity("icons/1.png", ImageKind.ICON, null, null, 100L, 1L))
+        assertEquals("4,2 MB", attendi { it.photoBytes > 0 }.let { formatBytes(it.photoBytes) })
+        vm.clearPictures()
+        assertEquals("0 MB", formatBytes(attendi { it.photoBytes == 0L }.photoBytes))
+        assertEquals(0L, dao.totalBytes(ImageKind.PICTURE))
+        assertEquals(listOf("icons/1.png"), dao.all(ImageKind.ICON).map { it.path })
+        assertTrue(dao.all(ImageKind.PICTURE).isEmpty())
+    }
+
+    @Test
+    fun giorniFoto() = runTest {
+        vm.setRetention(30)
+        assertEquals(30, prefs.photoRetentionDays)
+        assertEquals(1, richiesteImmagini)
+        assertEquals(30, attendi { it.photoDays == 30 }.photoDays)
+    }
+
+    @Test
+    fun esci() = runTest {
+        var callback = 0
+        vm.logout { callback++ }
+        attendi { true }
+        assertEquals(1, uscite)
+        assertEquals(1, callback)
     }
 
     @Test

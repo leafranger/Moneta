@@ -178,6 +178,8 @@ class MainActivity : FragmentActivity() {
             db = db,
             onReplaceToken = { replacingToken.value = true },
             onWipe = ::reset,
+            onLogin = { skippedLoginEpoch.value = null },
+            onLoggedOut = { skippedLoginEpoch.value = container.lock.lockEpoch.value },
         )
     }
 
