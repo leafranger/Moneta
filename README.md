@@ -32,11 +32,53 @@ fatto dopo averlo acceso (altrimenti la porta mostrata risulta chiusa).
 1. Opzioni sviluppatore: attivare **Debug USB**, poi **Debug wireless**.
 2. Prima volta: "Associa dispositivo con codice" e `adb pair <ip>:<porta> <codice>`.
 3. Dopo: il telefono si annuncia da solo; `adb devices` lo mostra come `adb-…._adb-tls-connect._tcp`.
-4. `adb -s <nome> install -r app/build/outputs/apk/debug/app-debug.apk`
+4. `adb -s <nome> install -r app/build/outputs/apk/debug/app-debug.apk` (si installa come "Moneta Debug", vedi sotto)
 
 Ogni dispositivo usa il **proprio** token API (Settings > Security): se lo perdi, revochi solo quello.
 La schermata Stato mostra l'impronta del token in uso (lunghezza e hash parziale) per confrontarli
 senza mostrarli.
+
+## Aggiornamenti e rilasci
+
+Moneta si aggiorna da sola dalle [release](https://github.com/leafranger/Moneta/releases) della repo privata: menu laterale →
+**Aggiornamenti** (versione installata, controllo, download e installazione, changelog). Versioni e note: `CHANGELOG.md`;
+regole di versione, commit e segreti: `CLAUDE.md`.
+
+La build installata via adb (`assembleDebug`) è un'app separata, **Moneta Debug** (`it.finanze.app.debug`), con dati, PIN e
+token propri: convive con l'app delle release e non installa aggiornamenti.
+
+### Rilasciare
+
+Una volta sola:
+
+1. Token GitHub *fine-grained* limitato a `leafranger/Moneta`, permesso **Contents: Read-only**, scadenza la più lunga
+   possibile → variabile d'ambiente utente `MONETA_GITHUB_TOKEN`.
+2. Chiave di firma (tieni una copia di sicurezza del file e delle password):
+
+       keytool -genkeypair -v -keystore $env:USERPROFILE\.moneta\moneta-release.jks -alias moneta -keyalg RSA -keysize 4096 -validity 36500
+
+   poi `MONETA_KEYSTORE_PASSWORD` e `MONETA_KEY_PASSWORD` come variabili d'ambiente utente.
+
+A ogni rilascio: versione e changelog come da `CLAUDE.md`, commit, poi
+
+    powershell -ExecutionPolicy Bypass -File scripts/rilascia.ps1 -Prova   # test, APK firmato, note
+    powershell -ExecutionPolicy Bypass -File scripts/rilascia.ps1          # tag, push e release su GitHub
+
+Per pubblicare lo script usa le credenziali di git di questo PC (o `MONETA_GITHUB_PUBLISH_TOKEN`).
+
+### Passaggio alla chiave di release (una volta sola)
+
+L'app installata via adb prima della 0.3.0 è firmata con la chiave di debug: Android non la aggiorna con un APK firmato
+dalla chiave di release.
+
+1. Apri Moneta e controlla in Impostazioni → Sincronizzazione che non ci siano spese in coda.
+2. Disinstalla Moneta (si cancellano i dati locali; quelli sul server restano).
+3. Installa `moneta-0.3.0.apk` dalla release su GitHub (o `adb install`).
+4. Rifai token, PIN, impronta e login: l'app riscarica i dati.
+
+Il token di lettura scade: la pagina Aggiornamenti mostra la data e avvisa 30 giorni prima. Prima della scadenza crea un
+token nuovo, aggiorna `MONETA_GITHUB_TOKEN` e rilascia una versione: l'app la installa con il token vecchio ancora valido.
+Se è già scaduto, scarica l'APK dalla pagina della release e installalo sopra l'app (i dati restano).
 
 ## Sincronizzazione
 
