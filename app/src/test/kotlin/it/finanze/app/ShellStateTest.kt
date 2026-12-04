@@ -113,6 +113,8 @@ class ShellStateTest {
         assertFalse(stato.atSafePoint)
         stato.overlay = Overlay.Conflict("a")
         assertFalse(stato.atSafePoint)
+        stato.overlay = Overlay.Gallery(listOf("pictures/1.jpg"), 0)
+        assertTrue(stato.atSafePoint)
     }
 
     @Test

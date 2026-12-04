@@ -12,6 +12,7 @@ import it.finanze.app.images.EzbImageRemote
 import it.finanze.app.images.ImageCrypto
 import it.finanze.app.images.ImageStore
 import it.finanze.app.images.ImageSync
+import it.finanze.app.ui.images.ImageMemory
 import it.finanze.app.prefs.UserPrefs
 import it.finanze.app.security.AppLock
 import it.finanze.app.security.KeystoreCipher
@@ -122,6 +123,7 @@ class AppContainer(private val context: Context, scope: CoroutineScope) {
         session.beforeClose()
         syncJobs.stopAndJoin()
         images.close()
+        ImageMemory.clear()
         synchronized(this) {
             runner = null
             token = null

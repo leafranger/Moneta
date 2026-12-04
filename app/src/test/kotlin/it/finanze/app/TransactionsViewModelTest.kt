@@ -8,6 +8,12 @@ import it.finanze.app.data.local.AccountEntity
 import it.finanze.app.data.local.CategoryEntity
 import it.finanze.app.data.local.FinanzeDatabase
 import it.finanze.app.data.local.LocalChange
+import it.finanze.app.data.local.CachedImageEntity
+import it.finanze.app.data.local.ImageKind
+import it.finanze.app.data.local.PictureRef
+import it.finanze.app.session.SessionStatus
+import it.finanze.app.ui.images.PictureMissing
+import kotlinx.coroutines.flow.MutableStateFlow
 import it.finanze.app.data.local.TagEntity
 import it.finanze.app.data.local.TagGroupEntity
 import it.finanze.app.data.local.LocalWriter
@@ -156,6 +162,38 @@ class TransactionsViewModelTest {
         assertEquals("Pizza margherita", d.row.title)
         assertEquals("−9,50 €", d.row.amountText)
         assertTrue(d.pictures.isEmpty())
+    }
+
+    private fun conFoto(vararg ids: String) =
+        ids.joinToString(",", "[", "]") { "{\"pictureId\":\"$it\",\"originalUrl\":\"http://s/pictures/$it.jpg?token=x\"}" }
+
+    @Test
+    fun dettaglioConPercorsi() = runBlocking {
+        db.transactionDao().insertLocal(tx("a", 1, 9).copy(remoteId = "77", pictures = conFoto("5", "6")))
+        db.cachedImageDao().upsert(CachedImageEntity("pictures/5.jpg", ImageKind.PICTURE, "77", 10, 100, 1))
+        val d = withContext(Dispatchers.Default) {
+            withTimeout(5_000) { vm.detail("a").first { it != null && it.pictures.first().missing == null } }
+        }!!
+        assertEquals(listOf("pictures/5.jpg", "pictures/6.jpg"), d.pictures.map { it.path })
+        assertNull(d.pictures[0].missing)
+        // Niente riga e niente sessione: serve l'accesso
+        assertEquals(PictureMissing.NO_SESSION, d.pictures[1].missing)
+    }
+
+    @Test
+    fun fotoFuoriFinestraSiScaricaConSessione() = runBlocking {
+        val chieste = java.util.concurrent.CopyOnWriteArrayList<PictureRef>()
+        val vm2 = TransactionsViewModel(
+            db, LocalWriter(db = { db }, clock = { 777 }), clock = { ADESSO * 1000 },
+            session = MutableStateFlow(SessionStatus.Valid("u", "n", 1)), retentionDays = { 30 },
+            fetchPicture = { chieste += it; true },
+        ).also { altri += it }
+        db.transactionDao().insertLocal(tx("a", 100, 9).copy(remoteId = "77", pictures = conFoto("5")))
+        val d = withContext(Dispatchers.Default) { withTimeout(5_000) { vm2.detail("a").first { it != null } } }!!
+        assertEquals(PictureMissing.OUT_OF_WINDOW, d.pictures.single().missing)
+        withContext(Dispatchers.Default) { withTimeout(5_000) { while (chieste.isEmpty()) kotlinx.coroutines.delay(10) } }
+        assertEquals("pictures/5.jpg", chieste.single().path)
+        assertEquals("77", chieste.single().transactionRemoteId)
     }
 
     @Test

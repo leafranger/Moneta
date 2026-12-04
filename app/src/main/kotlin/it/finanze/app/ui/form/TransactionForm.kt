@@ -50,6 +50,7 @@ import androidx.compose.material3.rememberTimePickerState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -76,6 +77,11 @@ import it.finanze.app.ui.components.CategoryIcon
 import it.finanze.app.ui.components.Keypad
 import it.finanze.app.ui.components.MonetaChip
 import it.finanze.app.ui.components.PictureThumbs
+import it.finanze.app.ui.images.GalleryScreen
+import it.finanze.app.ui.images.PictureThumb
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
+import androidx.compose.ui.window.SecureFlagPolicy
 import it.finanze.app.ui.components.TxKind
 import it.finanze.app.ui.components.badge
 import it.finanze.app.ui.theme.MonetaColors
@@ -165,6 +171,15 @@ fun TransactionForm(
     var giornoScelto by rememberSaveable { mutableStateOf<Long?>(null) }
     var sceltaFuso by rememberSaveable { mutableStateOf(false) }
     var tastierinoArrivo by rememberSaveable { mutableStateOf(false) }
+    // Le foto a schermo intero in una finestra a parte (un'altra pagina sostituirebbe il modulo e ne perderebbe i dati)
+    var galleria by remember { mutableStateOf<Pair<List<String>, Int>?>(null) }
+    galleria?.let { (paths, start) ->
+        // SecureOn: la finestra del Dialog non eredita FLAG_SECURE dall'activity
+        Dialog(
+            onDismissRequest = { galleria = null },
+            properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false, securePolicy = SecureFlagPolicy.SecureOn),
+        ) { GalleryScreen(paths, start, onClose = { galleria = null }) }
+    }
 
     Column(
         modifier.verticalScroll(rememberScrollState()).padding(top = 14.dp, bottom = 16.dp),
@@ -276,8 +291,10 @@ fun TransactionForm(
         if (FormRow.HIDE_AMOUNT in rows) {
             RigaInterruttore(Icons.Rounded.VisibilityOff, "Nascondi importo", ui.hideAmount, actions.onHideAmount)
         }
-        if (FormRow.PICTURES in rows && ui.pictureCount > 0) {
-            Gruppo("Foto") { PictureThumbs(ui.pictureCount) }
+        if (FormRow.PICTURES in rows && ui.picturePaths.isNotEmpty()) {
+            Gruppo("Foto") {
+                PictureThumbs(ui.picturePaths.map { PictureThumb(it, null) }, retentionDays = 0) { galleria = ui.picturePaths to it }
+            }
         }
     }
 

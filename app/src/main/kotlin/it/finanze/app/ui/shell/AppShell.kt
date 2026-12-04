@@ -81,6 +81,8 @@ import it.finanze.app.ui.components.EDGE_ZONE
 import it.finanze.app.ui.components.TxKind
 import it.finanze.app.ui.components.inEdgeZone
 import it.finanze.app.ui.edit.EditScreen
+import it.finanze.app.ui.images.GalleryScreen
+import it.finanze.app.ui.images.LocalImageStore
 import it.finanze.app.ui.insert.InsertScreen
 import it.finanze.app.ui.insert.InsertViewModel
 import it.finanze.app.ui.insert.statusText
@@ -112,6 +114,8 @@ sealed interface Overlay {
     class Edit(val localId: String) : Overlay
     /** Risoluzione del conflitto della transazione [localId]: classe, come Edit, per un ViewModel nuovo a ogni apertura. */
     class Conflict(val localId: String) : Overlay
+    /** Foto a schermo intero, dalla [start]-esima di [paths]; classe, come Edit, per uno stato di zoom nuovo a ogni apertura. */
+    class Gallery(val paths: List<String>, val start: Int) : Overlay
     data object ComingSoon : Overlay
 }
 
@@ -124,7 +128,9 @@ fun AppShell(container: AppContainer, db: FinanzeDatabase, onReplaceToken: () ->
     // Nell'archivio dell'activity: sopravvive ai cambi di configurazione
     val stato: ShellState = viewModel { ShellState(container.session) }
     // I ViewModel tengono il database, che cambia a ogni sblocco: un archivio per sessione
-    ViewModelScope(stato, ShellState.SESSIONE, db) { Shell(container, db, stato, onReplaceToken, onWipe) }
+    CompositionLocalProvider(LocalImageStore provides container.images) {
+        ViewModelScope(stato, ShellState.SESSIONE, db) { Shell(container, db, stato, onReplaceToken, onWipe) }
+    }
 }
 
 /**
@@ -285,11 +291,16 @@ private fun Shell(
                                 factory = TransactionsViewModel.factory(
                                     db, container.writer, onQueued = container::requestSync,
                                     onReverted = { container.requestSync(force = true) },
+                                    session = container.sessions.status,
+                                    retentionDays = { container.prefs.photoRetentionDays },
+                                    fetchPicture = container.imageSync::fetchOne,
                                 ),
                             ),
                             onOpenMenu = apriMenu,
                             onEdit = { overlay = Overlay.Edit(it) },
                             onResolve = { overlay = Overlay.Conflict(it) },
+                            onOpenGallery = { paths, start -> overlay = Overlay.Gallery(paths, start) },
+                            galleryOpen = overlay is Overlay.Gallery,
                             openLocalId = apriDettaglio,
                             onOpened = { apriDettaglio = null },
                         )
@@ -353,6 +364,7 @@ private fun Shell(
                         )
                     }
                 }
+                is Overlay.Gallery -> GalleryScreen(pagina.paths, pagina.start, onClose = { overlay = null })
                 is Overlay.Settings -> Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
                     // Ogni apertura ricalcola la finestra delle abituali e l'ora dei suggerimenti
                     ViewModelScope(stato, ShellState.PAGINA, pagina) {

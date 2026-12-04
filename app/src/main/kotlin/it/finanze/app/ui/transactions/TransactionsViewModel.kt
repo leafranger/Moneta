@@ -18,7 +18,14 @@ import it.finanze.app.data.local.OutboxStatus
 import it.finanze.app.data.local.TagEntity
 import it.finanze.app.data.local.TagGroupEntity
 import it.finanze.app.data.local.TransactionEntity
+import it.finanze.app.data.local.PictureRef
 import it.finanze.app.data.remote.picturesList
+import it.finanze.app.images.ImagePolicy
+import it.finanze.app.session.SessionStatus
+import it.finanze.app.ui.images.PictureMissing
+import it.finanze.app.ui.images.PictureThumb
+import it.finanze.app.ui.images.pictureMissing
+import it.finanze.ezb.SignedUrls
 import it.finanze.app.domain.DayGroup
 import it.finanze.app.domain.CategoryNode
 import it.finanze.app.domain.EzbIcons
@@ -37,7 +44,6 @@ import it.finanze.app.ui.edit.editResultMessage
 import it.finanze.app.ui.formatCents
 import it.finanze.app.ui.formatHour
 import it.finanze.app.ui.theme.colors
-import it.finanze.ezb.dto.PictureInfoDto
 import it.finanze.ezb.dto.TxType
 import java.time.ZoneId
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -96,7 +102,16 @@ data class TxDetail(
     val tags: List<String>,
     /** Nota: il testo dopo il separatore della descrizione. */
     val note: String?,
-    val pictures: List<PictureInfoDto>,
+    val pictures: List<PictureThumb>,
+    /** Giorni di conservazione delle foto (0 = sempre), per il testo "Oltre i N giorni". */
+    val retentionDays: Int = 0,
+)
+
+/** Cosa serve a sapere se le foto di un dettaglio sono sul telefono: percorsi salvati, sessione, conservazione. */
+internal data class ImageContext(
+    val saved: Set<String> = emptySet(),
+    val session: SessionStatus = SessionStatus.None,
+    val retentionDays: Int = 0,
 )
 
 /**
@@ -160,7 +175,15 @@ internal fun buildTxDetail(t: TransactionEntity, refs: DetailRefs, now: Long, zo
     return buildTxDetail(t, rif, buildTxRow(t, rif.nomiCategoria, rif.conti, rif.nomiTag, rif.luoghi, nodi = rif.nodi), now, zone)
 }
 
-internal fun buildTxDetail(t: TransactionEntity, rif: Riferimenti, row: TxRow, now: Long, zone: ZoneId): TxDetail {
+internal fun buildTxDetail(
+    t: TransactionEntity,
+    rif: Riferimenti,
+    row: TxRow,
+    now: Long,
+    zone: ZoneId,
+    images: ImageContext = ImageContext(),
+): TxDetail {
+    val inizioFinestra = ImagePolicy.windowStart(now, images.retentionDays)
     val trasferimento = t.type == TxType.TRANSFER.code
     val categoria = rif.categorie[t.categoryId]?.takeUnless { trasferimento }
     val padre = categoria?.takeIf { it.parentId != "0" }?.let { rif.categorie[it.parentId] }
@@ -177,7 +200,12 @@ internal fun buildTxDetail(t: TransactionEntity, rif: Riferimenti, row: TxRow, n
         whenText = whenText(t.time, now, zone),
         tags = t.tagIds.split(',').filter { it.isNotEmpty() && it != luogo }.mapNotNull { rif.nomiTag[it] },
         note = Items.noteOf(t.comment),
-        pictures = t.picturesList(),
+        pictures = t.picturesList().map { p ->
+            val path = SignedUrls.path(p.originalUrl).orEmpty()
+            val inFinestra = inizioFinestra == null || t.time >= inizioFinestra
+            PictureThumb(path, pictureMissing(path in images.saved, images.session, inFinestra))
+        },
+        retentionDays = images.retentionDays,
     )
 }
 
@@ -193,6 +221,9 @@ class TransactionsViewModel(
     private val zone: ZoneId = ZoneId.of("Europe/Rome"),
     private val onQueued: () -> Unit = {},
     private val onReverted: () -> Unit = {},
+    private val session: StateFlow<SessionStatus> = MutableStateFlow(SessionStatus.None),
+    private val retentionDays: () -> Int = { DEFAULT_RETENTION_DAYS },
+    private val fetchPicture: suspend (PictureRef) -> Boolean = { false },
 ) : ViewModel() {
 
     private val filter = MutableStateFlow(TxFilter.ALL)
@@ -216,6 +247,14 @@ class TransactionsViewModel(
     ) { cats, accs, tags, groups -> Riferimenti(DetailRefs(cats, accs, tags, groups)) }
 
     // Riga di coda di ogni transazione con un invio da fare o fermo (creazione, modifica, eliminazione), per localId
+    // Percorsi delle immagini salvate e sessione: dicono quali foto si vedono e perché le altre no
+    private val immagini = combine(db.cachedImageDao().observePaths(), session) { salvate, sessione ->
+        ImageContext(salvate.toSet(), sessione, retentionDays())
+    }
+
+    /** Foto già chieste al server in questa apertura: una volta sola ciascuna. */
+    private val richieste = java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
+
     private val code = db.outboxDao().observeTransactionRows().map { righe -> righe.associateBy { it.entityId } }
 
     /** La riga dell'elenco con lo stato d'invio preso dalla coda. */
@@ -265,13 +304,29 @@ class TransactionsViewModel(
      * lo tiene con remember(localId): ogni chiamata apre un nuovo flusso.
      */
     fun detail(localId: String): StateFlow<TxDetail?> =
-        combine(db.transactionDao().observeVisible(RECENTI), riferimenti, code, adesso) { txs, rif, coda, ora ->
+        combine(db.transactionDao().observeVisible(RECENTI), riferimenti, code, adesso, immagini) { txs, rif, coda, ora, img ->
             txs.firstOrNull { it.localId == localId }
-                ?.let { t -> buildTxDetail(t, rif, rigaDi(t, rif, coda[t.localId]), ora / 1000, zone) }
+                ?.let { t ->
+                    buildTxDetail(t, rif, rigaDi(t, rif, coda[t.localId]), ora / 1000, zone, img)
+                        .also { scaricaFuoriFinestra(t, it, img.session) }
+                }
         }.catch {
             // Database chiuso dal blocco mentre la schermata se ne va
             emit(null)
         }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), null)
+
+    /**
+     * Aprendo un dettaglio con una sessione valida, le foto fuori dalla finestra di conservazione si scaricano
+     * una per una (il giro delle immagini non le cerca). Una sola richiesta per foto.
+     */
+    private fun scaricaFuoriFinestra(t: TransactionEntity, d: TxDetail, sessione: SessionStatus) {
+        val remoteId = t.remoteId
+        if (sessione !is SessionStatus.Valid || remoteId == null) return
+        d.pictures.filter { it.missing == PictureMissing.OUT_OF_WINDOW && it.path.isNotEmpty() && richieste.add(it.path) }
+            .forEach { foto ->
+                viewModelScope.launch { fetchPicture(PictureRef(foto.path, remoteId, t.time)) }
+            }
+    }
 
     /**
      * Elimina la transazione: una mai arrivata sul server sparisce, una sincronizzata resta nascosta
@@ -313,10 +368,14 @@ class TransactionsViewModel(
             zone: ZoneId = ZoneId.of("Europe/Rome"),
             onQueued: () -> Unit = {},
             onReverted: () -> Unit = {},
+            session: StateFlow<SessionStatus> = MutableStateFlow(SessionStatus.None),
+            retentionDays: () -> Int = { DEFAULT_RETENTION_DAYS },
+            fetchPicture: suspend (PictureRef) -> Boolean = { false },
         ): ViewModelProvider.Factory = viewModelFactory {
-            initializer { TransactionsViewModel(db, writer, clock, zone, onQueued, onReverted) }
+            initializer { TransactionsViewModel(db, writer, clock, zone, onQueued, onReverted, session, retentionDays, fetchPicture) }
         }
 
+        private const val DEFAULT_RETENTION_DAYS = 60
         private const val NIENTE_DA_ANNULLARE = "Non c'è niente da annullare adesso: riprova tra poco"
     }
 }
