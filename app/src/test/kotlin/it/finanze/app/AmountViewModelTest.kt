@@ -301,7 +301,11 @@ class AmountViewModelTest {
         db.metadataDao().put(MetaKeys.DEFAULT_ACCOUNT, "c1")
         val vm = vm()
         vm.attendi { it.accountId != null }
-        assertEquals(listOf("Luce"), vm.choices.value.tree.flatMap { g -> g.children.map { it.name } })
+        // Le scelte arrivano su un altro flusso: si aspettano loro, non solo il conto
+        val albero = withContext(Dispatchers.Default) {
+            withTimeoutOrNull(5_000) { vm.choices.first { s -> s.tree.any { g -> g.children.any { it.name == "Luce" } } } }
+        }!!.tree
+        assertEquals(listOf("Luce"), albero.flatMap { g -> g.children.map { it.name } })
         vm.setCategory("caffe")
         assertNull(vm.attendi { it.categoryId == null }.categoryId)
         vm.setCategory("luce")
