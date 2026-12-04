@@ -3,13 +3,14 @@
 App Android personale che usa ezBookkeeping 2.2.0 (homelab) come archivio ufficiale dei dati.
 Design: `docs/superpowers/specs/2026-12-01-finanze-android-design.md` (generale) e
 `docs/superpowers/specs/2026-12-01-moneta-ui-design.md` (interfaccia).
-Dopo la fase 2b.2: `docs/superpowers/handoff/2026-12-03-moneta-dopo-fase2b2.md`.
+Dopo la fase 3a: `docs/superpowers/handoff/2026-12-04-moneta-dopo-fase3a.md`.
 
 ## Moduli
 
 - `ezb-api`: adapter HTTP verso ezBookkeeping 2.2.0, Kotlin puro (test sul laptop).
 - `app`: app Android (Compose). Database locale cifrato (Room + SQLCipher), token e chiave nel Keystore,
   sblocco con impronta o PIN, consultazione offline, invio delle spese salvate e dei negozi nuovi al server di casa, e download.
+  Dalla fase 3a anche una sessione dell'account web (login, 2FA) per scaricare foto e icone personalizzate, cifrate sul telefono.
 
 ## Build e test
 
@@ -85,7 +86,16 @@ Se è già scaduto, scarica l'APK dalla pagina della release e installalo sopra 
 L'app invia al server le spese salvate sul telefono e i negozi nuovi (coda locale, una sola volta per spesa), poi scarica le novità.
 Parte all'apertura, dopo ogni salvataggio (a "Annulla" chiuso), con "Sincronizza ora" e ogni 6 ore su Wi-Fi.
 **Prerequisito sul server:** l'anti-duplicato di ezBookkeeping deve essere attivo (`duplicate_submissions_interval`, vedi `docs/homelab-prerequisiti.md` §2).
-Dalla fase 2b.2 si possono modificare ed eliminare dal telefono anche le transazioni già sincronizzate, con i conflitti risolti a mano (le correzioni di saldo si possono solo eliminare; le foto si vedono come segnaposto).
+Dalla fase 2b.2 si possono modificare ed eliminare dal telefono anche le transazioni già sincronizzate, con i conflitti risolti a mano (le correzioni di saldo si possono solo eliminare).
+
+## Account web (sessione)
+
+Il token API serve a sincronizzazione e download. Foto e icone personalizzate invece ezBookkeeping le dà solo a una **sessione**
+(login con nome utente e password, più il codice 2FA). Moneta chiede il login dopo l'impronta, se la sessione manca o è scaduta
+("Accedi senza login" vale fino al prossimo blocco), salva solo il token di sessione cifrato, lo rinnova e revoca quello vecchio.
+Senza sessione l'app fa tutto il resto: le foto mai scaricate restano un segnaposto.
+Le foto delle transazioni degli ultimi N giorni (Impostazioni → Account web, predefinito 60) e le icone personalizzate si
+scaricano a casa e restano visibili offline; "Libera spazio" le cancella.
 
 ## Prova su dispositivo
 

@@ -47,6 +47,14 @@ In più: un'intestazione del menu laterale con il nome del profilo e l'immagine 
 - Errori della sessione: 202003 scaduto; 202001 e 202002 non valido o revocato; 202005 serve la 2FA.
 - La chiave Keystore vale 5 minuti dopo lo sblocco (`AUTH_VALIDITY_SECONDS`). Leggere e scrivere segreti segue le regole di `SecretStore` (`NeedsUnlock`).
 
+**Confermati durante i task (2026-12-04):**
+- `users/profile/get.json` accetta il token API: il nome del profilo arriva dal download (`PullSync`, metadati `PROFILE_USERNAME`/`PROFILE_NICKNAME`), e il confronto "stesso utente" usa quello. Il contratto `profiloConTokenApi` è scritto ma non ancora eseguito contro il server vero.
+- Le icone personalizzate sono le categorie con `iconType` 1; il file è `icons/<iconId>.png`. Per tutte le altre si usa il glifo Line Awesome.
+- Login e 2FA non seguono i redirect. Il download delle immagini usa un client senza token API, e la sessione nuova si crea a ogni chiamata e non resta in memoria nel client.
+- Scadenza della sessione = emissione + 30 giorni (`SESSION_DAYS`), ricalcolata a ogni rinnovo.
+- Se il token nuovo di un rinnovo non si può salvare (chiave Keystore scaduta), si chiude subito sul server e il vecchio resta in uso: al prossimo sblocco si riprova.
+- Immagini: AES-GCM con chiave derivata (HMAC-SHA256) dalla passphrase del database, in `noBackupFilesDir/immagini`. Indice in `cached_images` (database 5).
+
 ## 4. Approcci considerati
 
 - **Scelto: A2, token API per la sincronizzazione e sessione solo per le immagini.** Sincronizzazione e configurazione iniziale restano come sono. Il caso peggiore senza sessione è vedere i segnaposto di oggi, mai una spesa che non parte. Contro: due credenziali da gestire e revocare.
