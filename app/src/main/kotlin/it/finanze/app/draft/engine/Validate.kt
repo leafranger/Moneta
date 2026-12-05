@@ -7,6 +7,11 @@ import it.finanze.app.draft.LineRole
 import it.finanze.app.draft.PersonRef
 import kotlinx.serialization.json.Json
 import java.text.Normalizer
+import java.time.Instant
+import java.time.LocalDate
+import java.time.LocalTime
+import java.time.ZoneId
+import java.time.format.DateTimeParseException
 
 private val lenientJson = Json {
     ignoreUnknownKeys = true
@@ -44,8 +49,34 @@ fun lenientDecode(json: String): EngineOutput? {
     return null
 }
 
-private fun normalize(s: String): String =
+/** Minuscolo e senza accenti: per confrontare nomi e parole chiave. */
+internal fun foldText(s: String): String =
     Normalizer.normalize(s, Normalizer.Form.NFD).replace(Regex("\\p{Mn}+"), "").lowercase().trim()
+
+private const val DAY_MS = 24L * 60 * 60 * 1000
+
+/** Data e ora del motore in millisecondi; null se illeggibili, nel futuro oltre un giorno o più vecchie di un anno. */
+private fun resolveTime(date: String?, time: String?, now: Long): Long? {
+    val zone = ZoneId.systemDefault()
+    val today = Instant.ofEpochMilli(now).atZone(zone).toLocalDate()
+    val day = if (date == null) (if (time == null) return null else today) else try {
+        LocalDate.parse(date.trim())
+    } catch (_: DateTimeParseException) {
+        return null
+    }
+    val clock = if (time == null) null else try {
+        LocalTime.parse(time.trim())
+    } catch (_: DateTimeParseException) {
+        return null
+    }
+    val at = when {
+        clock != null -> day.atTime(clock)
+        day == today -> return now
+        else -> day.atTime(12, 0)
+    }
+    val ms = at.atZone(zone).toInstant().toEpochMilli()
+    return ms.takeIf { it <= now + DAY_MS && it >= now - 365 * DAY_MS }
+}
 
 private sealed interface Match {
     data class Found(val ref: PersonRef) : Match
@@ -54,12 +85,12 @@ private sealed interface Match {
 }
 
 private fun matchName(name: String, people: List<Named>): Match {
-    val q = normalize(name)
+    val q = foldText(name)
     if (q.isEmpty()) return Match.None
-    val exact = people.filter { normalize(it.name) == q }
+    val exact = people.filter { foldText(it.name) == q }
     if (exact.size == 1) return Match.Found(PersonRef(exact[0].id, exact[0].name))
     if (exact.size > 1) return Match.Ambiguous
-    val byPrefix = people.filter { normalize(it.name).startsWith("$q ") }
+    val byPrefix = people.filter { foldText(it.name).startsWith("$q ") }
     return when (byPrefix.size) {
         0 -> Match.None
         1 -> Match.Found(PersonRef(byPrefix[0].id, byPrefix[0].name))
@@ -119,7 +150,7 @@ private fun EngineLine.toDraftLine(catalog: Catalog): DraftLine {
  * Valida il risultato del motore sull'elenco: un id fuori elenco si scarta e il campo diventa incerto,
  * una persona sconosciuta diventa nuova, un nome ambiguo rende la riga incerta.
  */
-fun EngineOutput.toDraft(catalog: Catalog, id: String, photoPath: String?): Draft {
+fun EngineOutput.toDraft(catalog: Catalog, id: String, photoPath: String?, now: Long = System.currentTimeMillis()): Draft {
     val uncertain = uncertain.mapNotNull { n -> DraftField.entries.firstOrNull { it.name == n } }.toMutableSet()
 
     val category = categoryId?.takeIf { c -> catalog.categories.any { it.id == c } }
@@ -130,13 +161,14 @@ fun EngineOutput.toDraft(catalog: Catalog, id: String, photoPath: String?): Draf
     if (placeTagId != null && placeId == null) uncertain += DraftField.PLACE
     val placeName = place?.takeIf { it.isNotBlank() } ?: placeId?.let { p -> catalog.places.first { it.id == p }.name }
     if (placeName == null) uncertain += DraftField.PLACE
-    if (time == null) uncertain += DraftField.TIME
+    val resolvedTime = resolveTime(date, time, now)
+    if (resolvedTime == null) uncertain += DraftField.TIME
 
     return Draft(
         id = id,
         place = placeName,
         placeTagId = placeId,
-        time = time,
+        time = resolvedTime,
         receiptTotalCents = receiptTotalCents?.takeIf { it >= 0 },
         lines = lines.map { it.toDraftLine(catalog) },
         categoryId = category,

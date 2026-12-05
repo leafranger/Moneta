@@ -10,6 +10,7 @@ import it.finanze.app.draft.engine.toDraft
 import kotlinx.coroutines.flow.toList
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.time.ZoneId
@@ -71,5 +72,39 @@ class RuleParserTest {
     @Test
     fun senzaImportoNessunaRiga() {
         assertTrue(parse("caffè con Nicola").lines.isEmpty())
+    }
+
+    @Test
+    fun oggiUsaOra() {
+        val d = parse("oggi caffè 1 €")
+        assertEquals(now, d.time)
+        assertEquals(100L, d.lines.single().amountCents)
+    }
+
+    @Test
+    fun importoConValutaBatteIlPrimoNumero() {
+        val l = parse("2 caffè 1,20 €").lines.single()
+        assertEquals(120L, l.amountCents)
+        assertFalse(l.uncertain)
+    }
+
+    @Test
+    fun piuNumeriSenzaValutaPrendeUltimoEIncerto() {
+        val l = parse("2 caffè 1,20").lines.single()
+        assertEquals(120L, l.amountCents)
+        assertTrue(l.uncertain)
+    }
+
+    @Test
+    fun migliaiaItaliane() {
+        assertEquals(120050L, parse("cena 1.200,50 €").lines.single().amountCents)
+        assertEquals(120000L, parse("rata 1.200 euro").lines.single().amountCents)
+    }
+
+    @Test
+    fun decimaleNonTagliaLaDescrizione() {
+        val l = parse("ieri 1,20 caffè").lines.single()
+        assertEquals(120L, l.amountCents)
+        assertEquals("Caffè", l.text)
     }
 }

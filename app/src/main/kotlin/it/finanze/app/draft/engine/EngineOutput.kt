@@ -23,7 +23,9 @@ data class EngineLine(
 data class EngineOutput(
     val place: String? = null,
     val placeTagId: String? = null,
-    val time: Long? = null,
+    /** Data come "YYYY-MM-DD" e ora come "HH:mm": le converte il codice, nel fuso del telefono. */
+    val date: String? = null,
+    val time: String? = null,
     val receiptTotalCents: Long? = null,
     val lines: List<EngineLine> = emptyList(),
     val categoryId: String? = null,

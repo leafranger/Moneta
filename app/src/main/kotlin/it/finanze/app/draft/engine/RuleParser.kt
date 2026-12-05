@@ -4,14 +4,13 @@ import it.finanze.app.draft.DraftField
 import it.finanze.app.draft.LineRole
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.flow
-import java.text.Normalizer
 import java.time.Instant
 import java.time.ZoneId
 
-private fun fold(s: String): String =
-    Normalizer.normalize(s, Normalizer.Form.NFD).replace(Regex("\\p{Mn}+"), "").lowercase()
-
-private val AMOUNT = Regex("""(\d+(?:[.,]\d{1,2})?)\s*(?:€|euro|eur)?""", RegexOption.IGNORE_CASE)
+private val AMOUNT = Regex(
+    """(?<![\d.,])(?:(\d{1,3}(?:\.\d{3})+(?:,\d{1,2})?)|(\d+(?:[.,]\d{1,2})?))(\s*(?:€|euro\b|eur\b))?""",
+    RegexOption.IGNORE_CASE,
+)
 
 /** Motore senza modello: legge dalla frase importo, ieri/oggi, conto, persone dell'elenco e "metà". Non usa la foto. */
 class RuleParser : DraftEngine {
@@ -27,27 +26,26 @@ class RuleParser : DraftEngine {
     }
 
     internal fun parse(phrase: String, now: Long, catalog: Catalog): EngineOutput {
-        val text = fold(phrase)
+        val text = foldText(phrase)
         val zone = ZoneId.systemDefault()
-        val time = if (Regex("\\bieri\\b").containsMatchIn(text)) {
-            Instant.ofEpochMilli(now).atZone(zone).minusDays(1).toInstant().toEpochMilli()
-        } else {
-            now
-        }
+        val at = Instant.ofEpochMilli(now).atZone(zone).let { if (Regex("\\bieri\\b").containsMatchIn(text)) it.minusDays(1) else it }
 
-        val account = catalog.accounts.firstOrNull { a -> fold(a.name).let { n -> Regex("\\b${Regex.escape(n)}\\b").containsMatchIn(text) } }
+        val account = catalog.accounts.firstOrNull { a -> foldText(a.name).let { n -> Regex("\\b${Regex.escape(n)}\\b").containsMatchIn(text) } }
         val mentioned = catalog.people.filter { p ->
-            val full = fold(p.name)
+            val full = foldText(p.name)
             val first = full.substringBefore(' ')
             Regex("\\b${Regex.escape(first)}\\b").containsMatchIn(text)
         }
         val payer = catalog.people.firstOrNull { p ->
-            val first = fold(p.name).substringBefore(' ')
+            val first = foldText(p.name).substringBefore(' ')
             Regex("(?:ha pagato|pagato da|paga)\\s+${Regex.escape(first)}\\b").containsMatchIn(text)
         }
         val split = Regex("\\bmeta\\b|a testa").containsMatchIn(text) && mentioned.isNotEmpty()
 
-        val amount = AMOUNT.find(phrase)?.groupValues?.get(1)?.let { toCents(it) }
+        val candidates = AMOUNT.findAll(phrase).toList()
+        val picked = candidates.filter { it.groups[3] != null }.ifEmpty { candidates.takeLast(1) }.firstOrNull()
+        val amount = picked?.let { toCents(it) }
+        val ambiguous = candidates.size > 1 && candidates.count { it.groups[3] != null } != 1
         val line = amount?.let {
             val people = mentioned.map { EnginePerson(accountId = it.id, name = it.name) }
             val role = when {
@@ -64,26 +62,27 @@ class RuleParser : DraftEngine {
                 people = if (role == LineRole.MINE) emptyList() else who,
                 shares = if (role == LineRole.SPLIT) List(people.size + 1) { 1 } else emptyList(),
                 paidBy = if (role == LineRole.SPLIT) payer?.let { p -> EnginePerson(accountId = p.id, name = p.name) } else null,
-                uncertain = role == LineRole.OF_PERSON,
+                uncertain = role == LineRole.OF_PERSON || ambiguous,
             )
         }
         return EngineOutput(
-            time = time,
+            date = at.toLocalDate().toString(),
+            time = at.toLocalTime().withSecond(0).withNano(0).toString(),
             lines = listOfNotNull(line),
             accountId = account?.id ?: catalog.defaultAccountId,
             uncertain = listOf(DraftField.CATEGORY, DraftField.PLACE).map { it.name },
         )
     }
 
-    private fun toCents(s: String): Long? {
-        val (whole, frac) = s.replace(',', '.').split('.').let { it[0] to it.getOrElse(1) { "" } }
-        return (whole.toLongOrNull() ?: return null) * 100 + frac.padEnd(2, '0').take(2).toLong()
+    private fun toCents(m: MatchResult): Long? {
+        val s = (m.groups[1]?.value?.replace(".", "") ?: m.groups[2]!!.value).replace(',', '.')
+        val whole = s.substringBefore('.').toLongOrNull() ?: return null
+        return whole * 100 + s.substringAfter('.', "").padEnd(2, '0').take(2).toLong()
     }
 
     /** La prima parte della frase, senza importo, data, conto e nomi: "pizza con Nicola 30 €" diventa "Pizza". */
     private fun description(phrase: String, catalog: Catalog): String {
-        var s = phrase.substringBefore(',')
-        s = AMOUNT.replace(s, " ")
+        var s = AMOUNT.replace(phrase, " ").substringBefore(',')
         val words = catalog.people.map { it.name.substringBefore(' ') } + catalog.accounts.map { it.name } +
             listOf("ieri", "oggi", "con", "ha pagato", "pagato da", "metà", "a testa")
         for (w in words) s = Regex("(?i)(?<![\\p{L}])${Regex.escape(w)}(?![\\p{L}])").replace(s, " ")

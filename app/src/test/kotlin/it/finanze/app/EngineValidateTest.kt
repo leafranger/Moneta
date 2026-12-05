@@ -16,6 +16,9 @@ import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import java.time.LocalDate
+import java.time.LocalDateTime
+import java.time.ZoneId
 
 class EngineValidateTest {
     private val catalog = Catalog(
@@ -28,7 +31,7 @@ class EngineValidateTest {
     )
 
     private fun out(vararg lines: EngineLine, categoryId: String? = "10") =
-        EngineOutput(time = 1L, categoryId = categoryId, accountId = "1", lines = lines.toList())
+        EngineOutput(date = LocalDate.now().toString(), categoryId = categoryId, accountId = "1", lines = lines.toList())
 
     @Test
     fun idInventatoScartato() {
@@ -39,7 +42,7 @@ class EngineValidateTest {
 
     @Test
     fun idValidiMantenuti() {
-        val d = EngineOutput(time = 1L, categoryId = "10", accountId = "1", placeTagId = "70", tagIds = listOf("80", "999"))
+        val d = EngineOutput(date = LocalDate.now().toString(), categoryId = "10", accountId = "1", placeTagId = "70", tagIds = listOf("80", "999"))
             .toDraft(catalog, "d", "p.jpg")
         assertEquals("10", d.categoryId)
         assertEquals("70", d.placeTagId)
@@ -113,5 +116,37 @@ class EngineValidateTest {
         assertEquals("10", o!!.categoryId)
         assertEquals(120L, o.lines.single().amountCents)
         assertEquals("MINE", o.lines.single().role)
+    }
+
+    private val fixedNow = LocalDateTime.of(2026, 7, 15, 12, 0).atZone(ZoneId.systemDefault()).toInstant().toEpochMilli()
+    private fun millis(y: Int, mo: Int, day: Int, h: Int, mi: Int) =
+        LocalDateTime.of(y, mo, day, h, mi).atZone(ZoneId.systemDefault()).toInstant().toEpochMilli()
+
+    @Test
+    fun dataEOraConvertiteDalCodice() {
+        val d = EngineOutput(date = "2026-07-14", time = "08:30").toDraft(catalog, "d", null, fixedNow)
+        assertEquals(millis(2026, 7, 14, 8, 30), d.time)
+        assertFalse(DraftField.TIME in d.uncertain)
+    }
+
+    @Test
+    fun soloDataSenzaOraUsaMezzogiornoOAdessoSeOggi() {
+        assertEquals(millis(2026, 7, 14, 12, 0), EngineOutput(date = "2026-07-14").toDraft(catalog, "d", null, fixedNow).time)
+        assertEquals(fixedNow, EngineOutput(date = "2026-07-15").toDraft(catalog, "d", null, fixedNow).time)
+    }
+
+    @Test
+    fun dataLontanaOFuturaScartata() {
+        for (date in listOf("2020-01-01", "2026-07-20", "ieri", "2026-13-45")) {
+            val d = EngineOutput(date = date, time = "10:00").toDraft(catalog, "d", null, fixedNow)
+            assertNull(date, d.time)
+            assertTrue(date, DraftField.TIME in d.uncertain)
+        }
+    }
+
+    @Test
+    fun oraIllegibileDiventaIncerta() {
+        val d = EngineOutput(date = "2026-07-14", time = "mattina").toDraft(catalog, "d", null, fixedNow)
+        assertTrue(DraftField.TIME in d.uncertain)
     }
 }
