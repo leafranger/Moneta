@@ -178,8 +178,8 @@ fun DraftScreen(
                     onClick = onEdit,
                     modifier = Modifier.weight(1f),
                     border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary),
-                ) { Text("Modifica", color = MonetaColors.Accent) }
-                Button(onClick = onConfirm, enabled = confirmEnabled(ui), modifier = Modifier.weight(2f)) { Text("Conferma") }
+                ) { Text("Modifica", color = MonetaColors.Accent, maxLines = 1, softWrap = false) }
+                Button(onClick = onConfirm, enabled = confirmEnabled(ui), modifier = Modifier.weight(1f)) { Text("Conferma") }
             }
         }
         Spacer(Modifier.height(16.dp))

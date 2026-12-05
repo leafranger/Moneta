@@ -7,6 +7,12 @@ Le note di ogni versione diventano il testo della release su GitHub e compaiono 
 
 ## [Non rilasciato]
 
+### Novità
+- **Foto dalla galleria**: in Foto, "Galleria" ti fa scegliere uno scontrino già fotografato.
+
+### Correzioni
+- "Modifica" nella bozza non va più a capo.
+
 ## [0.3.4] - 2026-12-05
 
 ### Novità

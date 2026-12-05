@@ -7,6 +7,7 @@ import android.content.pm.PackageManager
 import android.net.Uri
 import android.provider.Settings
 import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.camera.core.CameraSelector
 import androidx.camera.core.ImageCapture
@@ -20,6 +21,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
@@ -32,6 +34,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.PhotoLibrary
 import androidx.compose.material3.Button
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -90,8 +93,20 @@ fun CaptureScreen(onPhoto: (ByteArray) -> Unit, onClose: () -> Unit) {
             ask.launch(Manifest.permission.CAMERA)
         }
     }
+    var unreadable by remember { mutableStateOf(false) }
+    val scope = rememberCoroutineScope()
+    val pick = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
+        if (uri != null) scope.launch {
+            val bytes = loadPickedImage(context.contentResolver, uri)
+            if (bytes != null) onPhoto(bytes) else unreadable = true
+        }
+    }
+    val openGallery = {
+        unreadable = false
+        pick.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
+    }
     Box(Modifier.fillMaxSize().background(Color.Black)) {
-        if (granted) Camera(onPhoto) else NoPermission(context)
+        if (granted) Camera(onPhoto, openGallery, unreadable) else NoPermission(context, openGallery, unreadable)
         IconButton(onClick = onClose, Modifier.safeDrawingPadding().padding(8.dp).align(Alignment.TopStart)) {
             Icon(Icons.Rounded.Close, contentDescription = "Chiudi", tint = Color.White)
         }
@@ -99,7 +114,20 @@ fun CaptureScreen(onPhoto: (ByteArray) -> Unit, onClose: () -> Unit) {
 }
 
 @Composable
-private fun NoPermission(context: Context) {
+private fun GalleryButton(onClick: () -> Unit, modifier: Modifier = Modifier) {
+    TextButton(onClick = onClick, modifier = modifier) {
+        Icon(Icons.Rounded.PhotoLibrary, contentDescription = null, tint = Color.White, modifier = Modifier.size(20.dp))
+        Text("Galleria", color = Color.White, modifier = Modifier.padding(start = 8.dp))
+    }
+}
+
+@Composable
+private fun UnreadableNote() {
+    Text("Non riesco a leggere questa foto.", color = Color.White, style = MaterialTheme.typography.bodyMedium)
+}
+
+@Composable
+private fun NoPermission(context: Context, onGallery: () -> Unit, unreadable: Boolean) {
     Column(
         Modifier.fillMaxSize().padding(32.dp),
         verticalArrangement = Arrangement.Center,
@@ -117,11 +145,13 @@ private fun NoPermission(context: Context) {
                     .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
             )
         }) { Text("Apri le impostazioni") }
+        GalleryButton(onGallery)
+        if (unreadable) UnreadableNote()
     }
 }
 
 @Composable
-private fun Camera(onPhoto: (ByteArray) -> Unit) {
+private fun Camera(onPhoto: (ByteArray) -> Unit, onGallery: () -> Unit, unreadable: Boolean) {
     val context = LocalContext.current
     val lifecycle = LocalLifecycleOwner.current
     val capture = remember { ImageCapture.Builder().setCaptureMode(ImageCapture.CAPTURE_MODE_MAXIMIZE_QUALITY).build() }
@@ -161,6 +191,7 @@ private fun Camera(onPhoto: (ByteArray) -> Unit) {
                 color = Color.White,
                 style = MaterialTheme.typography.bodyMedium,
             )
+            Box(Modifier.fillMaxWidth()) {
             Button(
                 onClick = {
                     capturing = true
@@ -190,8 +221,11 @@ private fun Camera(onPhoto: (ByteArray) -> Unit) {
                 },
                 enabled = !failed && !capturing,
                 shape = CircleShape,
-                modifier = Modifier.size(72.dp),
+                modifier = Modifier.size(72.dp).align(Alignment.Center),
             ) {}
+            GalleryButton(onGallery, Modifier.align(Alignment.CenterStart).padding(start = 24.dp))
+            }
+            if (unreadable) UnreadableNote()
         }
     }
 }
