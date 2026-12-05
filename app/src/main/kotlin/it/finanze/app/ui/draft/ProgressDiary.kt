@@ -3,11 +3,13 @@ package it.finanze.app.ui.draft
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.MutableTransitionState
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.snap
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.slideInHorizontally
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -56,7 +58,12 @@ fun ProgressDiary(percent: Int, diary: List<DiaryLine>, modifier: Modifier = Mod
 private fun ProgressRing(percent: Int) {
     val track = MaterialTheme.colorScheme.surfaceContainerHigh
     val lime = MaterialTheme.colorScheme.secondary
-    val sweep by animateFloatAsState(percent.coerceIn(0, 100) * 3.6f, tween(MonetaMotion.Standard), label = "anello")
+    val reduced = LocalReducedMotion.current
+    val sweep by animateFloatAsState(
+        percent.coerceIn(0, 100) * 3.6f,
+        if (reduced) snap() else tween(MonetaMotion.Standard),
+        label = "anello",
+    )
     Box(Modifier.size(52.dp), contentAlignment = Alignment.Center) {
         Canvas(Modifier.size(52.dp).padding(3.dp)) {
             val stroke = Stroke(width = 5.dp.toPx(), cap = StrokeCap.Round)
@@ -77,7 +84,10 @@ private fun DiaryRow(line: DiaryLine) {
     ) {
         Row(Modifier.padding(vertical = 3.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             Box(Modifier.padding(top = 1.dp).size(16.dp), contentAlignment = Alignment.Center) {
-                if (line.running) {
+                if (line.running && reduced) {
+                    // Senza animazioni: un punto fermo al posto di quello che gira
+                    Box(Modifier.size(14.dp).border(2.dp, MonetaColors.Accent, CircleShape))
+                } else if (line.running) {
                     CircularProgressIndicator(Modifier.size(14.dp), color = MonetaColors.Accent, strokeWidth = 2.dp)
                 } else {
                     Box(

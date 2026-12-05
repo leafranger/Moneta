@@ -270,6 +270,30 @@ class LocalWriter(
         db.outboxDao().insert(OutboxEntity(op = op, entityId = entityId, status = OutboxStatus.PENDING, createdAt = now, updatedAt = now))
     }
 
+    /**
+     * Annulla uno scontrino appena confermato: le sue transazioni (come [undo]), le righe, la foto in coda e le
+     * persone e i tag locali rimasti senza uso, in un'unica transazione. Tutto o niente: false se il database è chiuso,
+     * il gruppo non c'è o una sua parte è già partita.
+     */
+    suspend fun undoReceipt(groupId: String): Boolean {
+        val db = db() ?: return false
+        return db.withTransaction {
+            val txs = db.transactionDao().inGroup(groupId)
+            if (txs.isEmpty()) return@withTransaction false
+            val sent = txs.any { tx ->
+                tx.syncStatus != SyncStatus.PENDING || tx.remoteId != null ||
+                    db.outboxDao().byEntity(tx.localId)?.status == OutboxStatus.PROCESSING
+            }
+            val pictureOut = db.outboxDao().byEntity(groupId)
+            if (sent || pictureOut?.status == OutboxStatus.PROCESSING) return@withTransaction false
+            if (pictureOut != null) db.outboxDao().delete(pictureOut.id)
+            db.receiptDao().deletePicture(groupId)
+            db.receiptDao().deleteLines(groupId)
+            for (tx in txs) removeLocal(db, tx)
+            true
+        }
+    }
+
     /** Annulla una transazione appena salvata; false se il database è chiuso o non è più `pending`. */
     suspend fun undo(localId: String): Boolean {
         val db = db() ?: return false

@@ -207,7 +207,7 @@ class DraftViewModel(
                 writer.saveReceipt(plan, d, timeMs / 1000, offset)
             } catch (e: IllegalStateException) {
                 Log.w(TAG, "Bozza non registrata", e)
-                state.update { it.copy(notice = e.message) }
+                state.update { it.copy(notice = NOT_SAVED) }
                 null
             }
             if (groupId == null) {
@@ -335,5 +335,6 @@ class DraftViewModel(
         const val OFFLINE = "Senza rete: analisi sul telefono"
         const val NO_GEMINI = "Gemini non disponibile: analisi sul telefono"
         const val FAILED = "Analisi non riuscita"
+        const val NOT_SAVED = "Non è stato possibile salvare la bozza: riprova"
     }
 }

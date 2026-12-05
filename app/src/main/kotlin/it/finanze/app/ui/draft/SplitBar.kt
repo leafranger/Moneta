@@ -17,6 +17,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -90,6 +91,7 @@ fun SplitBar(segments: List<BarSegment>, modifier: Modifier = Modifier) {
                 if (weights[i] <= 0f) return@forEachIndexed
                 val color = segmentColor(s, person)
                 if (!s.ignored && s.who != "Tu") person++
+                key(i) {
                 val alpha by animateFloatAsState(
                     targetValue = if (selected == null || selected == i) 1f else DIMMED,
                     animationSpec = tween(MonetaMotion.Fast),
@@ -100,6 +102,7 @@ fun SplitBar(segments: List<BarSegment>, modifier: Modifier = Modifier) {
                         .semantics { contentDescription = s.label() }
                         .clickable { selected = if (selected == i) null else i },
                 )
+                }
             }
         }
         Text(

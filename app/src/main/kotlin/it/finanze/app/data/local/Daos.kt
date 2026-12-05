@@ -151,6 +151,12 @@ abstract class ReceiptDao {
 
     @Query("SELECT * FROM pending_pictures WHERE groupId = :groupId")
     abstract suspend fun picture(groupId: String): PendingPictureEntity?
+
+    @Query("DELETE FROM receipt_lines WHERE groupId = :groupId")
+    abstract suspend fun deleteLines(groupId: String)
+
+    @Query("DELETE FROM pending_pictures WHERE groupId = :groupId")
+    abstract suspend fun deletePicture(groupId: String)
 }
 
 @Dao

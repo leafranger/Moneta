@@ -453,7 +453,7 @@ private fun Shell(
                                         tab = Tab.INSERT
                                         conferma.show(messaggio) {
                                             stato.viewModelScope.launch {
-                                                db.transactionDao().inGroup(gruppo).forEach { container.writer.undo(it.localId) }
+                                                container.writer.undoReceipt(gruppo)
                                             }
                                         }
                                     }

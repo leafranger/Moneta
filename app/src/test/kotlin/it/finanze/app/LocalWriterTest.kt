@@ -161,6 +161,35 @@ class LocalWriterTest {
     }
 
     @Test
+    fun undoReceiptTogliePureRigheFotoPersoneETag() = runBlocking {
+        var seq = 0
+        val w = LocalWriter(db = { db }, newId = { "id${++seq}" }, clock = { 777 })
+        db.seedReceipt()
+        val draft = receiptDraft().copy(place = "Bar Nuovo", placeTagId = null)
+        val groupId = w.saveReceipt(planReceipt(draft, "2"), draft, 1000, 60)!!
+        val txs = db.transactionDao().inGroup(groupId)
+        val persona = txs.single { it.type == 4 }.destinationAccountId!!
+        val tagLocali = txs.flatMap { it.tagIds.split(",") }.filter { it.startsWith(LOCAL_TAG_PREFIX) }.distinct()
+        assertEquals(2, tagLocali.size)
+        assertTrue(db.receiptDao().picture(groupId) != null)
+
+        assertTrue(w.undoReceipt(groupId))
+
+        assertTrue(db.transactionDao().inGroup(groupId).isEmpty())
+        for (t in txs) assertNull(db.outboxDao().byEntity(t.localId))
+        assertTrue(db.receiptDao().lines(groupId).isEmpty())
+        assertNull(db.receiptDao().picture(groupId))
+        assertNull(db.outboxDao().byEntity(groupId))
+        assertNull(db.accountDao().byId(persona))
+        assertNull(db.outboxDao().byEntity(persona))
+        for (tag in tagLocali) {
+            assertNull(db.tagDao().byId(tag))
+            assertNull(db.outboxDao().byEntity(tag))
+        }
+        assertFalse(w.undoReceipt(groupId))
+    }
+
+    @Test
     fun scartaToglieLaPersonaNuovaSenzaUso() = runBlocking {
         db.seedReceipt()
         val draft = receiptDraft(photo = null)

@@ -210,7 +210,7 @@ private fun LineRow(line: DraftLine, uncertain: Boolean, people: List<PersonRef>
                     fontSize = 13.sp,
                     textDecoration = strike,
                     color = when {
-                        uncertain -> MonetaColors.DebtText
+                        uncertain || line.amountCents == null -> MonetaColors.DebtText
                         ignored -> muted
                         else -> MaterialTheme.colorScheme.onSurface
                     },
@@ -271,7 +271,6 @@ private fun Summary(draft: Draft, plan: ReceiptPlan, catalog: Catalog?, modifier
 }
 
 /** [prefix] e il valore, o "?" arancio se il valore è incerto o manca. */
-@Composable
 private fun withUnknown(prefix: String, value: String?): AnnotatedString = buildAnnotatedString {
     append(prefix)
     if (value != null) append(value) else withStyle(SpanStyle(color = MonetaColors.DebtText)) { append(UNKNOWN) }

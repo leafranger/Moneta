@@ -1,5 +1,6 @@
 package it.finanze.app.ui.draft
 
+import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
@@ -19,7 +20,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.remember
+import androidx.compose.runtime.produceState
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -33,10 +34,26 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.unit.dp
 import it.finanze.app.draft.engine.OcrLine
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import it.finanze.app.ui.theme.LocalReducedMotion
 import it.finanze.app.ui.theme.MonetaMotion
 
 private const val SCAN_MS = 2200
+
+/** Lato lungo massimo della foto mostrata: basta per lo schermo e non pesa in memoria. */
+private const val DISPLAY_PX = 1600
+
+/** La foto ridotta a una potenza di 2 vicina a [DISPLAY_PX], con la larghezza dell'originale; null se illeggibile. */
+private fun decodeForDisplay(photo: ByteArray): Pair<Bitmap, Int>? {
+    val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+    BitmapFactory.decodeByteArray(photo, 0, photo.size, bounds)
+    if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return null
+    var sample = 1
+    while (maxOf(bounds.outWidth, bounds.outHeight) / (sample * 2) >= DISPLAY_PX) sample *= 2
+    val bitmap = BitmapFactory.decodeByteArray(photo, 0, photo.size, BitmapFactory.Options().apply { inSampleSize = sample })
+    return bitmap?.let { it to bounds.outWidth }
+}
 
 /**
  * La foto dello scontrino: durante la lettura una linea lime la scorre e le righe capite si accendono di viola, sui
@@ -45,7 +62,8 @@ private const val SCAN_MS = 2200
  */
 @Composable
 fun ReceiptScan(photo: ByteArray, ocrLines: List<OcrLine>, lit: Set<Int>, scanning: Boolean, compact: Boolean, modifier: Modifier = Modifier) {
-    val bitmap = remember(photo) { BitmapFactory.decodeByteArray(photo, 0, photo.size) } ?: return
+    val decoded by produceState<Pair<Bitmap, Int>?>(null, photo) { value = withContext(Dispatchers.Default) { decodeForDisplay(photo) } }
+    val (bitmap, sourceWidth) = decoded ?: return
     val reduced = LocalReducedMotion.current
     val purple = MaterialTheme.colorScheme.primary
     val lime = MaterialTheme.colorScheme.secondary
@@ -73,7 +91,8 @@ fun ReceiptScan(photo: ByteArray, ocrLines: List<OcrLine>, lit: Set<Int>, scanni
                 .clip(RoundedCornerShape(6.dp))
                 .drawWithContent {
                     drawContent()
-                    val k = size.width / bitmap.width
+                    // i riquadri dell'OCR sono in pixel della foto intera, non di quella ridotta
+                    val k = size.width / sourceWidth
                     for (i in lit) {
                         val box = ocrLines.getOrNull(i)?.box ?: continue
                         val topLeft = Offset(box.left * k, box.top * k)
