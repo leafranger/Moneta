@@ -68,8 +68,12 @@ private const val UNKNOWN = "?"
 private val ORA = DateTimeFormatter.ofPattern("H:mm")
 private val GIORNO = DateTimeFormatter.ofPattern("d MMM", Locale.ITALIAN)
 
-/** "Conferma" è attiva appena la bozza è pronta, anche con campi incerti: decide l'utente. */
-fun confirmEnabled(ui: DraftUi): Boolean = ui.phase == DraftPhase.Ready && ui.draft != null && ui.plan != null
+/**
+ * "Conferma" è attiva appena la bozza è pronta, anche con campi incerti (decide l'utente), purché ci sia almeno una
+ * transazione da registrare.
+ */
+fun confirmEnabled(ui: DraftUi): Boolean =
+    ui.phase == DraftPhase.Ready && ui.draft != null && ui.plan?.txs?.isNotEmpty() == true
 
 /** Avviso quando le righe non tornano con il totale dello scontrino; [cents] è il totale meno la somma delle righe. */
 fun mismatchText(cents: Long): String =
@@ -184,7 +188,7 @@ fun DraftScreen(
 
 /** Le persone fra cui scegliere nel menu del ruolo: quelle dell'elenco e quelle nuove già nelle righe. */
 private fun knownPeople(catalog: Catalog?, lines: List<DraftLine>): List<PersonRef> =
-    ((catalog?.people.orEmpty().map { PersonRef(it.id, it.name) }) + lines.flatMap { it.people })
+    ((catalog?.people.orEmpty().map { PersonRef(it.id, it.name) }) + lines.flatMap { it.people + listOfNotNull(it.paidBy) })
         .distinctBy { it.accountId ?: "nuova:${it.name}" }
 
 @Composable
@@ -270,7 +274,8 @@ private fun Summary(draft: Draft, plan: ReceiptPlan, catalog: Catalog?, modifier
                 )
             }
         }
-        val names = draft.lines.flatMap { it.people }.map { it.name }.distinct()
+        val names = draft.lines.flatMap { it.people + listOfNotNull(it.paidBy) }
+            .distinctBy { it.accountId ?: "nuova:" + it.name }.map(::personLabel)
         val tags = draft.tagIds.mapNotNull { id -> catalog?.tags?.firstOrNull { it.id == id }?.name }
         if (names.isNotEmpty() || tags.isNotEmpty()) {
             FlowRow(Modifier.padding(top = 10.dp), horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {

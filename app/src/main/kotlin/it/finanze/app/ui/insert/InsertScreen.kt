@@ -85,6 +85,9 @@ private const val AGGIORNA_OROLOGIO_MS = 30_000L
  * aprono la fotocamera o il foglio della frase e poi [onOpenDraft]; [offline] lo decide la shell.
  * [snackbar] è la conferma con "Annulla": la shell la condivide con i salvataggi da "+ Importo".
  */
+/** L'elenco delle bozze in sospeso resta aperto solo se ce n'è più d'una: con una sola basta la scheda. */
+fun keepDraftList(open: Boolean, count: Int): Boolean = open && count > 1
+
 @Composable
 fun InsertScreen(
     vm: InsertViewModel,
@@ -123,7 +126,9 @@ fun InsertScreen(
     // La scheda mostra la più recente; le altre si aprono dall'elenco
     val pendingDraft = pendingDrafts.firstOrNull()
     var elencoBozze by remember { mutableStateOf(false) }
-    if (elencoBozze && pendingDrafts.size > 1) {
+    // Scartate o confermate le altre, l'elenco si chiude e non si riapre da solo quando le bozze tornano a essere più d'una
+    LaunchedEffect(pendingDrafts.size) { elencoBozze = keepDraftList(elencoBozze, pendingDrafts.size) }
+    if (keepDraftList(elencoBozze, pendingDrafts.size)) {
         AlertDialog(
             onDismissRequest = { elencoBozze = false },
             title = { Text("Bozze in sospeso") },

@@ -15,6 +15,13 @@ import it.finanze.app.ui.draft.DraftUi
 import it.finanze.app.ui.draft.barTip
 import it.finanze.app.ui.draft.confirmEnabled
 import it.finanze.app.ui.draft.diaryVisible
+import it.finanze.app.ui.draft.newPersonRef
+import it.finanze.app.ui.draft.personLabel
+import it.finanze.app.ui.insert.keepDraftList
+import it.finanze.app.draft.Kind
+import it.finanze.app.draft.PersonOrAccount
+import it.finanze.app.draft.PlannedTx
+import org.junit.Assert.assertNull
 import it.finanze.app.ui.draft.mismatchText
 import it.finanze.app.ui.draft.personParts
 import it.finanze.app.ui.draft.roleChipText
@@ -91,9 +98,34 @@ class DraftPresentationTest {
         assertEquals("Nicola", roleChipText(line(LineRole.OF_PERSON, listOf(nicola))))
         assertEquals("Pagata da Nicola", roleChipText(line(LineRole.PAID_BY_PERSON, listOf(nicola))))
         assertEquals("Offerta da Nicola", roleChipText(line(LineRole.OFFERED_BY, listOf(nicola))))
-        assertEquals("Luca", roleChipText(line(LineRole.IGNORED, listOf(luca))))
+        assertEquals("Luca (nuovo)", roleChipText(line(LineRole.IGNORED, listOf(luca))))
         assertEquals("Ignorata", roleChipText(line(LineRole.IGNORED)))
-        assertEquals("Divisa · Nicola, Luca", roleChipText(line(LineRole.SPLIT, listOf(nicola, luca))))
+        assertEquals("Divisa · Nicola, Luca (nuovo)", roleChipText(line(LineRole.SPLIT, listOf(nicola, luca))))
+        assertEquals("Pagata da Luca (nuovo)", roleChipText(line(LineRole.MINE).copy(role = LineRole.PAID_BY_PERSON, paidBy = luca)))
+    }
+
+    @Test
+    fun personLabel_personaNuovaSegnata() {
+        assertEquals("Nicola", personLabel(nicola))
+        assertEquals("Luca (nuovo)", personLabel(luca))
+    }
+
+    @Test
+    fun newPersonRef_nomeNuovoOPersonaGiaNota() {
+        val note = listOf(nicola, luca)
+        assertEquals(PersonRef(null, "Marco"), newPersonRef("  Marco ", note))
+        // Lo stesso nome, senza maiuscole né accenti, è la persona che c'è già
+        assertEquals(nicola, newPersonRef("nìcola", note))
+        assertEquals(luca, newPersonRef("LUCA", note))
+        assertNull(newPersonRef("   ", note))
+    }
+
+    @Test
+    fun keepDraftList_siChiudeConUnaSolaBozza() {
+        assertTrue(keepDraftList(open = true, count = 2))
+        assertEquals(false, keepDraftList(open = true, count = 1))
+        assertEquals(false, keepDraftList(open = true, count = 0))
+        assertEquals(false, keepDraftList(open = false, count = 3))
     }
 
     @Test
@@ -120,8 +152,11 @@ class DraftPresentationTest {
             categoryId = null, accountId = "a", tagIds = emptyList(),
             uncertain = DraftField.entries.toSet(), photoPath = null,
         )
-        val plan = ReceiptPlan(emptyList(), emptyList(), 0, 0, emptyList(), emptyList(), mismatchCents = 1000, uncertainLines = listOf(0))
+        val tx = PlannedTx(Kind.EXPENSE, null, PersonOrAccount.Account("a"), null, 100, "", listOf(0))
+        val plan = ReceiptPlan(listOf(tx), emptyList(), 0, 0, emptyList(), emptyList(), mismatchCents = 1000, uncertainLines = listOf(0))
         assertTrue(confirmEnabled(DraftUi(phase = DraftPhase.Ready, draft = draft, plan = plan)))
         assertEquals(false, confirmEnabled(DraftUi(phase = DraftPhase.Thinking)))
+        // Niente da registrare: Conferma spenta
+        assertEquals(false, confirmEnabled(DraftUi(phase = DraftPhase.Ready, draft = draft, plan = plan.copy(txs = emptyList()))))
     }
 }

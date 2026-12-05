@@ -503,7 +503,11 @@ private fun Shell(
                                     val messaggio = draftSaveMessage(d, piano)
                                     // Nello scope della shell: la conferma non si perde con una rotazione
                                     stato.viewModelScope.launch {
-                                        val gruppo = bozza.confirm() ?: return@launch
+                                        val gruppo = bozza.confirm() ?: run {
+                                            // Manca la categoria: si sceglie in Modifica
+                                            if (bozza.ui.value.askCategory) modifica = true
+                                            return@launch
+                                        }
                                         overlay = null
                                         tab = Tab.INSERT
                                         conferma.show(messaggio) {

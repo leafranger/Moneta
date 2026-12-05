@@ -27,6 +27,7 @@ import it.finanze.app.images.ImageStore
 import it.finanze.app.ui.draft.DraftPhase
 import it.finanze.app.ui.draft.DraftUi
 import it.finanze.app.ui.draft.DraftViewModel
+import it.finanze.app.ui.draft.confirmEnabled
 import java.time.ZoneId
 import java.time.ZonedDateTime
 import kotlinx.coroutines.CompletableDeferred
@@ -137,12 +138,13 @@ class DraftViewModelTest {
         fallback: DraftEngine = engine,
         cat: suspend () -> Catalog = { catalog },
         ids: () -> String = { "D1" },
+        writerDb: () -> FinanzeDatabase? = { db },
     ) = DraftViewModel(
         engineFor = { engine },
         fallback = fallback,
         catalog = cat,
         repo = repo,
-        writer = LocalWriter(db = { db }, clock = { adesso / 1000 }),
+        writer = LocalWriter(db = writerDb, clock = { adesso / 1000 }),
         clock = { adesso },
         newId = ids,
     ).also {
@@ -218,7 +220,7 @@ class DraftViewModelTest {
         val primo = vm(interrotto)
         primo.start(foto, "con Nicola")
         primo.until { it.lines.size == 1 }
-        assertEquals(listOf("Panino"), repo.pending().until { it != null }!!.lines.map { it.text })
+        assertEquals(listOf("Panino"), repo.pending().until { it?.lines?.isNotEmpty() == true }!!.lines.map { it.text })
 
         // Blocco: la sessione svuota i ViewModel, l'analisi si ferma
         primo.viewModelScope.coroutineContext[Job]!!.cancelAndJoin()
@@ -239,6 +241,68 @@ class DraftViewModelTest {
         terzo.resume("D1")
         assertEquals(3, terzo.until { it.phase == DraftPhase.Ready }.lines.size)
         assertEquals(1, engine.photos.size)
+    }
+
+    @Test
+    fun bozzaSalvataPrimaDellaPrimaRiga() = runTest {
+        // Il motore non dice nulla (OCR, modello che si carica, PC che pensa) e l'app si blocca
+        val mai = CompletableDeferred<Unit>()
+        val muto = FakeEngine("PC di casa") { mai.await() }
+        val primo = vm(muto)
+        primo.start(foto, "con Nicola")
+        assertEquals("D1", repo.pending().until { it != null }!!.id)
+
+        primo.viewModelScope.coroutineContext[Job]!!.cancelAndJoin()
+
+        val salvata = repo.load("D1")!!
+        assertEquals("con Nicola", salvata.phrase)
+        assertEquals(false, salvata.complete)
+        assertEquals(false, salvata.waiting)
+        assertEquals(adesso, salvata.startedAt)
+        assertEquals("drafts/D1.jpg", salvata.draft.photoPath)
+        assertArrayEquals(foto, images.read("drafts/D1.jpg"))
+
+        // Si riprende dall'inizio, con la foto e la frase
+        val engine = telefono()
+        val fine = vm(engine).apply { resume("D1") }.until { it.phase == DraftPhase.Ready && it.draft != null }
+        assertEquals(3, fine.lines.size)
+        assertArrayEquals(foto, engine.photos.single())
+    }
+
+    @Test
+    fun confermaSenzaCategoriaChiedeLaCategoria() = runTest {
+        db.seedReceipt()
+        val senza = FakeEngine("Regole") { emit(EngineEvent.Done(output.copy(categoryId = null))) }
+        val vm = vm(senza)
+        vm.start(null, "")
+        vm.until { it.phase == DraftPhase.Ready && it.draft != null }
+
+        assertNull(vm.confirm())
+
+        val ui = vm.ui.value
+        assertEquals("Scegli la categoria", ui.notice)
+        assertTrue(ui.askCategory)
+        assertNotNull(ui.draft)
+        assertTrue(confirmEnabled(ui))
+        assertEquals(0, db.transactionDao().count())
+
+        // Scelta la categoria in Modifica, l'avviso sparisce e la conferma va
+        vm.edit { it.copy(categoryId = "5") }
+        assertNull(vm.ui.value.notice)
+        assertEquals(false, vm.ui.value.askCategory)
+        assertNotNull(vm.confirm())
+    }
+
+    @Test
+    fun erroreImprevistoNellaConfermaLasciaLaBozza() = runTest {
+        val vm = vm(telefono(), writerDb = { throw RuntimeException("disco pieno") })
+        vm.start(null, "")
+        vm.until { it.phase == DraftPhase.Ready && it.draft != null }
+
+        assertNull(vm.confirm())
+
+        assertEquals("Non è stato possibile salvare la bozza: riprova", vm.ui.value.notice)
+        assertNotNull(vm.ui.value.draft)
     }
 
     @Test
@@ -271,13 +335,14 @@ class DraftViewModelTest {
         stato.overlay = it.finanze.app.ui.shell.Overlay.Draft(it.finanze.app.ui.draft.DraftStart(foto, "con Nicola"))
         vm.startOnce(foto, "con Nicola")
         vm.until { it.lines.size == 1 }
+        repo.pending().until { it?.lines?.isNotEmpty() == true }
 
         hooks.beforeClose()
 
         assertNull(stato.overlay)
         assertEquals(false, vm.viewModelScope.coroutineContext[Job]!!.isActive)
         // La bozza resta: alla prossima apertura ricompare fra quelle da riprendere
-        assertEquals(listOf("Panino"), repo.pending().until { it != null }!!.lines.map { it.text })
+        assertEquals(listOf("Panino"), repo.pending().until { it?.lines?.isNotEmpty() == true }!!.lines.map { it.text })
     }
 
     @Test

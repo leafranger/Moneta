@@ -9,6 +9,7 @@ import it.finanze.app.draft.DraftField
 import it.finanze.app.draft.DraftLine
 import it.finanze.app.draft.DraftRepository
 import it.finanze.app.draft.OpenDrafts
+import it.finanze.app.draft.Kind
 import it.finanze.app.draft.LineRole
 import it.finanze.app.draft.PersonRef
 import it.finanze.app.draft.ReceiptPlan
@@ -44,7 +45,8 @@ data class DiaryLine(val text: String, val running: Boolean)
  * Stato della bozza. [diary] tiene gli ultimi 3 passi; [ocrLines] sono le righe lette dalla foto e [lit] gli indici di
  * quelle già capite; [lines] sono le righe capite finora, poi quelle della bozza. [draft] e [plan] ci sono solo a
  * analisi finita ([DraftPhase.Ready]). [notice] è un avviso per l'utente; [catalog] dà i nomi di conti, categorie,
- * persone e tag della bozza. [waiting]: il PC di casa non risponde e la bozza è salvata in attesa.
+ * persone e tag della bozza. [waiting]: il PC di casa non risponde e la bozza è salvata in attesa. [askCategory]: la
+ * conferma ha trovato una spesa senza categoria, e la pagina apre Modifica.
  */
 data class DraftUi(
     val phase: DraftPhase = DraftPhase.Thinking,
@@ -58,6 +60,7 @@ data class DraftUi(
     val notice: String? = null,
     val catalog: Catalog? = null,
     val waiting: Boolean = false,
+    val askCategory: Boolean = false,
 )
 
 /**
@@ -231,19 +234,26 @@ class DraftViewModel(
         val s = session ?: return
         val d = state.value.draft ?: return
         val next = transform(d)
-        show(next, state.value)
+        // Una modifica risponde all'avviso della conferma (per esempio la categoria scelta)
+        show(next, state.value.copy(notice = null, askCategory = false))
         persist(next, s, complete = true)
     }
 
     /**
      * Registra la bozza: le transazioni del piano vanno in coda e la bozza si cancella. Restituisce l'id del gruppo,
-     * o null se non c'è una bozza pronta, una conferma è già in corso, l'app è bloccata o manca la categoria.
+     * o null se non c'è una bozza pronta, una conferma è già in corso, l'app è bloccata, il salvataggio non riesce o
+     * manca la categoria (allora [DraftUi.askCategory]).
      */
     suspend fun confirm(): String? {
         if (confirming) return null
         val s = state.value
         val d = s.draft ?: return null
         val plan = s.plan ?: return null
+        // Una spesa senza categoria non si può registrare: lo si dice e si apre Modifica
+        if (plan.txs.any { it.kind == Kind.EXPENSE && it.categoryId == null }) {
+            state.update { it.copy(notice = CHOOSE_CATEGORY, askCategory = true) }
+            return null
+        }
         confirming = true
         try {
             analysis?.cancelAndJoin()
@@ -257,7 +267,9 @@ class DraftViewModel(
             val offset = ZoneId.systemDefault().rules.getOffset(Instant.ofEpochMilli(timeMs)).totalSeconds / 60
             val groupId = try {
                 writer.saveReceipt(plan, d, timeMs / 1000, offset)
-            } catch (e: IllegalStateException) {
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
                 Log.w(TAG, "Bozza non registrata", e)
                 state.update { it.copy(notice = NOT_SAVED) }
                 null
@@ -288,6 +300,8 @@ class DraftViewModel(
         val s = Session(id, phrase, photoPath, cat, now)
         session = s
         state.value = DraftUi(phase = if (photo != null) DraftPhase.Reading else DraftPhase.Thinking)
+        // Salvata subito, con foto e frase: se l'app si blocca prima della prima riga capita, la bozza si riprende
+        persist(partial(s, emptyList()), s, complete = false)
         val primary = engine ?: engineFor()
         val failure = runEngine(primary, s, photo, now) ?: return@safely
         Log.w(TAG, "Motore ${primary.name} non riuscito", failure)
@@ -418,5 +432,6 @@ class DraftViewModel(
         const val WAITING = "PC di casa non raggiungibile: la bozza aspetta"
         const val FAILED = "Analisi non riuscita"
         const val NOT_SAVED = "Non è stato possibile salvare la bozza: riprova"
+        const val CHOOSE_CATEGORY = "Scegli la categoria"
     }
 }

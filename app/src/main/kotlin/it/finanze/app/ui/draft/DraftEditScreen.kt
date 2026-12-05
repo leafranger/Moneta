@@ -112,7 +112,7 @@ fun DraftEditScreen(
     modifier: Modifier = Modifier,
     zone: ZoneId = ZoneId.systemDefault(),
 ) {
-    val people = (catalog?.people.orEmpty().map { PersonRef(it.id, it.name) } + draft.lines.flatMap { it.people })
+    val people = (catalog?.people.orEmpty().map { PersonRef(it.id, it.name) } + draft.lines.flatMap { it.people + listOfNotNull(it.paidBy) })
         .distinctBy { it.accountId ?: "nuova:" + it.name }
     Column(modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 16.dp)) {
         Row(Modifier.fillMaxWidth().height(48.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -173,7 +173,7 @@ private fun RigaModifica(line: DraftLine, people: List<PersonRef>, onChange: ((D
     }
     if (line.role == LineRole.SPLIT && line.people.isNotEmpty()) {
         val quote = line.shares.takeIf { it.size == line.people.size + 1 } ?: List(line.people.size + 1) { 1 }
-        (listOf("Tu") + line.people.map { it.name }).forEachIndexed { k, nome ->
+        (listOf("Tu") + line.people.map(::personLabel)).forEachIndexed { k, nome ->
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text(nome, modifier = Modifier.weight(1f))
                 IconButton(
@@ -216,13 +216,20 @@ private fun RigaModifica(line: DraftLine, people: List<PersonRef>, onChange: ((D
     }
 }
 
+/** Chi ha pagato la riga: l'utente, una persona nota o una scritta a mano con "Nuova persona". */
 @Composable
 private fun PagatoDa(paidBy: PersonRef?, people: List<PersonRef>, onPick: (PersonRef?) -> Unit) {
     var aperto by remember { mutableStateOf(false) }
-    TextButton(onClick = { aperto = true }) { Text("Pagato da " + (paidBy?.name ?: "te")) }
+    var nuova by remember { mutableStateOf(false) }
+    TextButton(onClick = { aperto = true }) { Text("Pagato da " + (paidBy?.let(::personLabel) ?: "te")) }
     DropdownMenu(expanded = aperto, onDismissRequest = { aperto = false }) {
         DropdownMenuItem(text = { Text("Te") }, onClick = { aperto = false; onPick(null) })
-        people.forEach { p -> DropdownMenuItem(text = { Text(p.name) }, onClick = { aperto = false; onPick(p) }) }
+        people.forEach { p -> DropdownMenuItem(text = { Text(personLabel(p)) }, onClick = { aperto = false; onPick(p) }) }
+        HorizontalDivider()
+        DropdownMenuItem(text = { Text("Nuova persona") }, onClick = { aperto = false; nuova = true })
+    }
+    if (nuova) {
+        NewPersonDialog(people, onDone = { p -> nuova = false; onPick(p) }, onDismiss = { nuova = false })
     }
 }
 
