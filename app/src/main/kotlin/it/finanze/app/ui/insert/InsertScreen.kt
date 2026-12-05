@@ -25,7 +25,12 @@ import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.Mic
 import androidx.compose.material.icons.rounded.PhotoCamera
 import androidx.compose.material.icons.rounded.Repeat
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import it.finanze.app.draft.Draft
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.FilledIconButton
 import androidx.compose.material3.Icon
@@ -88,6 +93,9 @@ fun InsertScreen(
     onOpenMenu: () -> Unit,
     offline: Boolean,
     modifier: Modifier = Modifier,
+    pendingDraft: Draft? = null,
+    onResumeDraft: (String) -> Unit = {},
+    onDiscardDraft: (String) -> Unit = {},
     snackbar: SaveSnackbarState = remember { SaveSnackbarState(vm.undoSeconds) },
 ) {
     val ui by vm.ui.collectAsStateWithLifecycle()
@@ -109,6 +117,22 @@ fun InsertScreen(
             }
         }
     }
+    var nuovaBozza by remember { mutableStateOf<DraftStart?>(null) }
+    nuovaBozza?.let { start ->
+        AlertDialog(
+            onDismissRequest = { nuovaBozza = null },
+            title = { Text("Scartare la bozza in sospeso?") },
+            text = { Text("Per iniziarne una nuova, quella in sospeso si scarta.") },
+            confirmButton = {
+                TextButton(onClick = {
+                    nuovaBozza = null
+                    pendingDraft?.let { onDiscardDraft(it.id) }
+                    onOpenDraft(start)
+                }) { Text("Scarta") }
+            },
+            dismissButton = { TextButton(onClick = { nuovaBozza = null }) { Text("Annulla") } },
+        )
+    }
     val ingresso by vm.input.collectAsState()
     val scatto by vm.photo.collectAsState()
     when (ingresso) {
@@ -122,7 +146,8 @@ fun InsertScreen(
             onAnalyze = { frase ->
                 val start = DraftStart(scatto, frase)
                 vm.closeInput()
-                onOpenDraft(start)
+                // Una sola bozza alla volta: quella in sospeso si scarta solo se l'utente lo conferma
+                if (pendingDraft == null) onOpenDraft(start) else nuovaBozza = start
             },
             onDismiss = vm::closeInput,
         )
@@ -145,6 +170,7 @@ fun InsertScreen(
                     verticalArrangement = Arrangement.spacedBy(12.dp),
                 ) {
                     Totali(ui, vm.monthName())
+                    pendingDraft?.let { BozzaInSospeso(it, onResume = { onResumeDraft(it.id) }, onDiscard = { onDiscardDraft(it.id) }) }
                     TypeSelector(ui.kind, vm::selectKind)
                     Box(Modifier.weight(1f).fillMaxWidth()) {
                         when {
@@ -293,5 +319,25 @@ private fun PulsanteIngresso(icon: ImageVector, descrizione: String, onClick: ()
         modifier = Modifier.size(48.dp),
     ) {
         Icon(icon, contentDescription = descrizione)
+    }
+}
+
+/** "Bozza in sospeso · <negozio>" con Riprendi e Scarta. */
+@Composable
+private fun BozzaInSospeso(draft: Draft, onResume: () -> Unit, onDiscard: () -> Unit) {
+    Surface(color = MaterialTheme.colorScheme.surfaceContainer, shape = MaterialTheme.shapes.large) {
+        androidx.compose.foundation.layout.Row(
+            Modifier.fillMaxWidth().padding(start = 16.dp, end = 8.dp, top = 4.dp, bottom = 4.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text(
+                listOfNotNull("Bozza in sospeso", draft.place).joinToString(" · "),
+                style = MaterialTheme.typography.bodyMedium,
+                maxLines = 1,
+                modifier = Modifier.weight(1f),
+            )
+            TextButton(onClick = onDiscard) { Text("Scarta") }
+            TextButton(onClick = onResume) { Text("Riprendi") }
+        }
     }
 }

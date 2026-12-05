@@ -1,6 +1,7 @@
 package it.finanze.app
 
 import it.finanze.app.data.local.AccountEntity
+import it.finanze.app.domain.PersonAccount
 import it.finanze.app.domain.summarize
 import org.junit.Assert.assertEquals
 import org.junit.Test
@@ -52,6 +53,18 @@ class AccountsSummaryTest {
         val s = summarize(listOf(conto("A", 0), conto("B", -500)))
         assertEquals(-500L, s.netWorthCents)
         assertEquals(listOf(0, 0), s.accounts.map { it.percent })
+    }
+
+    @Test fun personeEscluse() {
+        // Il server dà isAsset = true anche ai conti di tipo Credito: si riconoscono dalla categoria
+        val nicola = conto("Nicola", 500).copy(category = 6)
+        val giulia = conto("Giulia", -120, order = 1).copy(category = 6)
+        val nascosta = conto("Vecchia", 300, hidden = true).copy(category = 6)
+        val s = summarize(tre + nicola + giulia + nascosta)
+        assertEquals(187_350L, s.netWorthCents)
+        assertEquals(listOf("Cash", "PostePay", "PayPal"), s.accounts.map { it.name })
+        assertEquals(100, s.accounts.sumOf { it.percent })
+        assertEquals(listOf(PersonAccount("Nicola", "Nicola", 500), PersonAccount("Giulia", "Giulia", -120)), s.people)
     }
 
     @Test fun nessunConto() {

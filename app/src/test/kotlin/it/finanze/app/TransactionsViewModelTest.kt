@@ -164,6 +164,27 @@ class TransactionsViewModelTest {
         assertTrue(d.pictures.isEmpty())
     }
 
+    @Test
+    fun gruppoDelloScontrino() = runBlocking {
+        db.accountDao().replaceAll(
+            listOf(
+                AccountEntity("c1", "0", "Carta", 1, "EUR", 0, true, false, false, 0),
+                AccountEntity("p1", "0", "Nicola", 6, "EUR", 0, true, false, false, 1),
+            ),
+        )
+        db.transactionDao().insertLocal(tx("a", 0, 12, conto = "c1", importo = 550, comment = "Panino\nAcqua").copy(groupId = "G"))
+        db.transactionDao().insertLocal(
+            tx("b", 0, 12, type = 4, conto = "c1", dest = "p1", importo = 500, comment = "Spritz").copy(groupId = "G", syncStatus = SyncStatus.PENDING),
+        )
+        db.transactionDao().insertLocal(tx("c", 0, 9, conto = "c1"))
+        val d = withContext(Dispatchers.Default) { withTimeout(5_000) { vm.detail("a").first { it != null && it.receipt.size == 2 } } } as TxDetail
+        assertEquals(listOf("a", "b"), d.receipt.map { it.tx.localId })
+        assertEquals(listOf(RowStatus.OK, RowStatus.PENDING), d.receipt.map { it.status })
+        assertEquals("Carta → Nicola", d.receipt[1].subtitle)
+        val sola = withContext(Dispatchers.Default) { withTimeout(5_000) { vm.detail("c").first { it != null } } } as TxDetail
+        assertTrue(sola.receipt.isEmpty())
+    }
+
     private fun conFoto(vararg ids: String) =
         ids.joinToString(",", "[", "]") { "{\"pictureId\":\"$it\",\"originalUrl\":\"http://s/pictures/$it.jpg?token=x\"}" }
 

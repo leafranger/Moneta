@@ -29,6 +29,11 @@ import it.finanze.app.domain.Places
 import it.finanze.app.domain.QuickEntries
 import it.finanze.app.domain.QuickEntry
 import it.finanze.app.prefs.UserPrefs
+import it.finanze.app.security.SecretError
+import it.finanze.app.security.SecretStore
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
 import it.finanze.app.sync.PullSync
 import it.finanze.app.ui.components.TxKind
 import it.finanze.app.ui.shell.ERROR_STATUSES
@@ -75,6 +80,12 @@ data class SettingsUi(
     /** Spazio occupato dalle foto salvate. */
     val photoBytes: Long = 0,
 )
+
+/**
+ * Motore della bozza nelle impostazioni del modello: [engine] è quello in uso, [askWarning] chiede di accettare l'avviso
+ * prima di passare a Gemini (solo la prima volta), [hasKey] dice se la chiave di Gemini è salvata.
+ */
+data class GeminiUi(val engine: String, val askWarning: Boolean = false, val hasKey: Boolean = false)
 
 private val FormatoScadenza = DateTimeFormatter.ofPattern("d MMM", Locale.ITALIAN)
 
@@ -138,9 +149,15 @@ class SettingsViewModel(
     private val requestImages: () -> Unit,
     private val clock: () -> Long = { System.currentTimeMillis() },
     private val zone: ZoneId = ZoneId.of("Europe/Rome"),
+    private val secrets: SecretStore? = null,
 ) : ViewModel() {
 
     private val meta = db.metadataDao()
+
+    private val geminiState = MutableStateFlow(GeminiUi(prefs.engine, hasKey = hasGeminiKey()))
+
+    /** Motore, avviso e chiave di Gemini; cambia solo con i metodi qui sotto. */
+    val gemini: StateFlow<GeminiUi> = geminiState.asStateFlow()
 
     private val preferenze = prefs.changes.map { Preferenze(prefs.lockTimeoutSeconds, prefs.undoSeconds, prefs.reducedMotion, prefs.showTimeZone) }
 
@@ -295,6 +312,37 @@ class SettingsViewModel(
         }
     }
 
+    /** Sceglie il motore; Gemini, la prima volta, aspetta che l'utente accetti l'avviso. */
+    fun setEngine(engine: String) {
+        if (engine == UserPrefs.ENGINE_GEMINI && !prefs.geminiWarningAccepted) {
+            geminiState.update { it.copy(askWarning = true) }
+            return
+        }
+        prefs.engine = engine
+        geminiState.update { it.copy(engine = engine, askWarning = false) }
+    }
+
+    /** L'utente ha letto l'avviso: da qui Gemini è il motore e l'avviso non si chiede più. */
+    fun acceptGeminiWarning() {
+        prefs.geminiWarningAccepted = true
+        setEngine(UserPrefs.ENGINE_GEMINI)
+    }
+
+    fun dismissGeminiWarning() = geminiState.update { it.copy(askWarning = false) }
+
+    /** Salva la chiave di Gemini cifrata; una chiave vuota la cancella. */
+    fun saveGeminiKey(key: String) {
+        val s = secrets ?: return
+        if (key.isBlank()) s.clearGeminiKey() else s.saveGeminiKey(key.trim())
+        geminiState.update { it.copy(hasKey = hasGeminiKey()) }
+    }
+
+    private fun hasGeminiKey(): Boolean = try {
+        secrets?.loadGeminiKey() != null
+    } catch (_: SecretError) {
+        false
+    }
+
     fun setDefaultAccount(id: String) {
         viewModelScope.launch { meta.put(MetaKeys.DEFAULT_ACCOUNT, id) }
     }
@@ -312,6 +360,7 @@ class SettingsViewModel(
                 SettingsViewModel(
                     db, container.prefs, container.images, container.sessions.status,
                     uscita = container.sessions::logout, requestImages = container::requestImages,
+                    secrets = container.secrets,
                 )
             }
         }

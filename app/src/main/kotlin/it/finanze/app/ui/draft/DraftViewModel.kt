@@ -101,6 +101,13 @@ class DraftViewModel(
         start(photo, phrase)
     }
 
+    /** Riprende la bozza in sospeso [id] solo la prima volta per questo ViewModel, come [startOnce]. */
+    fun resumeOnce(id: String) {
+        if (started) return
+        started = true
+        resume(id)
+    }
+
     /** Scarta la bozza in corso, se c'è, e ne inizia una nuova. */
     fun start(photo: ByteArray?, phrase: String) {
         val previous = takeOver()

@@ -22,6 +22,7 @@ import it.finanze.ezb.SignedUrls
 import it.finanze.app.domain.AmountInput
 import it.finanze.app.domain.CategoryNode
 import it.finanze.app.domain.IconKey
+import it.finanze.app.domain.PERSON_ACCOUNT_CATEGORY
 import it.finanze.app.domain.Items
 import it.finanze.app.domain.Places
 import it.finanze.app.domain.QuickEntry
@@ -207,9 +208,9 @@ private class Dati(
 ) {
     val vuoto = conti.isEmpty() || categorie.isEmpty()
 
-    // I conti padre (con sotto-conti) non ricevono transazioni
+    // I conti padre (con sotto-conti) non ricevono transazioni; le persone si muovono solo dalla bozza fino alla 3b.2
     private val padri = conti.map { it.parentId }.toSet()
-    val contiUsabili = conti.filter { !it.hidden && it.id !in padri }.map { Option(it.id, it.name) }
+    val contiUsabili = conti.filter { !it.hidden && it.id !in padri && it.category != PERSON_ACCOUNT_CATEGORY }.map { Option(it.id, it.name) }
     private val nomeConto = contiUsabili.associate { it.id to it.name }
     private val valuta = conti.associate { it.id to it.currency }
     private val categoriaPerId = categorie.associateBy { it.id }

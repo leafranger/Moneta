@@ -87,6 +87,33 @@ class SettingsViewModelTest {
     private suspend fun attendi(cond: (SettingsUi) -> Boolean): SettingsUi =
         withContext(Dispatchers.Default) { withTimeout(5_000) { vm.ui.first(cond) } }
 
+    @Test
+    fun avvisoGeminiPrimaVolta() {
+        assertEquals(UserPrefs.ENGINE_PHONE, vm.gemini.value.engine)
+        // La prima volta Gemini chiede l'avviso e, finché non si accetta, il motore resta il telefono
+        vm.setEngine(UserPrefs.ENGINE_GEMINI)
+        assertTrue(vm.gemini.value.askWarning)
+        assertEquals(UserPrefs.ENGINE_PHONE, prefs.engine)
+        vm.dismissGeminiWarning()
+        assertFalse(vm.gemini.value.askWarning)
+        assertEquals(UserPrefs.ENGINE_PHONE, prefs.engine)
+        assertFalse(prefs.geminiWarningAccepted)
+
+        vm.setEngine(UserPrefs.ENGINE_GEMINI)
+        vm.acceptGeminiWarning()
+        assertFalse(vm.gemini.value.askWarning)
+        assertTrue(prefs.geminiWarningAccepted)
+        assertEquals(UserPrefs.ENGINE_GEMINI, prefs.engine)
+        assertEquals(UserPrefs.ENGINE_GEMINI, vm.gemini.value.engine)
+
+        // Accettato una volta, non si chiede più
+        vm.setEngine(UserPrefs.ENGINE_PHONE)
+        assertEquals(UserPrefs.ENGINE_PHONE, vm.gemini.value.engine)
+        vm.setEngine(UserPrefs.ENGINE_GEMINI)
+        assertFalse(vm.gemini.value.askWarning)
+        assertEquals(UserPrefs.ENGINE_GEMINI, prefs.engine)
+    }
+
     private suspend fun semina() {
         db.accountDao().replaceAll(
             listOf(

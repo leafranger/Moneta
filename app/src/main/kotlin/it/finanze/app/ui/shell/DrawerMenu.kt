@@ -47,7 +47,7 @@ enum class MenuItem(val label: String, val enabled: Boolean, val icon: ImageVect
     CATEGORIES("Categorie", false, Icons.Rounded.Category),
     PLACES("Negozi", false, Icons.Rounded.Store),
     PEOPLE("Persone", false, Icons.Rounded.Group),
-    AI("Modello AI", false, Icons.Rounded.AutoAwesome),
+    AI("Modello AI", true, Icons.Rounded.AutoAwesome),
 }
 
 /**

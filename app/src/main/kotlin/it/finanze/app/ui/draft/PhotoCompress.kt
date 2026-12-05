@@ -5,7 +5,7 @@ import android.graphics.Matrix
 import java.io.ByteArrayOutputStream
 
 /** Cosa serve per avviare una bozza: lo scatto (già compresso) e la frase, anche vuota. */
-class DraftStart(val photo: ByteArray?, val phrase: String)
+class DraftStart(val photo: ByteArray?, val phrase: String, val resumeId: String? = null)
 
 const val DRAFT_PHOTO_MAX_SIDE = 2048
 private const val DRAFT_PHOTO_QUALITY = 85

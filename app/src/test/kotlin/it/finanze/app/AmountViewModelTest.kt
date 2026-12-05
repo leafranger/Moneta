@@ -594,6 +594,23 @@ class AmountViewModelTest {
     }
 
     @Test
+    fun personeNonProposte() = runTest {
+        semina()
+        db.accountDao().replaceAll(
+            listOf(
+                AccountEntity("c1", "0", "PostePay", 1, "EUR", 0, true, false, false, 0),
+                // Il server dà isAsset = true anche alle persone
+                AccountEntity("p1", "0", "Nicola", 6, "EUR", 500, true, false, false, 1),
+            ),
+        )
+        db.metadataDao().put(MetaKeys.DEFAULT_ACCOUNT, "p1")
+        val vm = vm()
+        val scelte = withContext(Dispatchers.Default) { withTimeoutOrNull(5_000) { vm.choices.first { it.accounts.isNotEmpty() } } }!!
+        assertEquals(listOf("c1"), scelte.accounts.map { it.id })
+        assertNull(vm.ui.value.accountId)
+    }
+
+    @Test
     fun senzaGruppoLuogoNienteAggiungi() = runTest {
         semina()
         db.tagDao().replaceAll(

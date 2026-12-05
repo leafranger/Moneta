@@ -19,11 +19,17 @@ class DrawerMenuTest {
     }
 
     @Test fun levociDisattivateDiconoPresto() {
-        listOf(MenuItem.CATEGORIES, MenuItem.PLACES, MenuItem.PEOPLE, MenuItem.AI).forEach {
+        listOf(MenuItem.CATEGORIES, MenuItem.PLACES, MenuItem.PEOPLE).forEach {
             assertFalse(it.enabled)
             assertEquals("presto", menuBadge(it, 0))
             assertEquals("presto", menuBadge(it, 5))
         }
+    }
+
+    @Test fun modelloAiAttiva() {
+        assertTrue(MenuItem.AI.enabled)
+        assertEquals("Modello AI", MenuItem.AI.label)
+        assertNull(menuBadge(MenuItem.AI, 0))
     }
 
     @Test fun soloIlBordoSinistroApreIlMenu() {

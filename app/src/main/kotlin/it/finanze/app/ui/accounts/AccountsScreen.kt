@@ -34,6 +34,7 @@ import androidx.compose.ui.unit.dp
 import it.finanze.app.data.local.FinanzeDatabase
 import it.finanze.app.domain.AccountShare
 import it.finanze.app.domain.AccountsSummary
+import it.finanze.app.domain.PersonAccount
 import it.finanze.app.domain.summarize
 import it.finanze.app.ui.components.AnimatedAmount
 import it.finanze.app.ui.components.EmptyState
@@ -66,7 +67,7 @@ fun AccountsScreen(db: FinanzeDatabase, onOpenMenu: () -> Unit, modifier: Modifi
     Column(modifier.fillMaxSize()) {
         MonetaTopBar("Conti", TopBarNav.MENU, onOpenMenu)
         PillTabs(SCHEDE, selected = 0, modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp))
-        if (riepilogo.accounts.isEmpty()) {
+        if (riepilogo.accounts.isEmpty() && riepilogo.people.isEmpty()) {
             Box(Modifier.weight(1f).fillMaxWidth().padding(horizontal = 16.dp), contentAlignment = Alignment.Center) {
                 EmptyState(
                     Icons.Rounded.AccountBalance,
@@ -95,6 +96,17 @@ private fun Conti(riepilogo: AccountsSummary, modifier: Modifier = Modifier) {
             }
         }
         items(riepilogo.accounts, key = { it.id }) { RigaConto(it) }
+        if (riepilogo.people.isNotEmpty()) {
+            item(key = "persone") {
+                Text(
+                    "Persone",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(top = 16.dp, bottom = 4.dp),
+                )
+            }
+            items(riepilogo.people, key = { "persona:" + it.id }) { RigaPersona(it) }
+        }
         item(key = "fondo") { Spacer(Modifier.height(16.dp)) }
     }
 }
@@ -114,6 +126,32 @@ private fun Composizione(conti: List<AccountShare>, modifier: Modifier = Modifie
                     .background(seriesColor(c.colorIndex)),
             )
         }
+    }
+}
+
+/** Una persona con il suo saldo: credito in lime, debito in arancio. */
+@Composable
+private fun RigaPersona(persona: PersonAccount) {
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .heightIn(min = 48.dp)
+            .clip(RoundedCornerShape(14.dp))
+            .background(MaterialTheme.colorScheme.surfaceContainer)
+            .padding(horizontal = 12.dp, vertical = 11.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(persona.name, style = MaterialTheme.typography.bodyLarge, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+        Text(
+            formatCents(persona.balanceCents, signed = persona.balanceCents < 0),
+            style = AmountStyle.copy(fontSize = MaterialTheme.typography.bodyLarge.fontSize),
+            color = when {
+                persona.balanceCents > 0 -> MaterialTheme.colorScheme.secondary
+                persona.balanceCents < 0 -> MonetaColors.DebtText
+                else -> MaterialTheme.colorScheme.onSurface
+            },
+            modifier = Modifier.padding(start = 10.dp),
+        )
     }
 }
 

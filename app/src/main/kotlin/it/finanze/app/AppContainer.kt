@@ -94,7 +94,7 @@ class AppContainer(private val context: Context, scope: CoroutineScope) {
     private val runtimeLock = Any()
 
     /** Il modello caricato per il file installato; ne tiene uno solo e lo sostituisce se il file cambia. */
-    private fun currentRuntime(): LiteRtRuntime? = synchronized(runtimeLock) {
+    fun currentRuntime(): LiteRtRuntime? = synchronized(runtimeLock) {
         val m = models.installed() ?: return null
         runtime?.takeIf { runtimePath == m.file.path } ?: LiteRtRuntime(m.file.path, context.cacheDir.path).also {
             runtime?.close()
@@ -102,6 +102,15 @@ class AppContainer(private val context: Context, scope: CoroutineScope) {
             runtimePath = m.file.path
         }
     }
+
+    /** Elimina il modello installato, dopo averlo tolto dalla memoria. */
+    fun deleteModel() = synchronized(runtimeLock) {
+        closeRuntime()
+        models.delete()
+    }
+
+    /** Bozze in sospeso del database [db] della sessione. */
+    fun draftRepository(db: FinanzeDatabase) = DraftRepository(db = { db }, images = images)
 
     /** Al blocco il modello esce dalla memoria. */
     private fun closeRuntime() = synchronized(runtimeLock) {
@@ -136,7 +145,7 @@ class AppContainer(private val context: Context, scope: CoroutineScope) {
                 },
                 fallback = onDeviceEngine,
                 catalog = { loadCatalog(db) },
-                repo = DraftRepository(db = { db }, images = images),
+                repo = draftRepository(db),
                 writer = writer,
                 clock = { System.currentTimeMillis() },
             )

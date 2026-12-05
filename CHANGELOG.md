@@ -9,6 +9,11 @@ Le note di ogni versione diventano il testo della release su GitHub e compaiono 
 
 ### Novità
 - **Bozza da foto, frase o voce**: in Inserisci, "Foto", "Scrivi" e "Voce" non dicono più "In arrivo". Fotografa uno scontrino, scrivi o detta una frase ("lo spritz di Nicola l'ho pagato io") e Moneta prepara una bozza: mentre legge vedi lo scontrino che si accende riga per riga, la percentuale e cosa ha capito; poi le righe con chi le ha prese, quanto spendi tu, la barra divisa fra te e gli altri, chi ti deve e a chi devi. Un tocco sul ruolo di una riga lo cambia. Nulla si registra finché non premi "Conferma"; "Annulla" scarta la bozza. Per la foto e per la dettatura l'app chiede il permesso della fotocamera e del microfono solo quando li usi.
+- **Modifica della bozza**: "Modifica" apre tutta la bozza. Puoi correggere testo e importo delle righe, aggiungerle o eliminarle, cambiare ruolo, persone, quote e chi ha pagato, e scegliere conto, categoria, negozio, tag, data e ora. Il riepilogo si ricalcola a ogni modifica.
+- **Bozza in sospeso**: se esci da una bozza senza confermarla, in Inserisci trovi "Bozza in sospeso" con Riprendi e Scarta. Se ne inizi una nuova, Moneta ti chiede prima di scartare la vecchia.
+- **Persone in Conti**: le persone con cui dividi le spese hanno la loro sezione in fondo alla scheda Conti, con il saldo: in verde chi ti deve dei soldi, in arancio a chi li devi tu. Non contano nel patrimonio e non compaiono fra i conti di "+ Importo".
+- **Scontrino in Movimenti**: il dettaglio di una transazione nata da uno scontrino mostra le altre transazioni dello stesso scontrino, ognuna con il suo stato.
+- **Modello AI nel menu**: scegli il motore (Telefono o Gemini), scarica il modello solo con il Wi-Fi o importalo da un file, eliminalo e prova quanto è veloce. Per Gemini salvi la tua chiave; la prima volta Moneta ti mostra cosa va a Google e aspetta che tu lo accetti. Con Gemini spento non esce nulla verso Google.
 
 ## [0.3.3] - 2026-12-04
 
