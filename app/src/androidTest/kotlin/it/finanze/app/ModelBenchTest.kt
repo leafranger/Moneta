@@ -82,6 +82,7 @@ class ModelBenchTest {
                 val result = receipt ?: phrase ?: continue
                 val problems = checkCase(case.expected, result.draft)
                 if (problems.isEmpty()) correct++
+                log("${case.name}: prompt ${runtime.promptChars} caratteri, ${real.lastTokenCount ?: "?"} token tra prompt e risposta")
                 log(
                     "${case.name}: frase ${phrase?.let { "${it.ms} ms" } ?: "-"}, scontrino ${receipt?.let { "${it.ms} ms" } ?: "-"}, " +
                         "${result.tokensPerSecond} token/s, ${if (result.fallback) "PARSER" else "modello"}, " +
@@ -140,6 +141,8 @@ class ModelBenchTest {
     /** Conta i pezzi della risposta, ciascuno circa un token, dal primo all'ultimo. */
     private class CountingRuntime(private val inner: LlmRuntime) : LlmRuntime {
         private var chunks = 0
+        var promptChars = 0
+            private set
         private val received = StringBuilder()
         private var first = 0L
         private var last = 0L
@@ -157,7 +160,7 @@ class ModelBenchTest {
         fun tokensPerSecond(): String =
             if (chunks < 2) "-" else "%.1f".format((chunks - 1) * 1e9 / (last - first))
 
-        override suspend fun generate(prompt: String): Flow<String> = inner.generate(prompt).onEach {
+        override suspend fun generate(prompt: String): Flow<String> = inner.generate(prompt.also { promptChars = it.length }).onEach {
             last = System.nanoTime()
             received.append(it)
             if (chunks++ == 0) first = last
