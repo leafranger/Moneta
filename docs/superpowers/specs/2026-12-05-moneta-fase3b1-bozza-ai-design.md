@@ -114,7 +114,7 @@ L'utente preferisce che l'AI lavori **sul telefono** (local-first). Il cloud (Ge
 ### 5.4 Persone
 
 - Una persona è un conto di tipo Credito (6). Tutti i conti Credito sono persone: l'utente non ne ha altri.
-- **Fino alla 3b.2** le persone **non** contano nel patrimonio di Conti, e **non** compaiono come conto proposto in "+ Importo". Restano scegliibili come destinazione dei trasferimenti e come conto in Modifica. In Conti stanno in fondo all'elenco, sotto "Persone", con il saldo. *Scelta di Claude*, perché il primo scontrino diviso non cambi il patrimonio né affolli i selettori.
+- **Fino alla 3b.2** le persone **non** contano nel patrimonio di Conti, e **non** compaiono come conto proposto in "+ Importo". Restano sceglibili come destinazione dei trasferimenti e come conto in Modifica. In Conti stanno in fondo all'elenco, sotto "Persone", con il saldo. *Scelta di Claude*, perché il primo scontrino diviso non cambi il patrimonio né affolli i selettori.
 - Se il nome non corrisponde a un conto esistente, la bozza mostra "Nicola (nuovo)". Il conto si crea solo **alla conferma**, con saldo iniziale 0, e solo se la bozza lo usa ancora.
 - Il nome si confronta senza maiuscole né accenti. Se è ambiguo (due conti "Luca …"), la persona è incerta e si sceglie in Modifica.
 - Ogni movimento con una persona riceve anche il tag della persona nel gruppo "Con chi". Il conto dice chi deve cosa, il tag dice con chi si era. Se il gruppo "Con chi" non esiste sul server, *va verificato nel piano* se si può creare via API. In caso contrario i tag di persona si saltano senza errori.
