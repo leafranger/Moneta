@@ -35,6 +35,42 @@ class EngineValidateTest {
         EngineOutput(date = "2026-07-15", categoryId = categoryId, accountId = "1", lines = lines.toList())
 
     @Test
+    fun importiInEuroConvertitiDalCodice() {
+        val cases = mapOf(
+            "1,20" to 120L, "30" to 3000L, "30,5" to 3050L, "1.200,50" to 120050L, "1.200" to 120000L,
+            "5.00" to 500L, "1205.50" to 120550L, "€ 2,5" to 250L, "12,00 €" to 1200L, "1,200.50" to 120050L,
+        )
+        for ((text, cents) in cases) {
+            val l = out(EngineLine("Riga", amount = text)).toDraft(catalog, "d", null, fixedNow).lines.single()
+            assertEquals(text, cents, l.amountCents)
+            assertFalse(text, l.uncertain)
+        }
+    }
+
+    @Test
+    fun importoIllegibileORigaIncerta() {
+        for (text in listOf("tanti", "-1,00", "")) {
+            val l = out(EngineLine("Riga", amount = text)).toDraft(catalog, "d", null, fixedNow).lines.single()
+            assertNull(text, l.amountCents)
+            assertTrue(text, l.uncertain)
+        }
+    }
+
+    @Test
+    fun centesimiAncoraAccettatiEPrevalgono() {
+        assertEquals(120L, out(EngineLine("Caffè", 120)).toDraft(catalog, "d", null, fixedNow).lines.single().amountCents)
+        assertEquals(120L, out(EngineLine("Caffè", 120, amount = "9,99")).toDraft(catalog, "d", null, fixedNow).lines.single().amountCents)
+    }
+
+    @Test
+    fun totaleInEuro() {
+        assertEquals(1250L, EngineOutput(receiptTotal = "12,50").toDraft(catalog, "d", null, fixedNow).receiptTotalCents)
+        val o = lenientDecode("""{"receiptTotal":"8","lines":[{"text":"Pizza","amount":"30","role":"SPLIT"}]}""")!!
+        assertEquals(3000L, o.toDraft(catalog, "d", null, fixedNow).lines.single().amountCents)
+        assertEquals(800L, o.toDraft(catalog, "d", null, fixedNow).receiptTotalCents)
+    }
+
+    @Test
     fun idInventatoScartato() {
         val d = out(EngineLine("Caffè", 120), categoryId = "999").toDraft(catalog, "d", null, fixedNow)
         assertNull(d.categoryId)

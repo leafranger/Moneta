@@ -51,6 +51,14 @@ class PromptTest {
     }
 
     @Test
+    fun importiInEuroComeScritti() {
+        val p = buildPrompt(emptyList(), "", 0L, catalog)
+        assertFalse("amountCents" in p)
+        assertFalse("centesimi" in p)
+        assertTrue("\"amount\":\"3,00\"" in p)
+    }
+
+    @Test
     fun schemaSenzaSegnapostoDaCopiare() {
         val p = buildPrompt(emptyList(), "", 0L, catalog)
         assertFalse("…" in p)

@@ -53,6 +53,36 @@ fun lenientDecode(json: String): EngineOutput? {
 internal fun foldText(s: String): String =
     Normalizer.normalize(s, Normalizer.Form.NFD).replace(Regex("\\p{Mn}+"), "").lowercase().trim()
 
+private val EURO_WORDS = Regex("€|(?i)\\beur(o)?\\b|\\s")
+
+/**
+ * Un importo in euro come scritto ("1,20", "30", "1.200,50", "5.00", "1,200.50") in centesimi; null se non si legge o
+ * è negativo. L'ultimo separatore seguito da una o due cifre è quello dei decimali; un punto seguito da tre cifre separa
+ * le migliaia.
+ */
+internal fun euroToCents(text: String): Long? {
+    val s = text.replace(EURO_WORDS, "")
+    if (!Regex("""\d[\d.,]*""").matches(s)) return null
+    val last = s.indexOfLast { it == '.' || it == ',' }
+    var whole = s
+    var decimals = ""
+    if (last >= 0) {
+        val before = s.substring(0, last)
+        val after = s.substring(last + 1)
+        val other = if (s[last] == '.') ',' else '.'
+        when {
+            other in before || after.length in 1..2 -> {
+                whole = before
+                decimals = after
+            }
+            after.length == 3 && s[last] == '.' -> Unit
+            else -> return null
+        }
+    }
+    val units = whole.filter { it.isDigit() }.ifEmpty { "0" }.toLongOrNull() ?: return null
+    return units * 100 + decimals.padEnd(2, '0').take(2).toLong()
+}
+
 private const val DAY_MS = 24L * 60 * 60 * 1000
 
 /** Data e ora del motore in millisecondi; null se illeggibili, nel futuro oltre un giorno o più vecchie di un anno. */
@@ -128,7 +158,7 @@ private fun EngineLine.toDraftLine(catalog: Catalog): DraftLine {
     val needsPeople = r != LineRole.MINE
     if (needsPeople && people.isEmpty()) uncertain = true
 
-    var amount = amountCents
+    var amount = amountCents ?: this.amount?.let { text -> euroToCents(text).also { if (it == null) uncertain = true } }
     if (amount != null && amount < 0) {
         amount = null
         uncertain = true
@@ -169,7 +199,7 @@ fun EngineOutput.toDraft(catalog: Catalog, id: String, photoPath: String?, now: 
         place = placeName,
         placeTagId = placeId,
         time = resolvedTime,
-        receiptTotalCents = receiptTotalCents?.takeIf { it >= 0 },
+        receiptTotalCents = (receiptTotalCents ?: receiptTotal?.let(::euroToCents))?.takeIf { it >= 0 },
         lines = lines.map { it.toDraftLine(catalog) },
         categoryId = category,
         accountId = account,
