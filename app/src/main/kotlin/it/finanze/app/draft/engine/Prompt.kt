@@ -9,10 +9,10 @@ private fun List<Named>.line(): String = if (isEmpty()) "(nessuno)" else joinToS
 /** Nomi per gli esempi: mai una persona dell'elenco, così il modello non copia una persona vera né un id. */
 private val EXAMPLE_NAMES = listOf("Ugo", "Ada", "Ivo", "Eva", "Teo", "Lia")
 
-/** Lo schema della risposta, detto una volta sola. */
-private const val SCHEMA =
-    """{"place":"…","placeTagId":"…","date":"AAAA-MM-GG","time":"HH:mm","receiptTotalCents":0,"categoryId":"…","accountId":"…",""" +
-        """"tagIds":[],"uncertain":[],"lines":[{"text":"…","amountCents":0,"role":"MINE","people":[{"accountId":"…","name":"…"}],"shares":[]}]}"""
+/** I campi della risposta, descritti a parole una volta sola: niente valori finti che il modello possa copiare. */
+private const val FIELDS =
+    "Campi: place nome del negozio, placeTagId, date AAAA-MM-GG, time HH:mm, receiptTotalCents, categoryId, accountId, " +
+        "tagIds, uncertain, lines. Ogni riga: text, amountCents, role, people con accountId e name, shares."
 
 private fun examples(a: String, b: String) = """
 Esempi, con persone che non sono negli elenchi:
@@ -30,11 +30,16 @@ Esempi, con persone che non sono negli elenchi:
  */
 fun buildPrompt(ocr: List<OcrLine>, phrase: String, now: Long, catalog: Catalog): String {
     val time = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm").format(Instant.ofEpochMilli(now).atZone(ZoneId.systemDefault()))
-    val known = catalog.people.map { foldText(it.name).substringBefore(' ') }.toSet()
-    val (a, b) = EXAMPLE_NAMES.filter { foldText(it) !in known }.take(2)
+    val known = catalog.people.flatMap { foldText(it.name).let { n -> listOf(n, n.substringBefore(' ')) } }.toSet()
+    // Se l'elenco ha già tutti i nomi, si aggiunge un numero: l'elenco è finito, quindi due nomi liberi ci sono sempre
+    val (a, b) = generateSequence(0) { it + 1 }
+        .flatMap { i -> EXAMPLE_NAMES.asSequence().map { if (i == 0) it else "$it$i" } }
+        .filter { foldText(it) !in known }
+        .take(2)
+        .toList()
     return """
-Leggi una spesa e rispondi solo con un oggetto JSON così, senza altro testo:
-$SCHEMA
+Leggi una spesa e rispondi solo con un oggetto JSON, senza altro testo.
+$FIELDS
 Ruoli: MINE mia; OF_PERSON di una persona, pagata da me; PAID_BY_PERSON mia, pagata da una persona; OFFERED_BY offerta da una persona; IGNORED di altri; SPLIT divisa, shares con la mia quota e poi una per persona.
 Importi in centesimi come letti, senza somme. Ogni id viene solo dagli elenchi sotto: se non c'è, ometti il campo. Una persona che non è nell'elenco ha solo "name". Un conto non è una persona. uncertain: PLACE, TIME, CATEGORY, ACCOUNT, TOTAL.
 

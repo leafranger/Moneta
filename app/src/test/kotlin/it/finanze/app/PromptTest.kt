@@ -40,6 +40,23 @@ class PromptTest {
     }
 
     @Test
+    fun personeDegliEsempiSempreFuoriElencoAncheConTuttiINomiPresi() {
+        val names = listOf("Ugo", "Ada", "Ivo", "Eva", "Teo", "Lia", "Ugo1", "Ada1")
+        val crowded = catalog.copy(people = names.mapIndexed { i, n -> Named("p$i", n) })
+        val p = buildPrompt(emptyList(), "", 0L, crowded)
+        val examples = p.substringAfter("Esempi").substringBefore("Elenchi")
+        val used = Regex("\"name\":\"([^\"]+)\"").findAll(examples).map { it.groupValues[1] }.toSet()
+        assertEquals(2, used.size)
+        assertTrue(used.none { it in names })
+    }
+
+    @Test
+    fun schemaSenzaSegnapostoDaCopiare() {
+        val p = buildPrompt(emptyList(), "", 0L, catalog)
+        assertFalse("…" in p)
+    }
+
+    @Test
     fun elenchiDopoGliEsempi() {
         val p = buildPrompt(emptyList(), "", 0L, catalog)
         val firstExample = p.indexOf("{\"lines\":[{\"text\"")

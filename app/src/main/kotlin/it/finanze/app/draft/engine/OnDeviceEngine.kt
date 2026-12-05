@@ -111,6 +111,7 @@ class LiteRtRuntime(
 
     override suspend fun generate(prompt: String): Flow<String> {
         val engine = engine()
+        lastTokenCount = null
         // topK 1: sempre il token più probabile, così la stessa domanda dà la stessa risposta
         val config = ConversationConfig(
             samplerConfig = SamplerConfig(topK = 1, topP = 1.0, temperature = 1.0),
@@ -121,25 +122,31 @@ class LiteRtRuntime(
         return callbackFlow {
             val conversation = engine.createConversation(config)
             val finished = AtomicBoolean(false)
-            conversation.sendMessageAsync(prompt, object : MessageCallback {
-                override fun onMessage(message: Message) {
-                    val text = message.contents.contents.filterIsInstance<Content.Text>().joinToString("") { it.text }
-                    if (text.isNotEmpty()) trySend(text)
-                }
+            // Se l'invio fallisce subito, awaitClose non è ancora registrato: la conversazione si chiude qui
+            try {
+                conversation.sendMessageAsync(prompt, object : MessageCallback {
+                    override fun onMessage(message: Message) {
+                        val text = message.contents.contents.filterIsInstance<Content.Text>().joinToString("") { it.text }
+                        if (text.isNotEmpty()) trySend(text)
+                    }
 
-                override fun onDone() {
-                    finished.set(true)
-                    lastTokenCount = runCatching { conversation.getTokenCount() }.getOrNull()
-                    Log.i(TAG, "Risposta finita, ${lastTokenCount ?: "?"} token nella conversazione")
-                    close()
-                }
+                    override fun onDone() {
+                        finished.set(true)
+                        lastTokenCount = runCatching { conversation.getTokenCount() }.getOrNull()
+                        Log.i(TAG, "Risposta finita, ${lastTokenCount ?: "?"} token nella conversazione")
+                        close()
+                    }
 
-                override fun onError(throwable: Throwable) {
-                    finished.set(true)
-                    Log.w(TAG, "Risposta interrotta", throwable)
-                    close(throwable)
-                }
-            })
+                    override fun onError(throwable: Throwable) {
+                        finished.set(true)
+                        Log.w(TAG, "Risposta interrotta", throwable)
+                        close(throwable)
+                    }
+                })
+            } catch (t: Throwable) {
+                runCatching { conversation.close() }
+                throw t
+            }
             awaitClose {
                 if (!finished.get()) runCatching { conversation.cancelProcess() }
                 runCatching { conversation.close() }
