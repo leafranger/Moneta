@@ -15,3 +15,7 @@ secrets/
 
 # Spazio di lavoro degli agenti
 .superpowers/
+
+# Modelli AI e scontrini di prova: grandi e personali
+models/
+scontrini/
