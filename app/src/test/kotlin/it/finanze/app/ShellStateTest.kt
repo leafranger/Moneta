@@ -175,17 +175,4 @@ class ShellStateTest {
         assertFalse(stato.atSafePoint)
     }
 
-    @Test
-    fun ilBloccoSvuotaLaBozzaAperta() = runBlocking {
-        val hooks = SessionHooks(Dispatchers.Unconfined)
-        val stato = ShellState(hooks)
-        val chiave = Any()
-        // Il ViewModel della bozza sta nell'archivio della pagina, come ogni altra pagina
-        val store = stato.storeFor(ShellState.PAGINA, chiave)
-        val vm = sonda(store)
-        stato.overlay = Overlay.Draft(DraftStart(null, "Pizza"))
-        hooks.beforeClose()
-        assertTrue(vm.chiuso)
-        assertNull(stato.overlay)
-    }
 }

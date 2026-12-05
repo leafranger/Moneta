@@ -87,6 +87,18 @@ class DraftViewModel(
     /** Vero da quando parte una conferma: le modifiche si ignorano e una seconda conferma non fa nulla. */
     private var confirming = false
 
+    private var started = false
+
+    /**
+     * Avvia la bozza solo la prima volta per questo ViewModel (uno per apertura della pagina): dopo una rotazione
+     * la pagina riparte ma l'analisi in corso non si scarta né si rifà.
+     */
+    fun startOnce(photo: ByteArray?, phrase: String) {
+        if (started) return
+        started = true
+        start(photo, phrase)
+    }
+
     /** Scarta la bozza in corso, se c'è, e ne inizia una nuova. */
     fun start(photo: ByteArray?, phrase: String) {
         val previous = takeOver()

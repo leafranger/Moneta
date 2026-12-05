@@ -52,7 +52,14 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.content.ContextCompat
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 /**
  * Fotocamera a tutto schermo con una guida per inquadrare lo scontrino; lo scatto esce già compresso
@@ -65,6 +72,17 @@ fun CaptureScreen(onPhoto: (ByteArray) -> Unit, onClose: () -> Unit) {
         mutableStateOf(ContextCompat.checkSelfPermission(context, Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED)
     }
     var asked by remember { mutableStateOf(false) }
+    // Tornando dalle impostazioni il permesso può essere cambiato
+    val lifecycleOwner = LocalLifecycleOwner.current
+    DisposableEffect(lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, e ->
+            if (e == Lifecycle.Event.ON_RESUME) {
+                granted = ContextCompat.checkSelfPermission(context, Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
     val ask = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted = it }
     LaunchedEffect(Unit) {
         if (!granted && !asked) {
@@ -108,6 +126,8 @@ private fun Camera(onPhoto: (ByteArray) -> Unit) {
     val lifecycle = LocalLifecycleOwner.current
     val capture = remember { ImageCapture.Builder().setCaptureMode(ImageCapture.CAPTURE_MODE_MAXIMIZE_QUALITY).build() }
     var failed by remember { mutableStateOf(false) }
+    var capturing by remember { mutableStateOf(false) }
+    val scope = rememberCoroutineScope()
     val preview = remember { PreviewView(context).apply { scaleType = PreviewView.ScaleType.FIT_CENTER } }
 
     LaunchedEffect(lifecycle) {
@@ -143,25 +163,32 @@ private fun Camera(onPhoto: (ByteArray) -> Unit) {
             )
             Button(
                 onClick = {
+                    capturing = true
                     capture.takePicture(
                         ContextCompat.getMainExecutor(context),
                         object : ImageCapture.OnImageCapturedCallback() {
                             override fun onCaptureSuccess(image: ImageProxy) {
-                                val bytes = try {
-                                    compressForDraft(image.toBitmap(), image.imageInfo.rotationDegrees)
-                                } finally {
-                                    image.close()
+                                // Conversione, scala e JPEG fuori dal thread principale
+                                scope.launch {
+                                    val bytes = withContext(Dispatchers.Default) {
+                                        try {
+                                            compressForDraft(image.toBitmap(), image.imageInfo.rotationDegrees)
+                                        } finally {
+                                            image.close()
+                                        }
+                                    }
+                                    onPhoto(bytes)
                                 }
-                                onPhoto(bytes)
                             }
 
                             override fun onError(exception: ImageCaptureException) {
                                 failed = true
+                                capturing = false
                             }
                         },
                     )
                 },
-                enabled = !failed,
+                enabled = !failed && !capturing,
                 shape = CircleShape,
                 modifier = Modifier.size(72.dp),
             ) {}

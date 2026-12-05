@@ -431,7 +431,7 @@ private fun Shell(
                 is Overlay.Draft -> ViewModelScope(stato, ShellState.PAGINA, pagina) {
                     // Segnaposto: la schermata di attesa e riepilogo arriva con il passo successivo
                     val bozza: DraftViewModel = viewModel(factory = container.draftFactory(db))
-                    LaunchedEffect(bozza) { bozza.start(pagina.start.photo, pagina.start.phrase) }
+                    LaunchedEffect(bozza) { bozza.startOnce(pagina.start.photo, pagina.start.phrase) }
                     Surface(Modifier.fillMaxSize().safeDrawingPadding(), color = MaterialTheme.colorScheme.background) {
                         Column(Modifier.padding(24.dp)) {
                             Text("Analisi in corso", style = MaterialTheme.typography.titleMedium)

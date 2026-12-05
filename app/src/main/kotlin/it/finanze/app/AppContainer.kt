@@ -91,18 +91,28 @@ class AppContainer(private val context: Context, scope: CoroutineScope) {
     private var runtime: LiteRtRuntime? = null
     private var runtimePath: String? = null
 
+    private val runtimeLock = Any()
+
+    /** Il modello caricato per il file installato; ne tiene uno solo e lo sostituisce se il file cambia. */
+    private fun currentRuntime(): LiteRtRuntime? = synchronized(runtimeLock) {
+        val m = models.installed() ?: return null
+        runtime?.takeIf { runtimePath == m.file.path } ?: LiteRtRuntime(m.file.path, context.cacheDir.path).also {
+            runtime?.close()
+            runtime = it
+            runtimePath = m.file.path
+        }
+    }
+
+    /** Al blocco il modello esce dalla memoria. */
+    private fun closeRuntime() = synchronized(runtimeLock) {
+        runtime?.close()
+        runtime = null
+        runtimePath = null
+    }
+
     private val onDeviceEngine: DraftEngine = OnDeviceEngine(
         ocr = ::recognizeText,
-        runtime = {
-            models.installed()?.let { m ->
-                runtime?.takeIf { runtimePath == m.file.path }
-                    ?: LiteRtRuntime(m.file.path, context.cacheDir.path).also {
-                        runtime?.close()
-                        runtime = it
-                        runtimePath = m.file.path
-                    }
-            }
-        },
+        runtime = ::currentRuntime,
         rules = RuleParser(),
     )
 
@@ -112,6 +122,14 @@ class AppContainer(private val context: Context, scope: CoroutineScope) {
     /** ViewModel della bozza per il database [db] della sessione; il motore si sceglie a ogni analisi. */
     fun draftFactory(db: FinanzeDatabase): ViewModelProvider.Factory = viewModelFactory {
         initializer {
+            // Registrato dopo quello della shell: il ViewModel è già svuotato quando il modello si chiude
+            val chiudi = object : () -> Unit {
+                override fun invoke() {
+                    closeRuntime()
+                    session.remove(this)
+                }
+            }
+            session.add(chiudi)
             DraftViewModel(
                 engineFor = {
                     if (prefs.engine == UserPrefs.ENGINE_GEMINI && prefs.geminiWarningAccepted) geminiEngine else onDeviceEngine

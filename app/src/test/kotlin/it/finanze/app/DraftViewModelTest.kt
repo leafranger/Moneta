@@ -3,6 +3,8 @@ package it.finanze.app
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.lifecycle.viewModelScope
+import androidx.lifecycle.viewmodel.initializer
+import androidx.lifecycle.viewmodel.viewModelFactory
 import it.finanze.app.data.local.FinanzeDatabase
 import it.finanze.app.data.local.LocalWriter
 import it.finanze.app.draft.DraftRepository
@@ -235,6 +237,45 @@ class DraftViewModelTest {
         terzo.resume("D1")
         assertEquals(3, terzo.until { it.phase == DraftPhase.Ready }.lines.size)
         assertEquals(1, engine.photos.size)
+    }
+
+    @Test
+    fun startOnceAvviaUnaSolaVolta() = runTest {
+        val engine = telefono()
+        val vm = vm(engine)
+        vm.startOnce(foto, "con Nicola")
+        vm.until { it.phase == DraftPhase.Ready }
+        // Rotazione: la pagina riparte, ma l'analisi non si rifa
+        vm.startOnce(foto, "con Nicola")
+        assertEquals(1, engine.photos.size)
+        assertEquals(DraftPhase.Ready, vm.ui.value.phase)
+    }
+
+    @Test
+    fun ilBloccoSvuotaIlViewModelVeroEChiudeLaPagina() = runTest {
+        val mai = CompletableDeferred<Unit>()
+        val interrotto = FakeEngine("Telefono") {
+            emit(EngineEvent.LineRead(0, OcrLine("PANINO 4,50", null)))
+            emit(parsed(panino))
+            mai.await()
+        }
+        val hooks = it.finanze.app.SessionHooks(Dispatchers.Unconfined)
+        val stato = it.finanze.app.ui.shell.ShellState(hooks)
+        val store = stato.storeFor(it.finanze.app.ui.shell.ShellState.PAGINA, Any())
+        val vm = androidx.lifecycle.ViewModelProvider.create(
+            store,
+            viewModelFactory { initializer { vm(interrotto) } },
+        )[DraftViewModel::class]
+        stato.overlay = it.finanze.app.ui.shell.Overlay.Draft(it.finanze.app.ui.draft.DraftStart(foto, "con Nicola"))
+        vm.startOnce(foto, "con Nicola")
+        vm.until { it.lines.size == 1 }
+
+        hooks.beforeClose()
+
+        assertNull(stato.overlay)
+        assertEquals(false, vm.viewModelScope.coroutineContext[Job]!!.isActive)
+        // La bozza resta: alla prossima apertura ricompare fra quelle da riprendere
+        assertEquals(listOf("Panino"), repo.pending().until { it != null }!!.lines.map { it.text })
     }
 
     @Test
