@@ -16,7 +16,6 @@ import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
-import java.time.LocalDate
 import java.time.LocalDateTime
 import java.time.ZoneId
 
@@ -30,20 +29,22 @@ class EngineValidateTest {
         defaultAccountId = "1",
     )
 
+    private val fixedNow = LocalDateTime.of(2026, 7, 15, 12, 0).atZone(ZoneId.systemDefault()).toInstant().toEpochMilli()
+
     private fun out(vararg lines: EngineLine, categoryId: String? = "10") =
-        EngineOutput(date = LocalDate.now().toString(), categoryId = categoryId, accountId = "1", lines = lines.toList())
+        EngineOutput(date = "2026-07-15", categoryId = categoryId, accountId = "1", lines = lines.toList())
 
     @Test
     fun idInventatoScartato() {
-        val d = out(EngineLine("Caffè", 120), categoryId = "999").toDraft(catalog, "d", null)
+        val d = out(EngineLine("Caffè", 120), categoryId = "999").toDraft(catalog, "d", null, fixedNow)
         assertNull(d.categoryId)
         assertTrue(DraftField.CATEGORY in d.uncertain)
     }
 
     @Test
     fun idValidiMantenuti() {
-        val d = EngineOutput(date = LocalDate.now().toString(), categoryId = "10", accountId = "1", placeTagId = "70", tagIds = listOf("80", "999"))
-            .toDraft(catalog, "d", "p.jpg")
+        val d = EngineOutput(date = "2026-07-15", categoryId = "10", accountId = "1", placeTagId = "70", tagIds = listOf("80", "999"))
+            .toDraft(catalog, "d", "p.jpg", fixedNow)
         assertEquals("10", d.categoryId)
         assertEquals("70", d.placeTagId)
         assertEquals(listOf("80"), d.tagIds)
@@ -54,7 +55,7 @@ class EngineValidateTest {
     @Test
     fun personaNuova() {
         val l = out(EngineLine("Vino", 1000, "OF_PERSON", people = listOf(EnginePerson(name = "Marco"))))
-            .toDraft(catalog, "d", null).lines.single()
+            .toDraft(catalog, "d", null, fixedNow).lines.single()
         assertEquals(listOf(PersonRef(null, "Marco")), l.people)
         assertFalse(l.uncertain)
     }
@@ -62,27 +63,27 @@ class EngineValidateTest {
     @Test
     fun nomeAmbiguo() {
         val l = out(EngineLine("Vino", 1000, "OF_PERSON", people = listOf(EnginePerson(name = "luca"))))
-            .toDraft(catalog, "d", null).lines.single()
+            .toDraft(catalog, "d", null, fixedNow).lines.single()
         assertTrue(l.uncertain)
     }
 
     @Test
     fun accentiEMaiuscole() {
         val l = out(EngineLine("Vino", 1000, "OF_PERSON", people = listOf(EnginePerson(name = "nicolò"))))
-            .toDraft(catalog, "d", null).lines.single()
+            .toDraft(catalog, "d", null, fixedNow).lines.single()
         assertEquals(listOf(PersonRef("50", "Nicolo")), l.people)
     }
 
     @Test
     fun personaPerIdFuoriElencoDiventaNuovaSeHaNome() {
         val l = out(EngineLine("Vino", 1000, "OF_PERSON", people = listOf(EnginePerson(accountId = "999", name = "Marco"))))
-            .toDraft(catalog, "d", null).lines.single()
+            .toDraft(catalog, "d", null, fixedNow).lines.single()
         assertEquals(listOf(PersonRef(null, "Marco")), l.people)
     }
 
     @Test
     fun ruoloSconosciutoERigaIncerta() {
-        val l = out(EngineLine("Caffè", 120, "BOH")).toDraft(catalog, "d", null).lines.single()
+        val l = out(EngineLine("Caffè", 120, "BOH")).toDraft(catalog, "d", null, fixedNow).lines.single()
         assertEquals(LineRole.MINE, l.role)
         assertTrue(l.uncertain)
     }
@@ -90,7 +91,7 @@ class EngineValidateTest {
     @Test
     fun quoteIncoerentiDiventanoUguali() {
         val l = out(EngineLine("Pizza", 3000, "SPLIT", people = listOf(EnginePerson(name = "Nicolo")), shares = listOf(1)))
-            .toDraft(catalog, "d", null).lines.single()
+            .toDraft(catalog, "d", null, fixedNow).lines.single()
         assertEquals(LineRole.SPLIT, l.role)
         assertEquals(listOf(1, 1), l.shares)
         assertTrue(l.uncertain)
@@ -98,7 +99,7 @@ class EngineValidateTest {
 
     @Test
     fun importoNegativoScartato() {
-        val l = out(EngineLine("Caffè", -5)).toDraft(catalog, "d", null).lines.single()
+        val l = out(EngineLine("Caffè", -5)).toDraft(catalog, "d", null, fixedNow).lines.single()
         assertNull(l.amountCents)
         assertTrue(l.uncertain)
     }
@@ -118,7 +119,6 @@ class EngineValidateTest {
         assertEquals("MINE", o.lines.single().role)
     }
 
-    private val fixedNow = LocalDateTime.of(2026, 7, 15, 12, 0).atZone(ZoneId.systemDefault()).toInstant().toEpochMilli()
     private fun millis(y: Int, mo: Int, day: Int, h: Int, mi: Int) =
         LocalDateTime.of(y, mo, day, h, mi).atZone(ZoneId.systemDefault()).toInstant().toEpochMilli()
 

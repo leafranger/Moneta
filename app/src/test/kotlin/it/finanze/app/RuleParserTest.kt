@@ -29,7 +29,7 @@ class RuleParserTest {
 
     private fun parse(phrase: String) = runBlocking {
         val events = RuleParser().run(null, phrase, now, catalog).toList()
-        (events.last() as EngineEvent.Done).output.toDraft(catalog, "d", null)
+        (events.last() as EngineEvent.Done).output.toDraft(catalog, "d", null, now)
     }
 
     @Test
