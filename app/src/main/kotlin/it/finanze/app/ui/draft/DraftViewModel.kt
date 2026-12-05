@@ -1,0 +1,263 @@
+package it.finanze.app.ui.draft
+
+import androidx.lifecycle.ViewModel
+import androidx.lifecycle.viewModelScope
+import it.finanze.app.data.local.LocalWriter
+import it.finanze.app.draft.Draft
+import it.finanze.app.draft.DraftField
+import it.finanze.app.draft.DraftLine
+import it.finanze.app.draft.DraftRepository
+import it.finanze.app.draft.LineRole
+import it.finanze.app.draft.PersonRef
+import it.finanze.app.draft.ReceiptPlan
+import it.finanze.app.draft.engine.Catalog
+import it.finanze.app.draft.engine.DraftEngine
+import it.finanze.app.draft.engine.EngineEvent
+import it.finanze.app.draft.engine.EngineOffline
+import it.finanze.app.draft.engine.OcrLine
+import it.finanze.app.draft.engine.toDraft
+import it.finanze.app.draft.planReceipt
+import java.io.IOException
+import java.time.Instant
+import java.time.ZoneId
+import java.util.UUID
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
+
+enum class DraftPhase { Reading, Thinking, Ready }
+
+/** Una riga del diario dell'analisi: `running` finché il motore non passa al passo dopo. */
+data class DiaryLine(val text: String, val running: Boolean)
+
+/**
+ * Stato della bozza. [diary] tiene gli ultimi 3 passi; [ocrLines] sono le righe lette dalla foto e [lit] gli indici di
+ * quelle già capite; [lines] sono le righe capite finora, poi quelle della bozza. [draft] e [plan] ci sono solo a
+ * analisi finita ([DraftPhase.Ready]). [notice] è un avviso per l'utente.
+ */
+data class DraftUi(
+    val phase: DraftPhase = DraftPhase.Thinking,
+    val percent: Int = 0,
+    val diary: List<DiaryLine> = emptyList(),
+    val ocrLines: List<OcrLine> = emptyList(),
+    val lit: Set<Int> = emptySet(),
+    val lines: List<DraftLine> = emptyList(),
+    val plan: ReceiptPlan? = null,
+    val draft: Draft? = null,
+    val notice: String? = null,
+)
+
+/**
+ * Sessione di una bozza: fa girare il motore scelto da [engineFor] e, se fallisce un motore diverso da [fallback]
+ * (Gemini senza rete, con un errore o senza chiave), passa al motore del telefono. La bozza si salva a ogni riga
+ * capita e a ogni modifica; il risultato finale del motore sostituisce le righe capite strada facendo.
+ * Al blocco la sessione svuota il ViewModel e l'analisi si ferma: [resume] la riprende dall'inizio, o mostra la bozza
+ * se era già finita. Nulla si scrive fra le transazioni senza [confirm]. [clock] è in millisecondi.
+ */
+class DraftViewModel(
+    private val engineFor: () -> DraftEngine,
+    private val fallback: DraftEngine,
+    private val catalog: suspend () -> Catalog,
+    private val repo: DraftRepository,
+    private val writer: LocalWriter,
+    private val clock: () -> Long,
+    private val newId: () -> String = { UUID.randomUUID().toString() },
+) : ViewModel() {
+
+    private val state = MutableStateFlow(DraftUi())
+    val ui: StateFlow<DraftUi> = state.asStateFlow()
+
+    /** La bozza aperta: id, frase, foto e l'elenco con cui è stata analizzata. */
+    private class Session(val id: String, val phrase: String, val photoPath: String?, val catalog: Catalog)
+
+    private var session: Session? = null
+    private var analysis: Job? = null
+    private var saving: Job? = null
+
+    fun start(photo: ByteArray?, phrase: String) {
+        analysis?.cancel()
+        val id = newId()
+        analysis = viewModelScope.launch {
+            val path = photo?.let {
+                try {
+                    repo.savePhoto(id, it)
+                } catch (_: IllegalStateException) {
+                    null
+                } catch (_: IOException) {
+                    null
+                }
+            }
+            analyze(id, photo, phrase, path)
+        }
+    }
+
+    fun resume(id: String) {
+        analysis?.cancel()
+        analysis = viewModelScope.launch {
+            val pending = repo.load(id) ?: return@launch
+            val d = pending.draft
+            if (pending.complete) {
+                session = Session(id, pending.phrase, d.photoPath, catalog())
+                show(d, DraftUi(phase = DraftPhase.Ready, percent = 100))
+            } else {
+                analyze(id, d.photoPath?.let(repo::photo), pending.phrase, d.photoPath)
+            }
+        }
+    }
+
+    /** Ferma l'analisi e scarta bozza e foto. */
+    fun cancel() {
+        val running = analysis
+        val id = session?.id
+        session = null
+        analysis = null
+        state.value = DraftUi()
+        viewModelScope.launch {
+            running?.cancelAndJoin()
+            saving?.join()
+            if (id != null) repo.discard(id)
+        }
+    }
+
+    fun setRole(lineIdx: Int, role: LineRole, people: List<PersonRef>, shares: List<Int>, paidBy: PersonRef?) = edit { d ->
+        d.copy(
+            lines = d.lines.mapIndexed { i, l ->
+                if (i == lineIdx) l.copy(role = role, people = people, shares = shares, paidBy = paidBy) else l
+            },
+        )
+    }
+
+    /** Modifica la bozza pronta e la salva. */
+    fun edit(transform: (Draft) -> Draft) {
+        val s = session ?: return
+        val d = state.value.draft ?: return
+        val next = transform(d)
+        show(next, state.value)
+        persist(next, s.phrase, complete = true)
+    }
+
+    /**
+     * Registra la bozza: le transazioni del piano vanno in coda e la bozza si cancella. Restituisce l'id del gruppo,
+     * o null se non c'è una bozza pronta, l'app è bloccata o manca la categoria.
+     */
+    suspend fun confirm(): String? {
+        val s = state.value
+        val d = s.draft ?: return null
+        val plan = s.plan ?: return null
+        analysis?.cancelAndJoin()
+        saving?.join()
+        val timeMs = d.time ?: clock()
+        val offset = ZoneId.systemDefault().rules.getOffset(Instant.ofEpochMilli(timeMs)).totalSeconds / 60
+        val groupId = try {
+            writer.saveReceipt(plan, d, timeMs / 1000, offset)
+        } catch (e: IllegalStateException) {
+            state.update { it.copy(notice = e.message) }
+            return null
+        } ?: return null
+        session = null
+        state.value = DraftUi()
+        return groupId
+    }
+
+    private suspend fun analyze(id: String, photo: ByteArray?, phrase: String, photoPath: String?) {
+        val cat = catalog()
+        val s = Session(id, phrase, photoPath, cat)
+        session = s
+        state.value = DraftUi(phase = if (photo != null) DraftPhase.Reading else DraftPhase.Thinking)
+        val now = clock()
+        val primary = engineFor()
+        val failure = runEngine(primary, s, photo, now) ?: return
+        if (primary === fallback) return failed()
+        diary(if (failure is EngineOffline) OFFLINE else NO_GEMINI)
+        state.update { it.copy(lines = emptyList(), lit = emptySet()) }
+        if (runEngine(fallback, s, photo, now) != null) failed()
+    }
+
+    /** Fa girare [engine] fino in fondo; restituisce l'errore, o null se è andato bene. La cancellazione passa. */
+    private suspend fun runEngine(engine: DraftEngine, s: Session, photo: ByteArray?, now: Long): Throwable? = try {
+        engine.run(photo, s.phrase, now, s.catalog).collect { on(it, s, now) }
+        null
+    } catch (e: CancellationException) {
+        throw e
+    } catch (e: Exception) {
+        e
+    }
+
+    private fun on(event: EngineEvent, s: Session, now: Long) {
+        if (event !is EngineEvent.LineRead) {
+            state.update {
+                val reading = it.phase == DraftPhase.Reading
+                if (reading && (it.ocrLines.isNotEmpty() || event is EngineEvent.LineParsed)) it.copy(phase = DraftPhase.Thinking) else it
+            }
+        }
+        when (event) {
+            is EngineEvent.LineRead -> state.update { it.copy(ocrLines = it.ocrLines + event.line) }
+            is EngineEvent.Diary -> diary(event.text)
+            is EngineEvent.Progress -> state.update { it.copy(percent = maxOf(it.percent, event.percent)) }
+            is EngineEvent.LineParsed -> {
+                state.update { ui ->
+                    val match = ui.ocrLines.indices.firstOrNull { i ->
+                        i !in ui.lit && ui.ocrLines[i].text.contains(event.line.text, ignoreCase = true)
+                    }
+                    ui.copy(lines = ui.lines + event.line, lit = if (match == null) ui.lit else ui.lit + match)
+                }
+                persist(partial(s, state.value.lines), s.phrase, complete = false)
+            }
+            is EngineEvent.Done -> {
+                val d = event.output.toDraft(s.catalog, s.id, s.photoPath, now)
+                show(d, state.value.copy(phase = DraftPhase.Ready, percent = 100, diary = state.value.diary.map { it.copy(running = false) }))
+                persist(d, s.phrase, complete = true)
+            }
+        }
+    }
+
+    private fun diary(text: String) = state.update { ui ->
+        ui.copy(diary = (ui.diary.map { it.copy(running = false) } + DiaryLine(text, running = true)).takeLast(MAX_DIARY))
+    }
+
+    private fun failed() = state.update { ui ->
+        ui.copy(phase = DraftPhase.Ready, diary = ui.diary.map { it.copy(running = false) }, notice = FAILED)
+    }
+
+    /** Mostra [d] con il suo piano sopra [base]. */
+    private fun show(d: Draft, base: DraftUi) {
+        val userAccount = d.accountId ?: session?.catalog?.defaultAccountId ?: return
+        state.value = base.copy(draft = d, lines = d.lines, plan = planReceipt(d, userAccount))
+    }
+
+    /** La bozza a metà analisi: le righe capite finora, tutto il resto incerto. */
+    private fun partial(s: Session, lines: List<DraftLine>) = Draft(
+        id = s.id,
+        place = null,
+        placeTagId = null,
+        time = null,
+        receiptTotalCents = null,
+        lines = lines,
+        categoryId = null,
+        accountId = s.catalog.defaultAccountId,
+        tagIds = emptyList(),
+        uncertain = setOf(DraftField.PLACE, DraftField.TIME, DraftField.CATEGORY),
+        photoPath = s.photoPath,
+    )
+
+    /** Salva in ordine: ogni salvataggio aspetta il precedente. */
+    private fun persist(d: Draft, phrase: String, complete: Boolean) {
+        val previous = saving
+        saving = viewModelScope.launch {
+            previous?.join()
+            repo.save(d, phrase, complete)
+        }
+    }
+
+    private companion object {
+        const val MAX_DIARY = 3
+        const val OFFLINE = "Senza rete: analisi sul telefono"
+        const val NO_GEMINI = "Gemini non disponibile: analisi sul telefono"
+        const val FAILED = "Analisi non riuscita"
+    }
+}

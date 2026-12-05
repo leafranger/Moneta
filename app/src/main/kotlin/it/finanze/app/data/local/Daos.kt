@@ -131,6 +131,10 @@ abstract class DraftDao {
 
     @Query("DELETE FROM drafts WHERE id = :id")
     abstract suspend fun delete(id: String)
+
+    /** La bozza toccata per ultima, se ce n'è una. */
+    @Query("SELECT * FROM drafts ORDER BY updatedAt DESC LIMIT 1")
+    abstract fun latest(): Flow<DraftEntity?>
 }
 
 /** Righe e foto degli scontrini confermati. */
