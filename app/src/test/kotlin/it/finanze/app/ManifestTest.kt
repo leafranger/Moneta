@@ -52,6 +52,14 @@ class ManifestTest {
         assertTrue(BuildConfig.VERSION_CODE >= 2)
     }
 
+    // ML Kit porta con sé l'invio di statistiche a Google: senza il backend registrato non parte nulla
+    @Test
+    fun nessunInvioDiStatisticheAGoogle() {
+        val service = android.content.ComponentName(app, "com.google.android.datatransport.runtime.backends.TransportBackendDiscovery")
+        val meta = app.packageManager.getServiceInfo(service, PackageManager.GET_META_DATA).metaData
+        assertTrue(meta == null || meta.keySet().none { it.startsWith("backend:") })
+    }
+
     @Test
     fun ilDebugNonInstalla() {
         assertFalse(BuildConfig.UPDATES_INSTALLABLE)

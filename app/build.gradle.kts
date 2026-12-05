@@ -32,6 +32,8 @@ android {
         versionCode = 5
         versionName = "0.3.3"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
+        // Solo il telefono vero (arm64): le librerie native di ML Kit e LiteRT-LM per gli altri processori pesano decine di MB
+        ndk { abiFilters += "arm64-v8a" }
 
         buildConfigField("String", "GITHUB_TOKEN", "\"$githubToken\"")
         buildConfigField("String", "GITHUB_OWNER", "\"leafranger\"")

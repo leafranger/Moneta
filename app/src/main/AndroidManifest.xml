@@ -1,5 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
-<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:tools="http://schemas.android.com/tools">
 
     <uses-permission android:name="android.permission.INTERNET" />
     <!-- Aggiornamenti scaricati dalle release su GitHub -->
@@ -19,6 +20,16 @@
         <!-- GPU per il modello sul telefono, se il telefono le ha -->
         <uses-native-library android:name="libvndksupport.so" android:required="false" />
         <uses-native-library android:name="libOpenCL.so" android:required="false" />
+
+        <!-- ML Kit legge le foto sul telefono ma porta con sé l'invio di statistiche d'uso a Google (datatransport, backend
+             "cct"). Senza il backend registrato non esce nulla: con Gemini spento nessuna richiesta va verso Google -->
+        <service
+            android:name="com.google.android.datatransport.runtime.backends.TransportBackendDiscovery"
+            android:exported="false">
+            <meta-data
+                android:name="backend:com.google.android.datatransport.cct.CctBackendFactory"
+                tools:node="remove" />
+        </service>
 
         <!-- Esito dell'installazione di un aggiornamento (solo da PackageInstaller) -->
         <receiver
