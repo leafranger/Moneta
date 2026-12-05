@@ -12,6 +12,7 @@ import it.finanze.app.draft.bench.loadBenchCases
 import it.finanze.app.draft.engine.Catalog
 import it.finanze.app.draft.engine.EngineEvent
 import it.finanze.app.draft.engine.LiteRtRuntime
+import it.finanze.app.draft.engine.LlmBackend
 import it.finanze.app.draft.engine.LlmRuntime
 import it.finanze.app.draft.engine.ModelInfo
 import it.finanze.app.draft.engine.ModelStore
@@ -30,40 +31,54 @@ import java.io.File
 
 /**
  * Banco di prova del modello sul telefono. Si lancia solo a mano, con il telefono collegato:
- * `adb shell am instrument -w -e class it.finanze.app.ModelBenchTest it.finanze.app.debug.test/androidx.test.runner.AndroidJUnitRunner`
- * e si legge con `adb logcat -s ModelBench`.
+ * `adb shell am instrument -w -e class it.finanze.app.ModelBenchTest [-e backend gpu|cpu] [-e model <file>.litertlm]
+ *   it.finanze.app.debug.test/androidx.test.runner.AndroidJUnitRunner`
  *
- * I casi stanno in `/sdcard/Android/data/it.finanze.app.debug/files/bench/` (formato in `BenchCases.kt`). Il modello
- * è quello installato; se manca, si importa il `.litertlm` messo in `files/` accanto a un `<file>.sha256` con il suo hash.
- * Senza casi o senza modello il test si salta.
+ * I casi stanno in `/sdcard/Android/data/it.finanze.app.debug/files/bench/` (formato in `BenchCases.kt`).
+ * Il modello: con `-e model` quel file di `files/`, importato se non è già quello installato; senza, quello installato
+ * o il primo `.litertlm` di `files/`. Ogni modello da importare ha accanto un `<file>.sha256` con il suo hash.
+ * `-e backend` (gpu predefinito): con gpu si prova la GPU e, se non carica il modello, il processore.
+ *
+ * Ogni riga va su logcat (`adb logcat -s ModelBench`) e in coda a `files/bench-results.txt`; la risposta grezza del
+ * modello di ogni prova va in `files/bench-raw/<caso>-<phrase|receipt>.txt`. Senza casi o senza modello il test si salta.
  */
 @RunWith(AndroidJUnit4::class)
 class ModelBenchTest {
     private val context = InstrumentationRegistry.getInstrumentation().targetContext
+    private val args = InstrumentationRegistry.getArguments()
+    private val files = context.getExternalFilesDir(null)!!
+    private val results = File(files, "bench-results.txt")
+    private val raw = File(files, "bench-raw")
 
     @Test
     fun banco() = runBlocking {
-        val files = context.getExternalFilesDir(null)!!
+        log("--- Banco ${java.util.Date()}")
         val cases = loadBenchCases(File(files, "bench"))
         assumeTrue("Nessun caso in ${File(files, "bench")}", cases.isNotEmpty())
         val store = ModelStore(ModelStore.appDir(context))
-        val model = store.installed() ?: importFrom(store, files)
+        val requested = args.getString("model")
+        val model = if (requested != null) modelFile(store, File(files, requested)) else store.installed() ?: importFrom(store, files)
         assumeTrue("Nessun modello installato né da importare in $files", model != null)
-        log("Modello ${model!!.file.name}: ${model.sizeBytes / 1_048_576} MB, sha256 ${model.sha256}")
+        log("Modello ${requested ?: model!!.file.name}: ${model!!.sizeBytes / 1_048_576} MB, sha256 ${model.sha256}")
+        val preferred = if (args.getString("backend").equals("cpu", ignoreCase = true)) LlmBackend.CPU else LlmBackend.GPU
 
         val catalog = benchCatalog(cases)
-        LiteRtRuntime(model.file.path, context.cacheDir.path).use { real ->
+        LiteRtRuntime(model.file.path, context.cacheDir.path, preferred).use { real ->
             val runtime = CountingRuntime(real)
             // Niente limite di tempo: il banco misura anche i modelli lenti
             val engine = OnDeviceEngine({ recognizeText(it) }, { runtime }, RuleParser(), timeoutMs = Long.MAX_VALUE)
-            val start = System.nanoTime()
+            var start = System.nanoTime()
+            val used = real.load()
+            log("Backend chiesto $preferred, usato $used, caricamento ${ms(start)} ms")
+            start = System.nanoTime()
             runtime.generate("Rispondi solo: ok").toList()
-            log("Caricamento e prima risposta: ${ms(start)} ms")
+            log("Prima risposta: ${ms(start)} ms")
+            raw.mkdirs()
 
             var correct = 0
             for (case in cases) {
-                val phrase = if (case.phrase.isBlank()) null else run(engine, case, null, catalog, runtime)
-                val receipt = case.photo?.let { run(engine, case, it.readBytes(), catalog, runtime) }
+                val phrase = if (case.phrase.isBlank()) null else run(engine, case, null, catalog, runtime, "phrase")
+                val receipt = case.photo?.let { run(engine, case, it.readBytes(), catalog, runtime, "receipt") }
                 val result = receipt ?: phrase ?: continue
                 val problems = checkCase(case.expected, result.draft)
                 if (problems.isEmpty()) correct++
@@ -79,15 +94,35 @@ class ModelBenchTest {
 
     private class Run(val ms: Long, val tokensPerSecond: String, val fallback: Boolean, val draft: Draft)
 
-    private suspend fun run(engine: OnDeviceEngine, case: BenchCase, photo: ByteArray?, catalog: Catalog, runtime: CountingRuntime): Run {
+    private suspend fun run(
+        engine: OnDeviceEngine,
+        case: BenchCase,
+        photo: ByteArray?,
+        catalog: Catalog,
+        runtime: CountingRuntime,
+        kind: String,
+    ): Run {
         val now = System.currentTimeMillis()
         runtime.reset()
         val start = System.nanoTime()
         val events = engine.run(photo, case.phrase, now, catalog).toList()
         val elapsed = ms(start)
+        File(raw, "${case.name}-$kind.txt").writeText(runtime.text())
         val done = events.last() as EngineEvent.Done
         val fallback = events.any { it is EngineEvent.Diary && it.text.startsWith("Modello non disponibile") }
         return Run(elapsed, runtime.tokensPerSecond(), fallback, done.output.toDraft(catalog, case.name, null, now))
+    }
+
+    /** Il modello [file], importato se non è quello installato (stesso hash del suo `.sha256`). */
+    private suspend fun modelFile(store: ModelStore, file: File): ModelInfo? {
+        val sha = File(file.parentFile, "${file.name}.sha256").takeIf { it.isFile }?.readText()?.trim()?.take(64)
+        if (!file.isFile || sha == null) {
+            log("Manca ${file.name} o ${file.name}.sha256 in ${file.parent}")
+            return null
+        }
+        store.installed()?.takeIf { it.sha256.equals(sha, ignoreCase = true) }?.let { return it }
+        log("Importo ${file.name}")
+        return store.import(file.inputStream(), sha).onFailure { log("Importazione non riuscita: ${it.message}") }.getOrNull()
     }
 
     /** Importa il primo `.litertlm` di [dir] che ha accanto il suo `.sha256`. */
@@ -101,27 +136,35 @@ class ModelBenchTest {
     /** Conta i pezzi della risposta, ciascuno circa un token, dal primo all'ultimo. */
     private class CountingRuntime(private val inner: LlmRuntime) : LlmRuntime {
         private var chunks = 0
+        private val received = StringBuilder()
         private var first = 0L
         private var last = 0L
 
         fun reset() {
             chunks = 0
+            received.clear()
             first = 0L
             last = 0L
         }
+
+        /** La risposta grezza dell'ultima prova. */
+        fun text(): String = received.toString()
 
         fun tokensPerSecond(): String =
             if (chunks < 2) "-" else "%.1f".format((chunks - 1) * 1e9 / (last - first))
 
         override suspend fun generate(prompt: String): Flow<String> = inner.generate(prompt).onEach {
             last = System.nanoTime()
+            received.append(it)
             if (chunks++ == 0) first = last
         }
     }
 
     private fun ms(start: Long) = (System.nanoTime() - start) / 1_000_000
 
+    /** Su logcat e in coda al file dei risultati, subito: se il test si interrompe resta tutto fino a lì. */
     private fun log(text: String) {
         Log.i("ModelBench", text)
+        results.appendText(text + "\n")
     }
 }
