@@ -1,5 +1,6 @@
 package it.finanze.app.draft.engine
 
+import android.util.Log
 import com.google.ai.edge.litertlm.Backend
 import com.google.ai.edge.litertlm.Content
 import com.google.ai.edge.litertlm.ConversationConfig
@@ -21,16 +22,69 @@ interface LlmRuntime {
     suspend fun generate(prompt: String): Flow<String>
 }
 
-/** LiteRT-LM sul processore: carica il modello alla prima richiesta e apre una conversazione nuova per ognuna. */
-class LiteRtRuntime(private val modelPath: String, private val cacheDir: String? = null) : LlmRuntime, AutoCloseable {
+/** Dove gira il modello: la GPU (OpenCL) è molto più veloce, il processore va sempre. */
+enum class LlmBackend { GPU, CPU }
+
+/**
+ * Prova i backend nell'ordine e restituisce il primo che si carica, con il suo nome. Se nessuno si carica rilancia
+ * l'ultimo errore, con i precedenti allegati.
+ */
+internal fun <E> loadFirst(order: List<LlmBackend>, load: (LlmBackend) -> E): Pair<E, LlmBackend> {
+    val errors = mutableListOf<Exception>()
+    for (backend in order) {
+        try {
+            return load(backend) to backend
+        } catch (e: Exception) {
+            errors += e
+        }
+    }
+    throw errors.last().apply { errors.dropLast(1).forEach { addSuppressed(it) } }
+}
+
+/**
+ * LiteRT-LM: carica il modello alla prima richiesta e apre una conversazione nuova per ognuna. Con [preferred] GPU
+ * prova la GPU e, se non si carica, il processore. [cacheDir] tiene i file preparati al primo caricamento.
+ */
+class LiteRtRuntime(
+    private val modelPath: String,
+    private val cacheDir: String? = null,
+    private val preferred: LlmBackend = LlmBackend.GPU,
+) : LlmRuntime, AutoCloseable {
     private var engine: Engine? = null
 
-    /** Il caricamento blocca il thread per qualche secondo: si fa fuori dal thread principale, una volta sola. */
+    /** Il backend in uso, dopo il caricamento. */
+    @Volatile
+    var backend: LlmBackend? = null
+        private set
+
+    /** Carica il modello se non è già caricato e dice dove gira. Blocca per qualche secondo: fuori dal thread principale. */
+    suspend fun load(): LlmBackend {
+        engine()
+        return backend!!
+    }
+
     private suspend fun engine(): Engine = withContext(Dispatchers.Default) {
         synchronized(this@LiteRtRuntime) {
-            engine ?: Engine(EngineConfig(modelPath = modelPath, backend = Backend.CPU(), maxNumTokens = MAX_TOKENS, cacheDir = cacheDir))
-                .also { it.initialize() }
-                .also { engine = it }
+            engine ?: run {
+                val order = if (preferred == LlmBackend.GPU) listOf(LlmBackend.GPU, LlmBackend.CPU) else listOf(LlmBackend.CPU)
+                val (loaded, used) = loadFirst(order) { b ->
+                    val native = if (b == LlmBackend.GPU) Backend.GPU() else Backend.CPU()
+                    Engine(EngineConfig(modelPath = modelPath, backend = native, maxNumTokens = MAX_TOKENS, cacheDir = cacheDir))
+                        .also { e ->
+                            try {
+                                e.initialize()
+                            } catch (t: Exception) {
+                                e.close()
+                                Log.w(TAG, "Modello non caricato su $b: ${t.message}")
+                                throw t
+                            }
+                        }
+                }
+                Log.i(TAG, "Modello caricato su $used")
+                backend = used
+                engine = loaded
+                loaded
+            }
         }
     }
 
@@ -51,9 +105,12 @@ class LiteRtRuntime(private val modelPath: String, private val cacheDir: String?
     override fun close() = synchronized(this) {
         engine?.close()
         engine = null
+        backend = null
     }
 
     private companion object {
+        const val TAG = "LiteRtRuntime"
+
         /** Prompt (istruzioni, elenco, esempi, righe) più risposta. */
         const val MAX_TOKENS = 4096
     }
