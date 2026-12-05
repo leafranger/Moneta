@@ -6,16 +6,23 @@ import com.google.ai.edge.litertlm.Content
 import com.google.ai.edge.litertlm.ConversationConfig
 import com.google.ai.edge.litertlm.Engine
 import com.google.ai.edge.litertlm.EngineConfig
+import com.google.ai.edge.litertlm.Message
+import com.google.ai.edge.litertlm.MessageCallback
 import com.google.ai.edge.litertlm.SamplerConfig
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.channels.awaitClose
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.FlowCollector
+import kotlinx.coroutines.flow.buffer
+import kotlinx.coroutines.flow.callbackFlow
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
+import java.util.concurrent.atomic.AtomicBoolean
 
 /** Un modello di testo: dal prompt, la risposta a pezzi man mano che la genera. */
 interface LlmRuntime {
@@ -97,18 +104,47 @@ class LiteRtRuntime(
         }
     }
 
+    /** I token dell'ultima conversazione (prompt più risposta), se il runtime li ha dati. */
+    @Volatile
+    var lastTokenCount: Int? = null
+        private set
+
     override suspend fun generate(prompt: String): Flow<String> {
         val engine = engine()
         // topK 1: sempre il token più probabile, così la stessa domanda dà la stessa risposta
-        val config = ConversationConfig(samplerConfig = SamplerConfig(topK = 1, topP = 1.0, temperature = 1.0))
-        return flow {
-            engine.createConversation(config).use { conversation ->
-                conversation.sendMessageAsync(prompt).collect { message ->
+        val config = ConversationConfig(
+            samplerConfig = SamplerConfig(topK = 1, topP = 1.0, temperature = 1.0),
+            maxOutputToken = MAX_OUTPUT_TOKENS,
+        )
+        // Callback nostra invece del Flow della libreria: quello usa trySend su un canale limitato e perde i pezzi
+        // se chi legge resta indietro; qui il canale è senza limite e si sa se la risposta è finita o interrotta.
+        return callbackFlow {
+            val conversation = engine.createConversation(config)
+            val finished = AtomicBoolean(false)
+            conversation.sendMessageAsync(prompt, object : MessageCallback {
+                override fun onMessage(message: Message) {
                     val text = message.contents.contents.filterIsInstance<Content.Text>().joinToString("") { it.text }
-                    if (text.isNotEmpty()) emit(text)
+                    if (text.isNotEmpty()) trySend(text)
                 }
+
+                override fun onDone() {
+                    finished.set(true)
+                    lastTokenCount = runCatching { conversation.getTokenCount() }.getOrNull()
+                    Log.i(TAG, "Risposta finita, ${lastTokenCount ?: "?"} token nella conversazione")
+                    close()
+                }
+
+                override fun onError(throwable: Throwable) {
+                    finished.set(true)
+                    Log.w(TAG, "Risposta interrotta", throwable)
+                    close(throwable)
+                }
+            })
+            awaitClose {
+                if (!finished.get()) runCatching { conversation.cancelProcess() }
+                runCatching { conversation.close() }
             }
-        }.flowOn(Dispatchers.Default)
+        }.buffer(Channel.UNLIMITED).flowOn(Dispatchers.Default)
     }
 
     override fun close() = synchronized(this) {
@@ -120,8 +156,11 @@ class LiteRtRuntime(
     private companion object {
         const val TAG = "LiteRtRuntime"
 
-        /** Prompt (istruzioni, elenco, esempi, righe) più risposta. */
+        /** Prompt (istruzioni, elenco, esempi, righe) più risposta; il banco registra quanti ne usa davvero. */
         const val MAX_TOKENS = 4096
+
+        /** Una bozza di 20 righe sta in circa 800 token: oltre, la risposta è andata fuori strada. */
+        const val MAX_OUTPUT_TOKENS = 1536
     }
 }
 
@@ -162,7 +201,7 @@ class OnDeviceEngine(
             val expected = lines.count { PRICE.containsMatchIn(it.text) }.coerceAtLeast(1)
             val text = StringBuilder()
             val scanner = LineObjects()
-            var parsed = 0
+            val parsed = mutableListOf<EngineLine>()
             var failed = false
             withTimeoutOrNull(timeoutMs) {
                 val stream = attempt { llm.generate(buildPrompt(lines, phrase, now, catalog)) }
@@ -175,15 +214,23 @@ class OnDeviceEngine(
                     for (obj in scanner.feed(chunk)) {
                         val line = lenientDecode("""{"lines":[$obj]}""")?.lines?.singleOrNull() ?: continue
                         val draftLine = EngineOutput(lines = listOf(line)).toDraft(catalog, "", null, now).lines.single()
-                        parsed++
+                        parsed += line
                         emit(EngineEvent.Diary("Ho capito ${draftLine.text}"))
                         emit(EngineEvent.LineParsed(draftLine))
-                        progress(25 + 70 * minOf(parsed, expected) / (expected + 1))
+                        progress(25 + 70 * minOf(parsed.size, expected) / (expected + 1))
                     }
                 }
-            }.takeIf { !failed }
-                ?.let { lenientDecode(scanner.mainObject() ?: text.toString()) }
-                ?.takeIf { it.lines.isNotEmpty() }
+            }.takeIf { !failed }?.let {
+                val whole = lenientDecode(scanner.mainObject() ?: text.toString())
+                when {
+                    whole != null -> whole.takeIf { it.lines.isNotEmpty() }
+                    // Risposta finita a metà: le righe già chiuse sono buone, gli altri campi restano incerti
+                    parsed.isNotEmpty() -> EngineOutput(lines = parsed.toList()).also {
+                        emit(EngineEvent.Diary("Risposta incompleta: tengo le righe lette"))
+                    }
+                    else -> null
+                }
+            }
         }
 
         if (output != null) {

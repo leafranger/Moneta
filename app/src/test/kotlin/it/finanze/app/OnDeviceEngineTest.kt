@@ -100,6 +100,16 @@ class OnDeviceEngineTest {
     }
 
     @Test
+    fun rispostaTroncataTieneLeRigheChiuse() = runTest {
+        val cut = json.substringBefore("],\"categoryId\"")
+        val runtime = FakeRuntime(cut.chunked(7))
+        val events = OnDeviceEngine(ocr, { runtime }, RuleParser()).run(byteArrayOf(1), "", now, catalog).toList()
+        assertTrue(EngineEvent.Diary("Modello non disponibile: bozza semplice") !in events)
+        val out = (events.last() as EngineEvent.Done).output
+        assertEquals(listOf("Panino", "Spritz {grande}"), out.lines.map { it.text })
+    }
+
+    @Test
     fun jsonSenzaRigheParser() = runTest {
         val empty = FakeRuntime(listOf("""{"categoryId":"10","lines":[]}"""))
         val events = OnDeviceEngine(ocr, { empty }, RuleParser()).run(null, "panino 3 €", now, catalog).toList()
