@@ -13,8 +13,6 @@ import kotlinx.coroutines.flow.FlowCollector
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.flowOn
-import kotlinx.coroutines.sync.Mutex
-import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 
@@ -25,14 +23,15 @@ interface LlmRuntime {
 
 /** LiteRT-LM sul processore: carica il modello alla prima richiesta e apre una conversazione nuova per ognuna. */
 class LiteRtRuntime(private val modelPath: String, private val cacheDir: String? = null) : LlmRuntime, AutoCloseable {
-    private val lock = Mutex()
     private var engine: Engine? = null
 
-    private suspend fun engine(): Engine = lock.withLock {
-        engine ?: withContext(Dispatchers.Default) {
-            Engine(EngineConfig(modelPath = modelPath, backend = Backend.CPU(), maxNumTokens = MAX_TOKENS, cacheDir = cacheDir))
+    /** Il caricamento blocca il thread per qualche secondo: si fa fuori dal thread principale, una volta sola. */
+    private suspend fun engine(): Engine = withContext(Dispatchers.Default) {
+        synchronized(this@LiteRtRuntime) {
+            engine ?: Engine(EngineConfig(modelPath = modelPath, backend = Backend.CPU(), maxNumTokens = MAX_TOKENS, cacheDir = cacheDir))
                 .also { it.initialize() }
-        }.also { engine = it }
+                .also { engine = it }
+        }
     }
 
     override suspend fun generate(prompt: String): Flow<String> {
@@ -49,7 +48,7 @@ class LiteRtRuntime(private val modelPath: String, private val cacheDir: String?
         }.flowOn(Dispatchers.Default)
     }
 
-    override fun close() {
+    override fun close() = synchronized(this) {
         engine?.close()
         engine = null
     }
@@ -116,7 +115,9 @@ class OnDeviceEngine(
                         progress(25 + 70 * minOf(parsed, expected) / (expected + 1))
                     }
                 }
-            }.takeIf { !failed }?.let { lenientDecode(text.toString()) }
+            }.takeIf { !failed }
+                ?.let { lenientDecode(scanner.mainObject() ?: text.toString()) }
+                ?.takeIf { it.lines.isNotEmpty() }
         }
 
         if (output != null) {
@@ -124,8 +125,13 @@ class OnDeviceEngine(
             emit(EngineEvent.Done(output))
         } else {
             emit(EngineEvent.Diary(FALLBACK))
+            val receipt = receiptRows(lines)
             rules.run(photo, phrase, now, catalog).collect { event ->
-                if (event is EngineEvent.Progress) progress(event.percent) else emit(event)
+                when (event) {
+                    is EngineEvent.Progress -> progress(event.percent)
+                    is EngineEvent.Done -> emit(EngineEvent.Done(event.output.withReceipt(receipt)))
+                    else -> emit(event)
+                }
             }
         }
     }
@@ -147,7 +153,7 @@ private inline fun <T> attempt(block: () -> T): T? = try {
 
 /**
  * Legge a pezzi il JSON del modello e restituisce, appena si chiudono, gli oggetti dell'array `lines` dell'oggetto
- * principale. Ignora il testo prima della prima graffa e tutto quello che segue la fine dell'oggetto.
+ * principale, il primo che ha `lines`. Ignora il testo e gli oggetti che lo precedono e tutto quello che lo segue.
  */
 internal class LineObjects {
     private val buffer = StringBuilder()
@@ -158,14 +164,16 @@ internal class LineObjects {
     private var lastKey: String? = null
     private var linesLevel = -1
     private var objectStart = -1
-    private var finished = false
+    private var mainStart = -1
+    private var hasLines = false
+    private var main: String? = null
 
     fun feed(chunk: String): List<String> {
         val found = mutableListOf<String>()
         val from = buffer.length
         buffer.append(chunk)
         for (i in from until buffer.length) {
-            if (finished) break
+            if (main != null) break
             val c = buffer[i]
             if (inString) {
                 when {
@@ -185,7 +193,11 @@ internal class LineObjects {
                 }
                 '{', '[' -> {
                     if (c == '{' && stack.size == linesLevel) objectStart = i
-                    if (c == '[' && stack.size == 1 && lastKey == "lines") linesLevel = 2
+                    if (c == '[' && stack.size == 1 && lastKey == "lines") {
+                        linesLevel = 2
+                        hasLines = true
+                    }
+                    if (stack.isEmpty()) mainStart = i
                     stack.addLast(c)
                 }
                 '}', ']' -> if (stack.isNotEmpty()) {
@@ -195,10 +207,52 @@ internal class LineObjects {
                         objectStart = -1
                     }
                     if (c == ']' && stack.size == 1) linesLevel = -1
-                    if (stack.isEmpty()) finished = true
+                    // Un oggetto senza "lines" (un esempio nel preambolo) non è la risposta: si continua a cercare
+                    if (stack.isEmpty()) {
+                        if (hasLines) main = buffer.substring(mainStart, i + 1)
+                        lastKey = null
+                        linesLevel = -1
+                        objectStart = -1
+                    }
                 }
             }
         }
         return found
     }
+
+    /** L'oggetto principale, quello con `lines`, se si è già chiuso. */
+    fun mainObject(): String? = main
 }
+
+/** Le righe di uno scontrino lette senza modello: le voci con un prezzo, tutte dell'utente, e il totale se c'è. */
+internal data class ReceiptRows(val lines: List<EngineLine>, val totalCents: Long?)
+
+private val ROW_PRICE = Regex("""(-\s*)?(\d{1,3}(?:\.\d{3})+|\d+),(\d{2})(?!\d)""")
+private val NOT_ITEM = Regex("""\b(totale|subtotale|iva|contante|contanti|pagamento|resto|importo pagato|carta|bancomat|non fiscale)\b""")
+private val TOTAL = Regex("""\btotale\b""")
+
+/** Dalle righe lette: le voci (testo e ultimo prezzo della riga), saltando totali, pagamenti, IVA e sconti. */
+internal fun receiptRows(rows: List<OcrLine>): ReceiptRows {
+    var total: Long? = null
+    val items = mutableListOf<EngineLine>()
+    for (row in rows) {
+        val price = ROW_PRICE.findAll(row.text).lastOrNull() ?: continue
+        val cents = price.groupValues[2].replace(".", "").toLong() * 100 + price.groupValues[3].toLong()
+        val folded = foldText(row.text)
+        if (TOTAL.containsMatchIn(folded)) {
+            if (total == null) total = cents
+            continue
+        }
+        if (NOT_ITEM.containsMatchIn(folded) || price.groupValues[1].isNotEmpty()) continue
+        val text = row.text.removeRange(price.range).replace("€", "").trim()
+        if (text.none { it.isLetter() }) continue
+        items += EngineLine(text = text, amountCents = cents, role = "MINE")
+    }
+    return ReceiptRows(items, total)
+}
+
+/** Il risultato del parser con le voci dello scontrino: le righe della foto prendono il posto di quelle della frase. */
+private fun EngineOutput.withReceipt(receipt: ReceiptRows): EngineOutput = copy(
+    lines = receipt.lines.ifEmpty { lines },
+    receiptTotalCents = receipt.totalCents ?: receiptTotalCents,
+)

@@ -73,6 +73,40 @@ class OnDeviceEngineTest {
     }
 
     @Test
+    fun senzaModelloConFotoLeRigheRestanoMie() = runTest {
+        val rows = listOf(
+            OcrLine("BAR CENTRALE", null), OcrLine("PANINO 3,00", null), OcrLine("SPRITZ 5,00 €", null),
+            OcrLine("SUBTOTALE 8,00", null), OcrLine("IVA 10% 0,73", null), OcrLine("TOTALE EURO 8,00", null),
+            OcrLine("CONTANTI 10,00", null), OcrLine("RESTO 2,00", null), OcrLine("SCONTO -1,00", null),
+        )
+        val events = OnDeviceEngine({ rows }, { null }, RuleParser()).run(byteArrayOf(1), "ieri con la carta", now, catalog).toList()
+        val out = (events.last() as EngineEvent.Done).output
+        assertEquals(listOf("PANINO" to 300L, "SPRITZ" to 500L), out.lines.map { it.text to it.amountCents })
+        assertTrue(out.lines.all { it.role == "MINE" })
+        assertEquals(800L, out.receiptTotalCents)
+        assertEquals("2026-07-14", out.date)
+        assertEquals("1", out.accountId)
+    }
+
+    @Test
+    fun jsonSenzaRigheParser() = runTest {
+        val empty = FakeRuntime(listOf("""{"categoryId":"10","lines":[]}"""))
+        val events = OnDeviceEngine(ocr, { empty }, RuleParser()).run(null, "panino 3 €", now, catalog).toList()
+        assertTrue(EngineEvent.Diary("Modello non disponibile: bozza semplice") in events)
+        assertEquals(ruleDone("panino 3 €"), events.last())
+    }
+
+    @Test
+    fun graffeNelPreambolo() = runTest {
+        val runtime = FakeRuntime(("Uso lo schema {\"lines\":\"...\"} e {x}. " + json).chunked(5))
+        val events = OnDeviceEngine(ocr, { runtime }, RuleParser()).run(byteArrayOf(1), "", now, catalog).toList()
+        assertEquals(2, events.count { it is EngineEvent.LineParsed })
+        val done = events.last() as EngineEvent.Done
+        assertEquals(2, done.output.lines.size)
+        assertTrue(EngineEvent.Diary("Modello non disponibile: bozza semplice") !in events)
+    }
+
+    @Test
     fun senzaModelloParser() = runTest {
         val phrase = "caffè 1,20 contanti"
         val events = OnDeviceEngine(ocr, { null }, RuleParser()).run(null, phrase, now, catalog).toList()

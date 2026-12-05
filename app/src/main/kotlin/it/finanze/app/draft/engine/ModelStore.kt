@@ -27,6 +27,7 @@ class ModelStore(
     private val dir: File,
     private val http: OkHttpClient = OkHttpClient(),
     private val io: CoroutineDispatcher = Dispatchers.IO,
+    private val move: (File, File) -> Boolean = { from, to -> from.renameTo(to) },
 ) {
     private val model = File(dir, "modello.litertlm")
     private val hashFile = File(dir, "modello.sha256")
@@ -46,7 +47,8 @@ class ModelStore(
             importPart.delete()
             val digest = MessageDigest.getInstance("SHA-256")
             uri.use { input -> FileOutputStream(importPart).use { out -> copy(input, out, digest) {} } }
-            install(importPart, digest, expectedSha256)
+            if (!matches(digest, expectedSha256)) throw IOException(MISMATCH)
+            install(importPart, expectedSha256)
         }.onFailure { importPart.delete() }
     }
 
@@ -57,31 +59,60 @@ class ModelStore(
     suspend fun download(url: String, sha256: String, onProgress: (Long, Long) -> Unit): Result<ModelInfo> = withContext(io) {
         catching {
             dir.mkdirs()
-            val digest = MessageDigest.getInstance("SHA-256")
-            var from = downloadPart.takeIf { it.isFile }?.length() ?: 0L
-            val request = Request.Builder().url(url).apply { if (from > 0) header("Range", "bytes=$from-") }.build()
-            http.newCall(request).execute().use { response ->
-                val body = response.body ?: throw IOException("Risposta vuota")
-                when (response.code) {
-                    206 -> downloadPart.inputStream().use { copy(it, null, digest) {} }
-                    200 -> from = 0L
-                    else -> throw IOException("Download non riuscito: HTTP ${response.code}")
-                }
-                val total = if (response.code == 206) {
-                    response.header("Content-Range")?.substringAfterLast('/')?.toLongOrNull() ?: -1L
+            // Al massimo due giri: se la parte già scaricata risulta rovinata si riparte una volta da zero
+            var info: ModelInfo? = null
+            for (attempt in 0..1) {
+                info = downloadOnce(url, sha256, onProgress)
+                if (info != null) break
+            }
+            info ?: throw IOException("Download non riuscito")
+        }
+    }
+
+    /** Un tentativo di download; null se la parte già scaricata era rovinata ed è stata cancellata. */
+    private suspend fun downloadOnce(url: String, sha256: String, onProgress: (Long, Long) -> Unit): ModelInfo? {
+        val digest = MessageDigest.getInstance("SHA-256")
+        var from = downloadPart.takeIf { it.isFile }?.length() ?: 0L
+        val request = Request.Builder().url(url).apply { if (from > 0) header("Range", "bytes=$from-") }.build()
+        http.newCall(request).execute().use { response ->
+            val body = response.body ?: throw IOException("Risposta vuota")
+            when (response.code) {
+                // La parte c'è già tutta: si installa se l'hash torna, altrimenti si riparte da zero
+                416 -> if (from > 0) {
+                    downloadPart.inputStream().use { copy(it, null, digest) {} }
+                    return if (matches(digest, sha256)) install(downloadPart, sha256) else null.also { downloadPart.delete() }
                 } else {
-                    body.contentLength()
+                    throw IOException("Download non riuscito: HTTP 416")
                 }
-                FileOutputStream(downloadPart, from > 0).use { out ->
-                    var done = from
-                    copy(body.byteStream(), out, digest) { n ->
-                        done += n
-                        onProgress(done, total)
+                206 -> {
+                    val start = response.header("Content-Range")?.removePrefix("bytes ")?.substringBefore('-')?.toLongOrNull()
+                    if (start != from) {
+                        downloadPart.delete()
+                        throw IOException("Il server non ha ripreso dal punto giusto")
                     }
+                    downloadPart.inputStream().use { copy(it, null, digest) {} }
+                }
+                200 -> from = 0L
+                else -> throw IOException("Download non riuscito: HTTP ${response.code}")
+            }
+            val total = if (response.code == 206) {
+                response.header("Content-Range")?.substringAfterLast('/')?.toLongOrNull() ?: -1L
+            } else {
+                body.contentLength()
+            }
+            FileOutputStream(downloadPart, from > 0).use { out ->
+                var done = from
+                copy(body.byteStream(), out, digest) { n ->
+                    done += n
+                    onProgress(done, total)
                 }
             }
-            install(downloadPart, digest, sha256)
         }
+        if (!matches(digest, sha256)) {
+            downloadPart.delete()
+            throw IOException(MISMATCH)
+        }
+        return install(downloadPart, sha256)
     }
 
     fun delete() {
@@ -100,17 +131,25 @@ class ModelStore(
         }
     }
 
-    private fun install(part: File, digest: MessageDigest, expected: String): ModelInfo {
-        val sha = digest.digest().joinToString("") { "%02x".format(it) }
-        if (!sha.equals(expected.trim(), ignoreCase = true)) {
-            part.delete()
-            throw IOException("Il file non corrisponde al modello atteso")
+    private fun matches(digest: MessageDigest, expected: String): Boolean =
+        hex(digest.digest()).equals(expected.trim(), ignoreCase = true)
+
+    /**
+     * Mette [part], già controllato, al posto del modello. Il modello di prima si sposta da parte e torna al suo posto
+     * se lo scambio non riesce: un errore non lascia mai il telefono senza il modello che funzionava.
+     */
+    private fun install(part: File, sha: String): ModelInfo {
+        val hash = sha.trim().lowercase()
+        val old = File(dir, "modello.old")
+        old.delete()
+        if (model.exists() && !move(model, old)) throw IOException("Impossibile installare il modello")
+        if (!move(part, model)) {
+            if (old.exists()) move(old, model)
+            throw IOException("Impossibile installare il modello")
         }
-        model.delete()
-        hashFile.delete()
-        if (!part.renameTo(model)) throw IOException("Impossibile installare il modello")
-        hashFile.writeText(sha)
-        return ModelInfo(model, model.length(), sha)
+        hashFile.writeText(hash)
+        old.delete()
+        return ModelInfo(model, model.length(), hash)
     }
 
     private inline fun <T> catching(block: () -> T): Result<T> = try {
@@ -121,7 +160,11 @@ class ModelStore(
         Result.failure(e)
     }
 
+    private fun hex(bytes: ByteArray) = bytes.joinToString("") { "%02x".format(it) }
+
     companion object {
+        private const val MISMATCH = "Il file non corrisponde al modello atteso"
+
         /** La cartella del modello: privata dell'app ed esclusa dal backup. */
         fun appDir(context: Context): File = File(context.noBackupFilesDir, "modello")
     }

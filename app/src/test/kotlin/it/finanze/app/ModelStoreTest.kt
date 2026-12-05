@@ -55,6 +55,54 @@ class ModelStoreTest {
     }
 
     @Test
+    fun spostamentoFallitoTieneIlModelloDiPrima() = runBlocking {
+        store.import(bytes.inputStream(), sha).getOrThrow()
+        val other = ByteArray(100) { 7 }
+        val otherSha = MessageDigest.getInstance("SHA-256").digest(other).joinToString("") { "%02x".format(it) }
+        val failing = ModelStore(store.dirForTest(), OkHttpClient(), move = { from, to -> from.name != "import.part" && from.renameTo(to) })
+        assertTrue(failing.import(other.inputStream(), otherSha).isFailure)
+        val info = failing.installed()!!
+        assertEquals(sha, info.sha256)
+        assertArrayEquals(bytes, info.file.readBytes())
+    }
+
+    private fun ModelStore.dirForTest() = tmp.root.resolve("modello")
+
+    private fun partFile() = tmp.root.resolve("modello/download.part")
+
+    @Test
+    fun parteGiaCompletaSiInstallaCon416() = runBlocking {
+        partFile().writeBytes(bytes)
+        server.enqueue(MockResponse().setResponseCode(416))
+        server.start()
+        val info = store.download(server.url("/m").toString(), sha) { _, _ -> }.getOrThrow()
+        assertArrayEquals(bytes, info.file.readBytes())
+        assertEquals("bytes=${bytes.size}-", server.takeRequest().getHeader("Range"))
+    }
+
+    @Test
+    fun parteRovinataRipartedaZero() = runBlocking {
+        partFile().writeBytes(ByteArray(bytes.size) { 1 })
+        server.enqueue(MockResponse().setResponseCode(416))
+        server.enqueue(MockResponse().setBody(Buffer().write(bytes)))
+        server.start()
+        val info = store.download(server.url("/m").toString(), sha) { _, _ -> }.getOrThrow()
+        assertArrayEquals(bytes, info.file.readBytes())
+        server.takeRequest()
+        assertNull(server.takeRequest().getHeader("Range"))
+    }
+
+    @Test
+    fun rangeDiversoDaQuelloChiestoRifiutato() = runBlocking {
+        partFile().writeBytes(bytes.copyOf(1000))
+        server.enqueue(MockResponse().setResponseCode(206).setHeader("Content-Range", "bytes 0-${bytes.size - 1}/${bytes.size}").setBody(Buffer().write(bytes)))
+        server.start()
+        assertTrue(store.download(server.url("/m").toString(), sha) { _, _ -> }.isFailure)
+        assertTrue(!partFile().exists())
+        assertNull(store.installed())
+    }
+
+    @Test
     fun downloadRipreso() = runBlocking {
         val ranges = mutableListOf<String?>()
         server.dispatcher = object : Dispatcher() {
