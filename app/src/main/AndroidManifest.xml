@@ -16,6 +16,10 @@
         android:supportsRtl="true"
         android:theme="@style/Theme.Moneta">
 
+        <!-- GPU per il modello sul telefono, se il telefono le ha -->
+        <uses-native-library android:name="libvndksupport.so" android:required="false" />
+        <uses-native-library android:name="libOpenCL.so" android:required="false" />
+
         <!-- Esito dell'installazione di un aggiornamento (solo da PackageInstaller) -->
         <receiver
             android:name=".update.InstallResultReceiver"

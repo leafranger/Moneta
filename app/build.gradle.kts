@@ -125,6 +125,8 @@ dependencies {
 
     implementation(libs.biometric)
     implementation(libs.work.runtime)
+    implementation(libs.mlkit.text)
+    implementation(libs.litertlm)
 
     debugImplementation(libs.compose.ui.tooling)
 
