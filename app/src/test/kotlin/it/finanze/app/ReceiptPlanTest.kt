@@ -110,6 +110,38 @@ class ReceiptPlanTest {
     }
 
     @Test
+    fun descrizioneDelleRigheDiOgniTransazione() {
+        val plan = planReceipt(
+            draft(listOf(
+                line("Panino crudo", 450, LineRole.MINE),
+                line("Spritz", 500, LineRole.OF_PERSON, nicola),
+                line("Caffè", 120, LineRole.OFFERED_BY, luca),
+                line("Birra", 400, LineRole.OF_PERSON, luca),
+            )),
+            me,
+        )
+        val (spesa, aNicola, aLuca) = plan.txs
+        assertEquals("Panino crudo 4,50 €\nofferto da Luca: Caffè", spesa.comment)
+        assertEquals("Spritz 5,00 €", aNicola.comment)
+        assertEquals("Birra 4,00 €", aLuca.comment)
+    }
+
+    @Test
+    fun offertaSullaSpesaPagataDallUtente() {
+        val plan = planReceipt(
+            draft(listOf(
+                line("Caffè", 120, LineRole.MINE, paidBy = nicola),
+                line("Panino", 450, LineRole.MINE),
+                line("Acqua", 100, LineRole.OFFERED_BY, luca),
+            )),
+            me,
+        )
+        assertEquals(2, plan.txs.size)
+        assertEquals("Caffè 1,20 €", plan.txs[0].comment)
+        assertEquals("Panino 4,50 €\nofferto da Luca: Acqua", plan.txs[1].comment)
+    }
+
+    @Test
     fun descrizioneTroncata() {
         val righe = (1..40).map { line("Articolo numero $it", 100, LineRole.MINE) }
         val comment = planReceipt(draft(righe), me).txs[0].comment

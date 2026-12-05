@@ -205,7 +205,7 @@ class AppContainer(private val context: Context, scope: CoroutineScope) {
         }
     }
 
-    val writer = LocalWriter(db = ::database, clock = { System.currentTimeMillis() / 1000 })
+    val writer = LocalWriter(db = ::database, clock = { System.currentTimeMillis() / 1000 }, deletePhoto = { images.delete(it) })
     private var token: String? = null
     private var runner: SyncRunner? = null
 

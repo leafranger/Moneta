@@ -51,7 +51,7 @@ class DraftQueue(
         if (!turn.tryLock()) return
         try {
             while (true) {
-                when (retry()) {
+                when (safeRetry()) {
                     Outcome.DONE, Outcome.FAILED -> continue
                     Outcome.NONE, Outcome.WAITING -> return
                 }
@@ -62,7 +62,17 @@ class DraftQueue(
     }
 
     /** Riprova la bozza in attesa più vecchia. */
-    suspend fun retryNext(): Outcome = turn.withLock { retry() }
+    suspend fun retryNext(): Outcome = turn.withLock { safeRetry() }
+
+    /** [retry] con gli errori del database (app bloccata a metà, bozza illeggibile) registrati: il giro finisce qui. */
+    private suspend fun safeRetry(): Outcome = try {
+        retry()
+    } catch (e: CancellationException) {
+        throw e
+    } catch (e: Exception) {
+        Log.w(TAG, "Giro delle bozze in attesa interrotto", e)
+        Outcome.NONE
+    }
 
     private suspend fun retry(): Outcome {
         val database = db() ?: return Outcome.NONE

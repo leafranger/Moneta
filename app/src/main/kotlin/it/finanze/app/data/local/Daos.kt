@@ -36,6 +36,9 @@ abstract class AccountDao {
     @Query("SELECT * FROM accounts WHERE id = :id")
     abstract suspend fun byId(id: String): AccountEntity?
 
+    @Query("SELECT * FROM accounts WHERE category = :category ORDER BY displayOrder, id")
+    abstract suspend fun inCategory(category: Int): List<AccountEntity>
+
     @Insert(onConflict = OnConflictStrategy.ABORT)
     abstract suspend fun insertLocal(a: AccountEntity)
 

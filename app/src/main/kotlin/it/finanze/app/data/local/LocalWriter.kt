@@ -10,6 +10,7 @@ import it.finanze.app.draft.Draft
 import it.finanze.app.draft.Kind
 import it.finanze.app.draft.PersonOrAccount
 import it.finanze.app.draft.ReceiptPlan
+import it.finanze.app.draft.engine.foldText
 import it.finanze.app.sync.sameTagName
 import it.finanze.ezb.dto.TransactionDto
 import kotlinx.serialization.builtins.ListSerializer
@@ -87,6 +88,8 @@ class LocalWriter(
     private val db: () -> FinanzeDatabase?,
     private val newId: () -> String = { UUID.randomUUID().toString() },
     private val clock: () -> Long,
+    /** Cancella un file dall'archivio delle immagini (la foto di uno scontrino annullato). */
+    private val deletePhoto: (String) -> Unit = {},
 ) {
 
     /**
@@ -134,7 +137,8 @@ class LocalWriter(
     /**
      * Registra uno scontrino confermato (spec 3b.1 §7) e restituisce il suo groupId; null se il database è chiuso.
      * Tutto in una transazione del database:
-     * - ogni persona nuova di [plan] diventa un conto Credito locale (`local-acc:`, saldo 0, `pending`) con la sua
+     * - ogni persona nuova di [plan] che non c'è già fra i conti Credito (stesso nome, senza maiuscole né accenti)
+     *   diventa un conto Credito locale (`local-acc:`, saldo 0, `pending`) con la sua
      *   riga `create_account`, che parte prima delle transazioni che lo usano;
      * - ogni transazione di [plan] entra in coda con il groupId e i tag della bozza (il negozio solo sulle spese;
      *   un negozio nuovo, con nome e senza tag, diventa un tag locale del gruppo Luogo con la sua `create_tag`);
@@ -152,7 +156,11 @@ class LocalWriter(
             val now = clock()
             val groupId = newId()
             val currency = draft.accountId?.let { db.accountDao().byId(it) }?.currency ?: DEFAULT_CURRENCY
-            val newPeople = plan.newPeople.associateWith { createPerson(db, it, currency, now) }
+            // Una persona nuova che c'è già (creata da uno scontrino precedente o arrivata dal server) si riusa
+            val known = db.accountDao().inCategory(PERSON_CATEGORY).associate { foldText(it.name) to it.id }.toMutableMap()
+            val newPeople = plan.newPeople.associateWith { name ->
+                known.getOrPut(foldText(name)) { createPerson(db, name, currency, now) }
+            }
             val people = PersonTags(db, now)
             // Negozio nuovo: tag locale nel gruppo Luogo con la sua create_tag, come nel modulo; solo se una spesa lo usa
             var placeTagId = draft.placeTagId
@@ -277,7 +285,8 @@ class LocalWriter(
      */
     suspend fun undoReceipt(groupId: String): Boolean {
         val db = db() ?: return false
-        return db.withTransaction {
+        var photo: String? = null
+        val undone = db.withTransaction {
             val txs = db.transactionDao().inGroup(groupId)
             if (txs.isEmpty()) return@withTransaction false
             val sent = txs.any { tx ->
@@ -287,11 +296,15 @@ class LocalWriter(
             val pictureOut = db.outboxDao().byEntity(groupId)
             if (sent || pictureOut?.status == OutboxStatus.PROCESSING) return@withTransaction false
             if (pictureOut != null) db.outboxDao().delete(pictureOut.id)
+            photo = db.receiptDao().picture(groupId)?.path
             db.receiptDao().deletePicture(groupId)
             db.receiptDao().deleteLines(groupId)
             for (tx in txs) removeLocal(db, tx)
             true
         }
+        // La foto della bozza non serve più a nessuno
+        if (undone) photo?.let(deletePhoto)
+        return undone
     }
 
     /** Annulla una transazione appena salvata; false se il database è chiuso o non è più `pending`. */

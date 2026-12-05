@@ -140,6 +140,49 @@ class LocalWriterTest {
     }
 
     @Test
+    fun personaNuovaGiaCreataSiRiusa() = runBlocking {
+        var seq = 0
+        val w = LocalWriter(db = { db }, newId = { "id${++seq}" }, clock = { 777 })
+        db.seedReceipt()
+        val primo = receiptDraft(photo = null)
+        val g1 = w.saveReceipt(planReceipt(primo, "2"), primo, 1000, 60)!!
+        // Secondo scontrino con lo stesso "Nicola (nuovo)", scritto in un altro modo
+        val secondo = receiptDraft(photo = null, nicola = PersonRef(null, " nicola ")).copy(id = "D2")
+        val g2 = w.saveReceipt(planReceipt(secondo, "2"), secondo, 2000, 60)!!
+
+        val persone = db.accountDao().observeAll().first().filter { it.category == 6 }
+        assertEquals(1, persone.size)
+        val dest = listOf(g1, g2).map { g -> db.transactionDao().inGroup(g).single { it.type == 4 }.destinationAccountId }
+        assertEquals(listOf(persone.single().id, persone.single().id), dest)
+    }
+
+    @Test
+    fun personaNuovaConLoStessoNomeDiUnaSincronizzata() = runBlocking {
+        db.seedReceipt()
+        db.accountDao().insertLocal(AccountEntity("70", "0", "Nìcola", 6, "EUR", 0, false, false, false, 9))
+        val draft = receiptDraft(photo = null)
+
+        val groupId = LocalWriter(db = { db }, clock = { 777 }).saveReceipt(planReceipt(draft, "2"), draft, 1000, 60)!!
+
+        assertEquals("70", db.transactionDao().inGroup(groupId).single { it.type == 4 }.destinationAccountId)
+        assertEquals(1, db.accountDao().observeAll().first().count { it.category == 6 })
+    }
+
+    @Test
+    fun undoReceiptCancellaLaFoto() = runBlocking {
+        val cancellate = mutableListOf<String>()
+        val w = LocalWriter(db = { db }, clock = { 777 }, deletePhoto = { cancellate += it })
+        db.seedReceipt()
+        val draft = receiptDraft()
+        val groupId = w.saveReceipt(planReceipt(draft, "2"), draft, 1000, 60)!!
+        assertTrue(cancellate.isEmpty())
+
+        assertTrue(w.undoReceipt(groupId))
+
+        assertEquals(listOf("drafts/D1.jpg"), cancellate)
+    }
+
+    @Test
     fun saveReceiptNegozioNuovo() = runBlocking {
         db.seedReceipt()
         val draft = receiptDraft(photo = null).copy(place = " Bar Nuovo ", placeTagId = null)

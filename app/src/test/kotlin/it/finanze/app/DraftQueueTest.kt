@@ -192,6 +192,29 @@ class DraftQueueTest {
     }
 
     @Test
+    fun erroreDelDatabaseNonFermaIlGiro() = runBlocking {
+        // Il database si chiude a metà (blocco): il giro finisce senza eccezioni e il prossimo riparte
+        var rotto = true
+        val engine = riuscito()
+        val queue = DraftQueue(
+            db = { if (rotto) throw IllegalStateException("database chiuso") else db },
+            images = images,
+            engine = { engine },
+            catalog = { catalog },
+            open = open,
+            clock = { adesso },
+        )
+
+        queue.retryAll()
+        assertEquals(DraftQueue.Outcome.NONE, queue.retryNext())
+
+        rotto = false
+        dueInAttesa()
+        queue.retryAll()
+        assertTrue(repo.waitingNow().isEmpty())
+    }
+
+    @Test
     fun bloccataNonFaNulla() = runBlocking {
         dueInAttesa()
         aperto = null

@@ -50,7 +50,8 @@ fun PersonBalance.label(): String =
 private const val MAX_COMMENT = 255
 
 /**
- * Descrizione della transazione, al massimo 255 caratteri: una riga per voce, poi "offerto da X: …".
+ * Descrizione di una transazione (spec 3b.1 §7.2), al massimo 255 caratteri: una riga per ogni sua voce, poi
+ * "offerto da X: …".
  * Se non ci sta, si taglia dopo l'ultima riga intera che entra, con "… +N righe"; se nemmeno la prima riga entra,
  * si accorcia il suo testo con "…" (seguito da "… +N righe" se ce ne sono altre).
  */
@@ -105,10 +106,7 @@ private class Acc(val who: String, val ignored: Boolean) {
 }
 
 fun planReceipt(d: Draft, userAccountId: String): ReceiptPlan {
-    val comment = receiptComment(
-        d.lines.filter { it.role != LineRole.IGNORED && it.role != LineRole.OFFERED_BY },
-        d.lines.filter { it.role == LineRole.OFFERED_BY },
-    )
+    val offered = d.lines.filter { it.role == LineRole.OFFERED_BY }
     // spese per chi paga (null = utente) e trasferimenti per persona, in ordine di comparsa
     val expenses = LinkedHashMap<String, Triple<PersonRef?, MutableList<Int>, LongArray>>()
     val transfers = LinkedHashMap<String, Triple<PersonRef, MutableList<Int>, LongArray>>()
@@ -156,10 +154,16 @@ fun planReceipt(d: Draft, userAccountId: String): ReceiptPlan {
     }
 
     val user = PersonOrAccount.Account(userAccountId)
-    val txs = expenses.values.map { (payer, idx, sum) ->
-        PlannedTx(Kind.EXPENSE, d.categoryId, payer?.toAccount() ?: user, null, sum[0], comment, idx)
-    } + transfers.values.map { (p, idx, sum) ->
-        PlannedTx(Kind.TRANSFER, null, user, p.toAccount(), sum[0], comment, idx)
+    // Ogni transazione descrive le sue righe; "offerto da" va sulla spesa principale: quella pagata dall'utente,
+    // o la prima spesa; senza spese, il primo trasferimento
+    val userKey = (null as PersonRef?).key()
+    val main = expenses.keys.firstOrNull { it == userKey } ?: expenses.keys.firstOrNull()
+    fun comment(idx: List<Int>, withOffered: Boolean) = receiptComment(idx.map { d.lines[it] }, if (withOffered) offered else emptyList())
+    val txs = expenses.map { (key, e) ->
+        val (payer, idx, sum) = e
+        PlannedTx(Kind.EXPENSE, d.categoryId, payer?.toAccount() ?: user, null, sum[0], comment(idx, key == main), idx)
+    } + transfers.values.mapIndexed { i, (p, idx, sum) ->
+        PlannedTx(Kind.TRANSFER, null, user, p.toAccount(), sum[0], comment(idx, main == null && i == 0), idx)
     }
     val newPeople = txs.flatMap { listOf(it.fromAccount, it.toAccount) }
         .filterIsInstance<PersonOrAccount.NewPerson>().map { it.name }.distinct()
