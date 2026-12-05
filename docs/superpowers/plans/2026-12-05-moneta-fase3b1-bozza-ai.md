@@ -273,9 +273,49 @@ Riferimento visivo vincolante: le due bozze HTML della spec.
 - [ ] **Step 1:** test che falliscono, come elencati sopra. **Step 2:** FAIL. **Step 3:** implementare.
 - [ ] **Step 4:** PASS e `assembleDebug`. **Step 5:** commit `feat(bozza): modifica della bozza, persone in Conti e impostazioni del modello`
 
+### Task 12: PC di casa (Ollama) e coda delle bozze
+
+Spec §8.5. Va eseguito **prima** del Task 11. Esito del Task 4: motore principale = PC di casa; gemma3-1b GPU resta come
+motore del telefono; gemma-3n E2B scartato.
+
+**Files:**
+- Create: `draft/engine/OllamaEngine.kt`, `draft/DraftQueue.kt` (nuovi tentativi delle bozze in attesa)
+- Modify: `security/SecretStore.kt` (`saveOllamaHeader`, `loadOllamaHeader`, `clearOllamaHeader`, file `ollama.bin`),
+  `prefs/UserPrefs.kt` (`ENGINE_OLLAMA = "ollama"`, `ollamaUrl`, `ollamaModel`, `ollamaHeaderName`, `ollamaVision`),
+  `draft/DraftRepository.kt` (`PendingDraft.waiting`, elenco delle bozze in attesa), `ui/draft/DraftViewModel.kt`,
+  `AppContainer.kt`, `ui/settings/ModelSettings.kt` (+ ViewModel delle impostazioni), `ui/shell/AppShell.kt` (banner),
+  `CHANGELOG.md` (Novità: analisi sul PC di casa con Ollama)
+- Test: `OllamaEngineTest.kt` (MockWebServer), `DraftQueueTest.kt`, `DraftViewModelTest`, `SecretStoreTest`, `UserPrefsTest`
+
+**Interfaces — Produces:**
+- `class OllamaEngine(baseUrl: HttpUrl, model: String, header: () -> Pair<String, String>?, vision: Boolean, ocr: suspend (ByteArray) -> List<OcrLine>, client: OkHttpClient) : DraftEngine`, `name = "PC di casa"`.
+- `class PcUnreachable(cause: Throwable?) : IOException` — rete, timeout, 502/503/504: il chiamante mette in coda.
+- `class OllamaException(message: String)` — ogni altro errore; il messaggio non contiene mai il valore dell'header.
+- `suspend fun OllamaEngine.probe(): ProbeResult` (o funzione equivalente) da `/api/show`: modello presente, `vision`.
+- `DraftViewModel`: con `PcUnreachable` salva la bozza `complete = false, waiting = true` e mostra lo stato di attesa
+  (non passa al fallback); con `OllamaException` passa al fallback con il diario della spec.
+- `DraftQueue`: `retryNext()` analizza la bozza in attesa più vecchia senza UI (stesso `toDraft` del ViewModel) e la
+  salva completa; avviata da `AppContainer` solo ad app sbloccata (sblocco, rete tornata, ogni 2 minuti); si ferma al blocco.
+
+- [ ] **Step 1: test che falliscono:**
+  - `OllamaEngineTest`: `richiestaChatConSchema` (percorso `api/chat` sotto un indirizzo con percorso, `format`, `stream:false`, temperatura 0);
+    `fotoSoloConVision` (`images` presente solo con vision; senza, righe OCR nel prompt ed eventi `LineRead`);
+    `headerDiAccesso` (header inviato, assente da URL e `toString`);
+    `irraggiungibileLanciaPcUnreachable` (socket chiuso, 502, 503, 504, timeout);
+    `erroreVeroLanciaOllamaException` (401, 404, risposta illeggibile);
+    `probeLeggeCapabilities`.
+  - `DraftViewModelTest`: `pcIrraggiungibileBozzaInAttesa` (nessun fallback, bozza salvata waiting);
+    `erroreOllamaPassaAlTelefono`; `nuovaBozzaNonCancellaQuelleInAttesa`; `analizzaSulTelefonoDaInAttesa`.
+  - `DraftQueueTest`: `riprovaLaPiuVecchia`, `riuscitaDiventaCompleta`, `ancoraIrraggiungibileRestaInAttesa`,
+    `bloccataNonFaNulla`.
+  - `SecretStoreTest.headerOllamaCifrato`, `UserPrefsTest` per le nuove chiavi e il motore `ollama`.
+- [ ] **Step 2:** FAIL. **Step 3:** implementare, poi le Impostazioni (campi, "Prova collegamento", controllo
+  `https`/rete locale) e il banner ("N bozze in attesa del PC", "Riprova ora", "Analizza sul telefono").
+- [ ] **Step 4:** PASS con il comando di verifica completo. **Step 5:** commit `feat(bozza): analisi sul PC di casa con Ollama e coda delle bozze`
+
 ### Task 11: documentazione, changelog e prova sul telefono
 
-- Modify: `README.md` (Modello AI: installazione e importazione; Gemini facoltativo; la prova del modello), `CHANGELOG.md` sotto "Non rilasciato" (Novità: bozza AI da foto, frase e voce; scontrini divisi con crediti e debiti; foto dello scontrino sul server; Modello AI in Impostazioni), `docs/superpowers/handoff/<data>-moneta-dopo-fase3b1.md` (stessa struttura del passaggio della 3a; il prossimo passo è la 3b.2 Debiti).
+- Modify: `README.md` (Modello AI: PC di casa con Ollama dietro il reverse proxy e header di accesso; modello sul telefono; Gemini facoltativo; la prova del modello), `CHANGELOG.md` sotto "Non rilasciato" (Novità: bozza AI da foto, frase e voce; scontrini divisi con crediti e debiti; foto dello scontrino sul server; Modello AI in Impostazioni), `docs/superpowers/handoff/<data>-moneta-dopo-fase3b1.md` (stessa struttura del passaggio della 3a; il prossimo passo è la 3b.2 Debiti).
 - [ ] Suite completa verde.
-- [ ] Lista di prova per l'utente, presa dai criteri §10 della spec: scontrino reale diviso, "il mio caffè l'ha pagato Nicola", "pizza… metà a testa", vino diviso, attesa (scan, anello, diario), barra e chip, Modifica, conferma in modalità aereo poi sincronizzazione, blocco durante l'attesa, Gemini spento e acceso, patrimonio invariato con le persone.
+- [ ] Lista di prova per l'utente, presa dai criteri §10 della spec: scontrino reale diviso, "il mio caffè l'ha pagato Nicola", "pizza… metà a testa", vino diviso, attesa (scan, anello, diario), barra e chip, Modifica, conferma in modalità aereo poi sincronizzazione, blocco durante l'attesa, PC di casa raggiungibile, spento (coda) e riacceso, Gemini spento e acceso, patrimonio invariato con le persone.
 - [ ] Commit `docs: chiusura della fase 3b.1`

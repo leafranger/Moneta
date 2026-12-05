@@ -249,6 +249,41 @@ Il risultato è una bozza parziale con i campi incerti. Con la foto, le righe le
 - Con Gemini attivo, l'attesa e il riepilogo sono identici. Il diario dice "Analisi con Gemini". Senza rete, Moneta usa il motore del telefono e lo dice.
 - Modello e versione dell'API: *lasciati al builder*, con risposte in uno schema fisso (structured output).
 
+### 8.5 PC di casa (Ollama) — aggiunta del 2026-12-05
+
+Scelto dopo il banco del Task 4: sul telefono gemma-3n E2B è scartato (limite di memoria GPU del Realme, lento, 1 caso su 7);
+gemma3-1b su GPU è abbastanza veloce solo a schermo acceso e la sua qualità non è misurata. Le API AI di ezBookkeeping
+(`/llm/transactions/recognize_text.json`, `recognize_receipt_image.json`) non bastano: prompt fisso del server, solo
+transazioni intere, niente righe, persone o ruoli. Quindi l'app parla **direttamente con Ollama** sul PC di casa, esposto
+dall'utente dietro lo stesso reverse proxy di ezBookkeeping.
+
+- **Motore.** `OllamaEngine`, gemello di `GeminiEngine`: `POST <indirizzo>/api/chat` con `model`, un messaggio `user`
+  con il prompt di `buildPrompt`, `stream: false`, `format` = schema JSON di `EngineOutput` (output strutturato di
+  Ollama, JSON Schema standard), `options.temperature = 0`. La risposta è in `message.content`. Stesso trattamento
+  dell'uscita di Gemini: `lenientDecode`, poi `LineParsed` per riga e `Done`.
+- **Immagini.** Se il modello ha la capacità `vision` (da `POST /api/show`, campo `capabilities`), la foto va in
+  `images` (base64) e il prompt è senza OCR, come Gemini. Altrimenti l'OCR di ML Kit gira sul telefono e al PC vanno le
+  righe lette (`buildPrompt(lines, …)`), con gli eventi `LineRead` come il motore del telefono.
+- **Impostazioni → Modello AI.** Terza scelta "PC di casa". Campi: indirizzo (es. `https://dominio/ollama`, anche con un
+  percorso), nome del modello, header di accesso facoltativo (nome + valore). Il **valore** dell'header è un segreto: solo
+  in `SecretStore`, mai in log, URL o `toString`; indirizzo, modello e nome dell'header stanno nelle preferenze.
+  "Prova collegamento" chiama `/api/show`: dice se il modello c'è e se legge le immagini, e salva quest'ultima
+  informazione (si rilegge a ogni prova). Nessun avviso come per Gemini: il PC è dell'utente. Accettato solo `https://`,
+  oppure `http://` verso un indirizzo di rete locale (10/8, 172.16/12, 192.168/16, `.local`).
+- **PC non raggiungibile → coda.** Errore di rete, tempo scaduto o risposta 502/503/504 del proxy: la bozza non passa al
+  telefono. Resta salvata come bozza in sospeso non completa con lo stato "in attesa del PC" (foto e frase incluse), e il
+  diario dice "PC di casa non raggiungibile: la bozza aspetta". Più bozze possono aspettare insieme; iniziarne una nuova
+  non cancella quelle in attesa.
+- **Nuovi tentativi** solo ad app sbloccata (il database è cifrato e chiuso col blocco): allo sblocco, quando torna la
+  rete e ogni 2 minuti mentre l'app è aperta, una bozza alla volta, la più vecchia prima. Riuscita → la bozza diventa
+  completa e il banner "Bozza in sospeso" la mostra come pronta. Nessun lavoro in background e nessuna notifica.
+- **Sulla bozza in attesa:** "Riprova ora" e "Analizza sul telefono" (motore del telefono, solo su richiesta).
+  Il banner dice "N bozze in attesa del PC" quando ce n'è almeno una.
+- **Errori veri del PC** (401/403 header rifiutato, 404 modello assente, altro 4xx/5xx, risposta illeggibile): niente coda,
+  si passa al motore del telefono come per Gemini, con il diario "PC di casa: <motivo breve>; analisi sul telefono".
+- **Tempi.** Connessione 15 s, lettura 180 s, chiamata 240 s: al primo uso Ollama carica il modello.
+- Con il motore "PC di casa" nessuna richiesta va a Google; con "telefono" nessuna va al PC.
+
 ## 9. La bozza non si perde
 
 - La bozza, con la foto, le righe e lo stato di Modifica, si salva **cifrata** sul telefono, nel database e nell'archivio immagini della 3a, finché non viene confermata o scartata. Non è una transazione e non entra nella coda.
