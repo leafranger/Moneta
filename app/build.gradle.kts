@@ -29,9 +29,11 @@ android {
         minSdk = 31
         targetSdk = 36
         // A ogni rilascio: versionCode +1 e versionName secondo CLAUDE.md, più la voce in CHANGELOG.md
-        versionCode = 5
-        versionName = "0.3.3"
+        versionCode = 6
+        versionName = "0.3.4"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
+        // Solo il telefono vero (arm64): le librerie native di ML Kit e LiteRT-LM per gli altri processori pesano decine di MB
+        ndk { abiFilters += "arm64-v8a" }
 
         buildConfigField("String", "GITHUB_TOKEN", "\"$githubToken\"")
         buildConfigField("String", "GITHUB_OWNER", "\"leafranger\"")
@@ -125,6 +127,12 @@ dependencies {
 
     implementation(libs.biometric)
     implementation(libs.work.runtime)
+    implementation(libs.mlkit.text)
+    implementation(libs.litertlm)
+    implementation(libs.camerax.core)
+    implementation(libs.camerax.camera2)
+    implementation(libs.camerax.lifecycle)
+    implementation(libs.camerax.view)
 
     debugImplementation(libs.compose.ui.tooling)
 

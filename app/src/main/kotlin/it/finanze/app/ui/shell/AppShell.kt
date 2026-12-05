@@ -81,6 +81,20 @@ import it.finanze.app.ui.components.SaveSnackbarState
 import it.finanze.app.ui.components.EDGE_ZONE
 import it.finanze.app.ui.components.TxKind
 import it.finanze.app.ui.components.inEdgeZone
+import it.finanze.app.ui.draft.DraftEditScreen
+import it.finanze.app.ui.draft.DraftScreen
+import it.finanze.app.domain.CategoryNode
+import it.finanze.app.domain.buildTree
+import it.finanze.app.domain.categoryTypeFor
+import it.finanze.app.ui.settings.ModelSettings
+import it.finanze.app.ui.settings.ModelViewModel
+import androidx.compose.runtime.produceState
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import it.finanze.app.ui.draft.DraftStart
+import it.finanze.app.ui.draft.DraftViewModel
+import it.finanze.app.ui.draft.draftSaveMessage
 import it.finanze.app.ui.edit.EditScreen
 import it.finanze.app.ui.images.GalleryScreen
 import it.finanze.app.ui.images.LocalImageStore
@@ -134,6 +148,10 @@ sealed interface Overlay {
     class Gallery(val paths: List<String>, val start: Int) : Overlay
     /** Pagina Aggiornamenti: classe, come Settings, per un controllo nuovo a ogni apertura. */
     class Updates : Overlay
+    /** Bozza AI da [start]: classe, come Edit, per un ViewModel nuovo a ogni apertura. */
+    class Draft(val start: DraftStart) : Overlay
+    /** Impostazioni del modello AI: classe, come Settings, per ViewModel nuovi a ogni apertura. */
+    class Model : Overlay
     data object ComingSoon : Overlay
 }
 
@@ -204,6 +222,11 @@ private fun Shell(
     var overlay by stato::overlay
     // Transazione di cui Movimenti apre il dettaglio appena compare (da un errore in Impostazioni)
     var apriDettaglio by rememberSaveable { mutableStateOf<String?>(null) }
+    // Bozza in sospeso per la scheda Inserisci: Riprendi o Scarta
+    val bozze = remember(db) { container.draftRepository(db) }
+    val bozzeSospese by remember(bozze) { bozze.pendingDrafts().catch { emit(emptyList()) } }.collectAsState(initial = emptyList())
+    // Bozze in attesa del PC di casa: Riprova ora o Analizza sul telefono (la più vecchia)
+    val bozzeInAttesa by remember(bozze) { bozze.waitingDrafts().catch { emit(emptyList()) } }.collectAsState(initial = emptyList())
     val ridotte = LocalReducedMotion.current
 
     val syncState by container.syncState.collectAsState()
@@ -285,6 +308,7 @@ private fun Shell(
                             MenuItem.SETTINGS -> overlay = Overlay.Settings()
                             MenuItem.SYNC -> overlay = Overlay.Settings(scrollToSync = true)
                             MenuItem.UPDATES -> overlay = Overlay.Updates()
+                            MenuItem.AI -> overlay = Overlay.Model()
                             else -> Unit
                         }
                     },
@@ -341,7 +365,17 @@ private fun Shell(
                         Tab.INSERT -> InsertScreen(
                             vm = viewModel(factory = InsertViewModel.factory(db, container.writer, container.prefs)),
                             onOpenAmount = { prefill, kind -> overlay = Overlay.Amount(prefill, kind) },
-                            onOpenComingSoon = { overlay = Overlay.ComingSoon },
+                            onOpenDraft = { overlay = Overlay.Draft(it) },
+                            pendingDrafts = bozzeSospese,
+                            onResumeDraft = { overlay = Overlay.Draft(DraftStart(null, "", resumeId = it)) },
+                            onDiscardDraft = { id -> stato.viewModelScope.launch { bozze.discard(id) } },
+                            waitingDrafts = bozzeInAttesa.size,
+                            onRetryWaiting = container::retryWaitingDrafts,
+                            onWaitingOnPhone = {
+                                bozzeInAttesa.firstOrNull()?.let {
+                                    overlay = Overlay.Draft(DraftStart(null, "", resumeId = it.draft.id, onPhone = true))
+                                }
+                            },
                             onOpenMenu = apriMenu,
                             offline = syncState == SyncState.Offline,
                             snackbar = conferma,
@@ -419,6 +453,85 @@ private fun Shell(
                             vm = viewModel(
                                 factory = ConflictViewModel.factory(db, container.writer, pagina.localId, onQueued = container::requestSync),
                             ),
+                            onBack = { overlay = null },
+                            modifier = Modifier.safeDrawingPadding(),
+                        )
+                    }
+                }
+                is Overlay.Draft -> ViewModelScope(stato, ShellState.PAGINA, pagina) {
+                    val bozza: DraftViewModel = viewModel(factory = container.draftFactory(db))
+                    LaunchedEffect(bozza) {
+                        val ripresa = pagina.start.resumeId
+                        if (ripresa != null) bozza.resumeOnce(ripresa, pagina.start.onPhone) else bozza.startOnce(pagina.start.photo, pagina.start.phrase)
+                    }
+                    val statoBozza by bozza.ui.collectAsState()
+                    var modifica by rememberSaveable { mutableStateOf(false) }
+                    val albero by produceState(emptyList<CategoryNode>(), db) {
+                        value = try {
+                            buildTree(db.categoryDao().observeAll().first(), categoryTypeFor(TxKind.EXPENSE.code))
+                        } catch (_: IllegalStateException) {
+                            emptyList()
+                        }
+                    }
+                    val bozzaPronta = statoBozza.draft
+                    // Una bozza ripresa non ha la foto nell'avvio: si legge dall'archivio
+                    val percorsoFoto = bozzaPronta?.photoPath.takeIf { pagina.start.photo == null }
+                    val fotoRipresa by produceState<ByteArray?>(null, percorsoFoto) {
+                        value = percorsoFoto?.let { p -> withContext(Dispatchers.IO) { runCatching { bozze.photo(p) }.getOrNull() } }
+                    }
+                    BackHandler(enabled = modifica) { modifica = false }
+                    Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
+                        if (modifica && bozzaPronta != null) {
+                            DraftEditScreen(
+                                draft = bozzaPronta,
+                                catalog = statoBozza.catalog,
+                                categoryTree = albero,
+                                onChange = bozza::edit,
+                                onBack = { modifica = false },
+                                modifier = Modifier.safeDrawingPadding(),
+                            )
+                        } else DraftScreen(
+                            ui = statoBozza,
+                            photo = pagina.start.photo ?: fotoRipresa,
+                            onCancel = { bozza.cancel(); overlay = null },
+                            // Modifica apre la bozza completa con il passo successivo
+                            onEdit = { modifica = true },
+                            onConfirm = {
+                                val d = statoBozza.draft
+                                val piano = statoBozza.plan
+                                if (d != null && piano != null) {
+                                    val messaggio = draftSaveMessage(d, piano)
+                                    // Nello scope della shell: la conferma non si perde con una rotazione
+                                    stato.viewModelScope.launch {
+                                        val gruppo = bozza.confirm() ?: run {
+                                            // Manca la categoria: si sceglie in Modifica
+                                            if (bozza.ui.value.askCategory) modifica = true
+                                            return@launch
+                                        }
+                                        overlay = null
+                                        tab = Tab.INSERT
+                                        conferma.show(messaggio) {
+                                            stato.viewModelScope.launch {
+                                                container.writer.undoReceipt(gruppo)
+                                            }
+                                        }
+                                    }
+                                }
+                            },
+                            onRole = { riga, scelta -> bozza.setRole(riga, scelta.role, scelta.people, scelta.shares, null) },
+                            modifier = Modifier.safeDrawingPadding(),
+                            onRetry = bozza::retry,
+                            onPhone = bozza::analyzeOnPhone,
+                            onClose = { bozza.leave(); overlay = null },
+                        )
+                    }
+                }
+                is Overlay.Model -> Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
+                    ViewModelScope(stato, ShellState.PAGINA, pagina) {
+                        val context = LocalContext.current.applicationContext
+                        ModelSettings(
+                            settings = viewModel(factory = SettingsViewModel.factory(db, container)),
+                            model = viewModel(factory = ModelViewModel.factory(container, context)),
                             onBack = { overlay = null },
                             modifier = Modifier.safeDrawingPadding(),
                         )

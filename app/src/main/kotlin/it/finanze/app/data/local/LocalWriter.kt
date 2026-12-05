@@ -4,7 +4,17 @@ import it.finanze.ezb.dto.TxType
 import androidx.room.withTransaction
 import it.finanze.app.data.remote.applyServer
 import it.finanze.app.data.remote.baseHash
+import it.finanze.app.domain.Places
+import it.finanze.app.domain.categoryTypeFor
+import it.finanze.app.draft.Draft
+import it.finanze.app.draft.Kind
+import it.finanze.app.draft.PersonOrAccount
+import it.finanze.app.draft.ReceiptPlan
+import it.finanze.app.draft.engine.foldText
+import it.finanze.app.sync.sameTagName
 import it.finanze.ezb.dto.TransactionDto
+import kotlinx.serialization.builtins.ListSerializer
+import kotlinx.serialization.builtins.serializer
 import kotlinx.serialization.json.Json
 import java.util.UUID
 
@@ -78,6 +88,8 @@ class LocalWriter(
     private val db: () -> FinanzeDatabase?,
     private val newId: () -> String = { UUID.randomUUID().toString() },
     private val clock: () -> Long,
+    /** Cancella un file dall'archivio delle immagini (la foto di uno scontrino annullato). */
+    private val deletePhoto: (String) -> Unit = {},
 ) {
 
     /**
@@ -120,6 +132,179 @@ class LocalWriter(
             )
             localId
         }
+    }
+
+    /**
+     * Registra uno scontrino confermato (spec 3b.1 §7) e restituisce il suo groupId; null se il database è chiuso.
+     * Tutto in una transazione del database:
+     * - ogni persona nuova di [plan] che non c'è già fra i conti Credito (stesso nome, senza maiuscole né accenti)
+     *   diventa un conto Credito locale (`local-acc:`, saldo 0, `pending`) con la sua
+     *   riga `create_account`, che parte prima delle transazioni che lo usano;
+     * - ogni transazione di [plan] entra in coda con il groupId e i tag della bozza (il negozio solo sulle spese;
+     *   un negozio nuovo, con nome e senza tag, diventa un tag locale del gruppo Luogo con la sua `create_tag`);
+     *   una transazione con una persona prende anche il tag della persona nel gruppo "Con chi", creato se manca,
+     *   se il gruppo esiste;
+     * - le righe della bozza restano in `receipt_lines`; la foto, se c'è, aspetta in coda per la prima transazione;
+     * - la bozza si cancella.
+     *
+     * I trasferimenti usano la prima sottocategoria di trasferimento visibile. Lancia IllegalStateException, senza
+     * scrivere nulla, se una spesa non ha categoria o se non c'è una categoria di trasferimento.
+     */
+    suspend fun saveReceipt(plan: ReceiptPlan, draft: Draft, time: Long, utcOffsetMinutes: Int): String? {
+        val db = db() ?: return null
+        return db.withTransaction {
+            val now = clock()
+            val groupId = newId()
+            val currency = draft.accountId?.let { db.accountDao().byId(it) }?.currency ?: DEFAULT_CURRENCY
+            // Una persona nuova che c'è già (creata da uno scontrino precedente o arrivata dal server) si riusa
+            val known = db.accountDao().inCategory(PERSON_CATEGORY).associate { foldText(it.name) to it.id }.toMutableMap()
+            val newPeople = plan.newPeople.associateWith { name ->
+                known.getOrPut(foldText(name)) { createPerson(db, name, currency, now) }
+            }
+            val people = PersonTags(db, now)
+            // Negozio nuovo: tag locale nel gruppo Luogo con la sua create_tag, come nel modulo; solo se una spesa lo usa
+            var placeTagId = draft.placeTagId
+            suspend fun place(): String? {
+                if (placeTagId == null) {
+                    val name = draft.place?.trim()?.takeIf { it.isNotEmpty() } ?: return null
+                    val group = Places.groupId(db.tagDao().groups()) ?: return null
+                    placeTagId = createPlace(db, NewPlace(name, group), now)
+                }
+                return placeTagId
+            }
+            val localIds = plan.txs.map { p ->
+                val transfer = p.kind == Kind.TRANSFER
+                val categoryId = if (transfer) {
+                    checkNotNull(db.categoryDao().firstSubcategory(categoryTypeFor(TxType.TRANSFER.code))) {
+                        "Nessuna categoria di trasferimento"
+                    }.id
+                } else {
+                    checkNotNull(p.categoryId) { "Spesa senza categoria" }
+                }
+                val parties = listOfNotNull(p.fromAccount, p.toAccount)
+                val tagIds = draft.tagIds + listOfNotNull(if (transfer) null else place()) +
+                    parties.mapNotNull { personName(db, it) }.mapNotNull { people.tagOf(it) }
+                val localId = newId()
+                db.transactionDao().insertLocal(
+                    TransactionEntity(
+                        localId = localId,
+                        remoteId = null,
+                        type = if (transfer) TxType.TRANSFER.code else TxType.EXPENSE.code,
+                        categoryId = categoryId,
+                        time = time,
+                        utcOffset = utcOffsetMinutes,
+                        sourceAccountId = accountId(p.fromAccount, newPeople),
+                        destinationAccountId = p.toAccount?.takeIf { transfer }?.let { accountId(it, newPeople) },
+                        sourceAmount = p.amountCents,
+                        destinationAmount = p.amountCents.takeIf { transfer },
+                        hideAmount = false,
+                        tagIds = tagIds.distinct().sorted().joinToString(","),
+                        comment = p.comment,
+                        syncStatus = SyncStatus.PENDING,
+                        baseHash = null,
+                        localUpdatedAt = now,
+                        groupId = groupId,
+                    ),
+                )
+                enqueue(db, OutboxOp.CREATE_TRANSACTION, localId, now)
+                localId
+            }
+            db.receiptDao().insertLines(
+                draft.lines.mapIndexed { i, l ->
+                    ReceiptLineEntity(
+                        groupId = groupId, idx = i, text = l.text, amountCents = l.amountCents, role = l.role.name,
+                        people = Json.encodeToString(ListSerializer(String.serializer()), l.people.map { it.name }),
+                    )
+                },
+            )
+            val photo = draft.photoPath
+            val target = localIds.firstOrNull()
+            if (photo != null && target != null) {
+                db.receiptDao().insertPicture(PendingPictureEntity(groupId, photo, target, pictureId = null, status = PictureStatus.PENDING))
+                enqueue(db, OutboxOp.UPLOAD_PICTURE, groupId, now)
+            }
+            db.draftDao().delete(draft.id)
+            groupId
+        }
+    }
+
+    /** I tag delle persone nel gruppo "Con chi", trovati o creati una volta per scontrino; nessuno se il gruppo manca. */
+    private inner class PersonTags(private val db: FinanzeDatabase, private val now: Long) {
+        private var group: TagGroupEntity? = null
+        private var groupLoaded = false
+        private val byName = mutableMapOf<String, String>()
+
+        suspend fun tagOf(name: String): String? {
+            if (!groupLoaded) {
+                group = db.tagDao().groups().firstOrNull { sameTagName(it.name, WITH_WHOM_GROUP) }
+                groupLoaded = true
+            }
+            val g = group ?: return null
+            val key = name.trim().lowercase()
+            byName[key]?.let { return it }
+            val id = db.tagDao().inGroup(g.id).firstOrNull { sameTagName(it.name, name) }?.id
+                ?: createPlace(db, NewPlace(name, g.id), now)
+            byName[key] = id
+            return id
+        }
+    }
+
+    /** Il nome della persona: una persona nuova, o un conto Credito; null per gli altri conti. */
+    private suspend fun personName(db: FinanzeDatabase, p: PersonOrAccount): String? = when (p) {
+        is PersonOrAccount.NewPerson -> p.name
+        is PersonOrAccount.Account -> db.accountDao().byId(p.id)?.takeIf { it.category == PERSON_CATEGORY }?.name
+    }
+
+    private fun accountId(p: PersonOrAccount, newPeople: Map<String, String>): String = when (p) {
+        is PersonOrAccount.Account -> p.id
+        is PersonOrAccount.NewPerson -> newPeople.getValue(p.name)
+    }
+
+    /** Crea il conto Credito locale di una persona nuova, saldo 0, con la sua riga `create_account`; restituisce l'id. */
+    private suspend fun createPerson(db: FinanzeDatabase, name: String, currency: String, now: Long): String {
+        val id = LOCAL_ACCOUNT_PREFIX + newId()
+        db.accountDao().insertLocal(
+            AccountEntity(
+                id = id, parentId = "0", name = name.trim().take(MAX_ACCOUNT_NAME), category = PERSON_CATEGORY,
+                currency = currency, balanceCents = 0, isAsset = false, isLiability = false, hidden = false,
+                displayOrder = 0, pending = true,
+            ),
+        )
+        enqueue(db, OutboxOp.CREATE_ACCOUNT, id, now)
+        return id
+    }
+
+    private suspend fun enqueue(db: FinanzeDatabase, op: String, entityId: String, now: Long) {
+        db.outboxDao().insert(OutboxEntity(op = op, entityId = entityId, status = OutboxStatus.PENDING, createdAt = now, updatedAt = now))
+    }
+
+    /**
+     * Annulla uno scontrino appena confermato: le sue transazioni (come [undo]), le righe, la foto in coda e le
+     * persone e i tag locali rimasti senza uso, in un'unica transazione. Tutto o niente: false se il database è chiuso,
+     * il gruppo non c'è o una sua parte è già partita.
+     */
+    suspend fun undoReceipt(groupId: String): Boolean {
+        val db = db() ?: return false
+        var photo: String? = null
+        val undone = db.withTransaction {
+            val txs = db.transactionDao().inGroup(groupId)
+            if (txs.isEmpty()) return@withTransaction false
+            val sent = txs.any { tx ->
+                tx.syncStatus != SyncStatus.PENDING || tx.remoteId != null ||
+                    db.outboxDao().byEntity(tx.localId)?.status == OutboxStatus.PROCESSING
+            }
+            val pictureOut = db.outboxDao().byEntity(groupId)
+            if (sent || pictureOut?.status == OutboxStatus.PROCESSING) return@withTransaction false
+            if (pictureOut != null) db.outboxDao().delete(pictureOut.id)
+            photo = db.receiptDao().picture(groupId)?.path
+            db.receiptDao().deletePicture(groupId)
+            db.receiptDao().deleteLines(groupId)
+            for (tx in txs) removeLocal(db, tx)
+            true
+        }
+        // La foto della bozza non serve più a nessuno
+        if (undone) photo?.let(deletePhoto)
+        return undone
     }
 
     /** Annulla una transazione appena salvata; false se il database è chiuso o non è più `pending`. */
@@ -372,12 +557,12 @@ class LocalWriter(
         }
     }
 
-    /** Rimette `pending` la riga [out] e le `create_tag` ferme dei negozi locali di [tx]. */
+    /** Rimette `pending` la riga [out] e le righe ferme dei negozi e delle persone locali di [tx]. */
     private suspend fun requeueFailed(db: FinanzeDatabase, tx: TransactionEntity, out: OutboxEntity, now: Long) {
-        for (tagId in localTagIds(tx)) {
-            val tagOut = db.outboxDao().byEntity(tagId)
-            if (tagOut != null && tagOut.status == OutboxStatus.FAILED) {
-                db.outboxDao().update(requeued(tagOut, now))
+        for (localId in localTagIds(tx) + localAccountIds(tx)) {
+            val dep = db.outboxDao().byEntity(localId)
+            if (dep != null && dep.status == OutboxStatus.FAILED) {
+                db.outboxDao().update(requeued(dep, now))
             }
         }
         db.outboxDao().update(requeued(out, now))
@@ -409,7 +594,10 @@ class LocalWriter(
     private fun localTagIds(tx: TransactionEntity): List<String> =
         tx.tagIds.split(",").filter { it.startsWith(LOCAL_TAG_PREFIX) }
 
-    /** Cancella la spesa, la sua riga di coda e i tag locali rimasti senza uso; false se non si può. */
+    private fun localAccountIds(tx: TransactionEntity): List<String> =
+        listOfNotNull(tx.sourceAccountId, tx.destinationAccountId).filter { it.startsWith(LOCAL_ACCOUNT_PREFIX) }.distinct()
+
+    /** Cancella la spesa, la sua riga di coda e i tag e le persone locali rimasti senza uso; false se non si può. */
     private suspend fun removeLocal(db: FinanzeDatabase, tx: TransactionEntity): Boolean {
         val out = db.outboxDao().byEntity(tx.localId)
         if (tx.remoteId != null || out?.status == OutboxStatus.PROCESSING) return false
@@ -422,6 +610,25 @@ class LocalWriter(
             if (tagOut != null) db.outboxDao().delete(tagOut.id)
             db.tagDao().delete(tagId)
         }
+        for (accountId in localAccountIds(tx)) {
+            if (db.transactionDao().withAccount(accountId).isNotEmpty()) continue
+            val accountOut = db.outboxDao().byEntity(accountId)
+            if (accountOut?.status == OutboxStatus.PROCESSING) continue
+            if (accountOut != null) db.outboxDao().delete(accountOut.id)
+            db.accountDao().delete(accountId)
+        }
         return true
+    }
+
+    private companion object {
+        /** Conto di tipo Credito: una persona (spec 3b.1 §5.4). */
+        const val PERSON_CATEGORY = 6
+
+        /** Gruppo di tag delle persone con cui si era. */
+        const val WITH_WHOM_GROUP = "Con chi"
+        const val DEFAULT_CURRENCY = "EUR"
+
+        /** Lunghezza massima del nome di un conto sul server (`AccountCreateRequest`, v2.2.0). */
+        const val MAX_ACCOUNT_NAME = 64
     }
 }

@@ -37,6 +37,8 @@ import kotlinx.coroutines.test.setMain
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
 import org.junit.After
+import androidx.lifecycle.viewModelScope
+import kotlinx.coroutines.cancel
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -86,6 +88,50 @@ class SettingsViewModelTest {
 
     private suspend fun attendi(cond: (SettingsUi) -> Boolean): SettingsUi =
         withContext(Dispatchers.Default) { withTimeout(5_000) { vm.ui.first(cond) } }
+
+    @Test
+    fun avvisoGeminiPrimaVolta() {
+        assertEquals(UserPrefs.ENGINE_PHONE, vm.gemini.value.engine)
+        // La prima volta Gemini chiede l'avviso e, finché non si accetta, il motore resta il telefono
+        vm.setEngine(UserPrefs.ENGINE_GEMINI)
+        assertTrue(vm.gemini.value.askWarning)
+        assertEquals(UserPrefs.ENGINE_PHONE, prefs.engine)
+        vm.dismissGeminiWarning()
+        assertFalse(vm.gemini.value.askWarning)
+        assertEquals(UserPrefs.ENGINE_PHONE, prefs.engine)
+        assertFalse(prefs.geminiWarningAccepted)
+
+        vm.setEngine(UserPrefs.ENGINE_GEMINI)
+        vm.acceptGeminiWarning()
+        assertFalse(vm.gemini.value.askWarning)
+        assertTrue(prefs.geminiWarningAccepted)
+        assertEquals(UserPrefs.ENGINE_GEMINI, prefs.engine)
+        assertEquals(UserPrefs.ENGINE_GEMINI, vm.gemini.value.engine)
+
+        // Accettato una volta, non si chiede più
+        vm.setEngine(UserPrefs.ENGINE_PHONE)
+        assertEquals(UserPrefs.ENGINE_PHONE, vm.gemini.value.engine)
+        vm.setEngine(UserPrefs.ENGINE_GEMINI)
+        assertFalse(vm.gemini.value.askWarning)
+        assertEquals(UserPrefs.ENGINE_GEMINI, prefs.engine)
+    }
+
+    @Test
+    fun chiaveNonSalvataMessaggio() {
+        val rotto = object : it.finanze.app.security.SecretCipher {
+            override fun encrypt(plain: ByteArray): ByteArray = throw java.security.GeneralSecurityException("chiave")
+            override fun decrypt(blob: ByteArray): ByteArray = throw java.security.GeneralSecurityException("chiave")
+        }
+        val dir = File(ApplicationProvider.getApplicationContext<Context>().cacheDir, "test_segreti_rotti").also { it.deleteRecursively(); it.mkdirs() }
+        val conSegreti = SettingsViewModel(
+            db, prefs, immagini, sessionStatus = MutableStateFlow(SessionStatus.None), uscita = {}, requestImages = {},
+            clock = { adesso * 1000 }, secrets = it.finanze.app.security.SecretStore(dir, rotto),
+        )
+        conSegreti.saveGeminiKey("abc")
+        assertFalse(conSegreti.gemini.value.hasKey)
+        assertEquals("Chiave non salvata: riprova", conSegreti.gemini.value.message)
+        conSegreti.viewModelScope.cancel()
+    }
 
     private suspend fun semina() {
         db.accountDao().replaceAll(

@@ -7,6 +7,25 @@ Le note di ogni versione diventano il testo della release su GitHub e compaiono 
 
 ## [Non rilasciato]
 
+## [0.3.4] - 2026-12-05
+
+### Novità
+- **Bozza da foto, frase o voce**: in Inserisci, "Foto", "Scrivi" e "Voce" non dicono più "In arrivo". Fotografa uno scontrino, scrivi o detta una frase ("lo spritz di Nicola l'ho pagato io") e Moneta prepara una bozza: mentre legge vedi lo scontrino che si accende riga per riga, la percentuale e cosa ha capito; poi le righe con chi le ha prese, quanto spendi tu, la barra divisa fra te e gli altri, chi ti deve e a chi devi. Un tocco sul ruolo di una riga lo cambia. Nulla si registra finché non premi "Conferma"; "Annulla" scarta la bozza. Per la foto e per la dettatura l'app chiede il permesso della fotocamera e del microfono solo quando li usi.
+- **Modifica della bozza**: "Modifica" apre tutta la bozza. Puoi correggere testo e importo delle righe, aggiungerle o eliminarle, cambiare ruolo, persone, quote e chi ha pagato, e scegliere conto, categoria, negozio, tag, data e ora. Il riepilogo si ricalcola a ogni modifica. Se confermi una bozza senza categoria, Moneta te la chiede e apre Modifica.
+- **Bozza in sospeso**: se esci da una bozza senza confermarla, o l'app si blocca mentre la analizza, in Inserisci trovi "Bozza in sospeso" con Riprendi e Scarta. Se ne inizi una nuova, Moneta ti chiede prima di scartare la vecchia.
+- **Persone in Conti**: le persone con cui dividi le spese hanno la loro sezione in fondo alla scheda Conti, con il saldo: in verde chi ti deve dei soldi, in arancio a chi li devi tu. Non contano nel patrimonio e non compaiono fra i conti di "+ Importo".
+- **Scontrino in Movimenti**: il dettaglio di una transazione nata da uno scontrino mostra le altre transazioni dello stesso scontrino, ognuna con il suo stato.
+- **Scontrini divisi**: ogni riga può essere tua, di un'altra persona, divisa o offerta. Alla conferma Moneta registra la tua spesa e, per chi ti deve o a cui devi, un trasferimento verso il suo conto. Il conto di una persona si crea la prima volta che serve, una volta sola. Ogni transazione ha nella descrizione le sue righe.
+- **Persone nella bozza**: chi non è ancora fra le tue persone compare come "Nicola (nuovo)". Con "Nuova persona", nel menu del ruolo o in "Pagato da", ne aggiungi una scrivendo il nome; se c'è già, Moneta usa quella.
+- **Foto dello scontrino sul server**: la foto della bozza si collega alla spesa principale. Se non c'è rete o accesso web aspetta, e le transazioni partono lo stesso.
+- **Modello AI nel menu**: scegli il motore tra PC di casa, Telefono e Gemini, scarica il modello solo con il Wi-Fi o importalo da un file, eliminalo e prova quanto è veloce. Per Gemini salvi la tua chiave; la prima volta Moneta ti mostra cosa va a Google e aspetta che tu lo accetti. Con Gemini spento non esce nulla verso Google.
+- **Analisi sul PC di casa**: in Modello AI c'è la scelta "PC di casa". Scrivi l'indirizzo https di Ollama, il nome del modello e, se serve, un header di accesso; "Prova collegamento" dice se il modello c'è e se legge le foto. Se il PC non risponde, la bozza non si perde: resta in attesa con foto e frase, e Moneta la riprova da sola mentre l'app è aperta e sbloccata. In Inserisci vedi quante bozze aspettano il PC, con "Riprova ora" e "Analizza sul telefono". Se il PC risponde con un errore, l'analisi passa al telefono. Iniziare una nuova bozza non cancella quelle in attesa.
+
+### Da sapere
+- Per il PC di casa serve Ollama dietro il tuo reverse proxy https, con un header segreto: la guida è nel README.
+- Il modello sul telefono è piccolo: la qualità sugli scontrini veri non è ancora misurata. Per le foto, il PC di casa è la scelta migliore.
+- Le bozze in attesa del PC si riprovano solo con l'app aperta e sbloccata.
+
 ## [0.3.3] - 2026-12-04
 
 ### Correzioni

@@ -65,6 +65,9 @@ data class TransactionsUi(
 
 private const val RECENTI = 500
 
+/** Ordine delle transazioni di uno scontrino come nel piano: prima le spese, poi i trasferimenti verso le persone. */
+private val ORDINE_SCONTRINO = compareBy<TransactionEntity>({ it.type != TxType.EXPENSE.code }, { it.localId })
+
 /** Dati di riferimento di Movimenti e dettaglio, come stanno nel database locale. */
 data class DetailRefs(
     val categories: List<CategoryEntity>,
@@ -104,6 +107,8 @@ data class TxDetail(
     val pictures: List<PictureThumb>,
     /** Giorni di conservazione delle foto (0 = sempre), per il testo "Oltre i N giorni". */
     val retentionDays: Int = 0,
+    /** Le transazioni dello stesso scontrino, questa compresa, ognuna con il suo stato; vuoto fuori da uno scontrino. */
+    val receipt: List<TxRow> = emptyList(),
 )
 
 /** Cosa serve a sapere se le foto di un dettaglio sono sul telefono: percorsi salvati, sessione, conservazione. */
@@ -181,6 +186,7 @@ internal fun buildTxDetail(
     now: Long,
     zone: ZoneId,
     images: ImageContext = ImageContext(),
+    receipt: List<TxRow> = emptyList(),
 ): TxDetail {
     val trasferimento = t.type == TxType.TRANSFER.code
     val categoria = rif.categorie[t.categoryId]?.takeUnless { trasferimento }
@@ -203,6 +209,7 @@ internal fun buildTxDetail(
             images.saved, images.session, t.time, now, images.retentionDays,
         ),
         retentionDays = images.retentionDays,
+        receipt = receipt,
     )
 }
 
@@ -304,7 +311,12 @@ class TransactionsViewModel(
         combine(db.transactionDao().observeVisible(RECENTI), riferimenti, code, adesso, immagini) { txs, rif, coda, ora, img ->
             txs.firstOrNull { it.localId == localId }
                 ?.let { t ->
-                    buildTxDetail(t, rif, rigaDi(t, rif, coda[t.localId]), ora / 1000, zone, img)
+                    // Le altre transazioni dello scontrino, dalla stessa lista: niente letture in più
+                    val scontrino = t.groupId?.let { g -> txs.filter { it.groupId == g }.sortedWith(ORDINE_SCONTRINO) }.orEmpty()
+                    buildTxDetail(
+                        t, rif, rigaDi(t, rif, coda[t.localId]), ora / 1000, zone, img,
+                        receipt = scontrino.map { rigaDi(it, rif, coda[it.localId]) },
+                    )
                         .also { scaricaFuoriFinestra(t, it, img.session) }
                 }
         }.catch {

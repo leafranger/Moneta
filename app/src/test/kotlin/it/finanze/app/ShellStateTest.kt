@@ -9,6 +9,7 @@ import it.finanze.app.SessionHooks
 import it.finanze.app.ui.components.TxKind
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.runBlocking
+import it.finanze.app.ui.draft.DraftStart
 import it.finanze.app.ui.shell.Overlay
 import it.finanze.app.ui.shell.ShellState
 import org.junit.Assert.assertEquals
@@ -165,4 +166,13 @@ class ShellStateTest {
         // Nessuna azione registrata: la shell chiusa non viene più toccata
         assertTrue(stato.overlay != null)
     }
+
+    @Test
+    fun draftNonEPuntoSicuro() {
+        val stato = ShellState()
+        assertTrue(stato.atSafePoint)
+        stato.overlay = Overlay.Draft(DraftStart(photo = null, phrase = "Spritz con Nicola"))
+        assertFalse(stato.atSafePoint)
+    }
+
 }

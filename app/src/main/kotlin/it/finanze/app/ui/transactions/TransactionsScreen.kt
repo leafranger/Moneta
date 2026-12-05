@@ -1,5 +1,7 @@
 package it.finanze.app.ui.transactions
 
+import androidx.compose.material.icons.automirrored.rounded.ReceiptLong
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -382,6 +384,26 @@ private fun DetailSheet(
                 }
             }
             d.note?.let { InfoRow(Icons.AutoMirrored.Rounded.Notes, "Nota") { Text(it) } }
+            if (d.receipt.isNotEmpty()) {
+                // Le transazioni dello stesso scontrino, ognuna con il suo stato; questa in grassetto
+                InfoRow(Icons.AutoMirrored.Rounded.ReceiptLong, "Scontrino") {
+                    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        d.receipt.forEach { r ->
+                            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                Text(
+                                    r.title + " · " + r.subtitle,
+                                    fontWeight = if (r.tx.localId == d.row.tx.localId) FontWeight.SemiBold else null,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.weight(1f, fill = false),
+                                )
+                                Text(r.amountText, color = amountColor(r))
+                                StatusLabel(r.status)
+                            }
+                        }
+                    }
+                }
+            }
             if (d.pictures.isNotEmpty()) {
                 InfoRow(Icons.Rounded.Image, "Foto") { PictureThumbs(d.pictures, d.retentionDays) { onOpenGallery(d.pictures.map { p -> p.path }, it) } }
             }

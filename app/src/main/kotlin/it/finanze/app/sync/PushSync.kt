@@ -1,37 +1,65 @@
 package it.finanze.app.sync
 
 import androidx.room.withTransaction
+import it.finanze.app.data.local.AccountEntity
 import it.finanze.app.data.local.FinanzeDatabase
+import it.finanze.app.data.local.LOCAL_ACCOUNT_PREFIX
 import it.finanze.app.data.local.LOCAL_TAG_PREFIX
 import it.finanze.app.data.local.MetaKeys
 import it.finanze.app.data.local.OutboxEntity
 import it.finanze.app.data.local.OutboxOp
 import it.finanze.app.data.local.OutboxStatus
+import it.finanze.app.data.local.PendingPictureEntity
+import it.finanze.app.data.local.PictureStatus
 import it.finanze.app.data.local.SyncStatus
 import it.finanze.app.data.local.TagEntity
 import it.finanze.app.data.local.TransactionEntity
 import it.finanze.app.data.remote.RemoteSource
 import it.finanze.app.data.remote.RemoteWriter
+import it.finanze.app.data.remote.applyServer
 import it.finanze.app.data.remote.baseHash
 import it.finanze.app.data.remote.contentHash
+import it.finanze.app.data.remote.flatten
 import it.finanze.app.data.remote.toCreateDto
 import it.finanze.app.data.remote.toEntity
 import it.finanze.app.data.remote.toModifyDto
 import it.finanze.app.data.remote.toSnapshot
 import it.finanze.ezb.EzbException
+import it.finanze.ezb.dto.AccountCreateDto
+import it.finanze.ezb.dto.AccountDto
+import it.finanze.ezb.dto.PictureDto
 import it.finanze.ezb.dto.TagDto
 import it.finanze.ezb.dto.TransactionDto
 import java.io.IOException
 import kotlin.coroutines.cancellation.CancellationException
 
 /**
- * Porta sul server la coda di invio (design §6.3): prima i negozi nuovi, poi le creazioni, poi modifiche e
- * cancellazioni, e dentro ogni gruppo in ordine di id.
+ * Le foto degli scontrini sul telefono e la sessione della 3a per caricarle. Nei test è finta.
+ * La sessione serve solo per il caricamento: il collegamento alla transazione usa il token API.
+ */
+interface PictureUploads {
+    /** I byte della foto in [path] dell'archivio immagini; null se non si legge (archivio chiuso, file mancante). */
+    fun read(path: String): ByteArray?
+
+    /** Toglie la foto dal telefono: è sul server e collegata. */
+    fun delete(path: String)
+
+    /** Il token della sessione valida; null senza sessione. */
+    fun sessionToken(): String?
+
+    /** Il server ha rifiutato [token]. */
+    fun sessionRejected(token: String)
+}
+
+/**
+ * Porta sul server la coda di invio (design §6.3): prima i negozi nuovi, poi le persone nuove, poi le creazioni,
+ * poi le foto degli scontrini, poi modifiche e cancellazioni, e dentro ogni gruppo in ordine di id.
  * Ogni riga passa a `processing` con una scrittura propria prima della chiamata; l'esito si scrive
  * in una transazione del database, quindi un blocco a metà non lascia dati mezzi scritti.
  *
  * @param clock ora corrente in secondi Unix.
  * @param holdSeconds durata di "Annulla": una spesa più giovane non parte.
+ * @param pictures foto e sessione per caricare le foto degli scontrini; null = le foto aspettano.
  */
 class PushSync(
     private val db: FinanzeDatabase,
@@ -39,6 +67,7 @@ class PushSync(
     private val write: RemoteWriter,
     private val clock: () -> Long,
     private val holdSeconds: () -> Long,
+    private val pictures: PictureUploads? = null,
 ) {
 
     /** Come prosegue il giro dopo una riga. */
@@ -69,21 +98,27 @@ class PushSync(
         for (row in db.outboxDao().active().sortedWith(compareBy({ opOrder(it.op) }, { it.id }))) {
             val step = when (row.op) {
                 OutboxOp.CREATE_TAG -> pushTag(row, round)
+                OutboxOp.CREATE_ACCOUNT -> pushAccount(row, round)
                 OutboxOp.CREATE_TRANSACTION -> pushTransaction(row, round)
+                OutboxOp.UPLOAD_PICTURE -> pushPicture(row, round)
                 OutboxOp.MODIFY_TRANSACTION, OutboxOp.DELETE_TRANSACTION -> pushChange(row, round)
                 else -> Step.Next
             }
             if (step is Step.Stop) return step.state
         }
-        if (!round.errors && db.outboxDao().countActive() == 0) db.metadataDao().delete(MetaKeys.LAST_PUSH_ERROR)
+        // Una foto che aspetta la sessione non è un errore e non tiene vivo l'ultimo errore
+        val waiting = db.outboxDao().active().any { it.op != OutboxOp.UPLOAD_PICTURE }
+        if (!round.errors && !waiting) db.metadataDao().delete(MetaKeys.LAST_PUSH_ERROR)
         return SyncState.Done(clock())
     }
 
-    /** Prima i negozi (le spese li usano), poi le creazioni, poi il resto. */
+    /** Prima negozi e persone (le transazioni li usano), poi le creazioni, poi le foto (vanno sulle creazioni), poi il resto. */
     private fun opOrder(op: String): Int = when (op) {
         OutboxOp.CREATE_TAG -> 0
-        OutboxOp.CREATE_TRANSACTION -> 1
-        else -> 2
+        OutboxOp.CREATE_ACCOUNT -> 1
+        OutboxOp.CREATE_TRANSACTION -> 2
+        OutboxOp.UPLOAD_PICTURE -> 3
+        else -> 4
     }
 
     /**
@@ -128,6 +163,46 @@ class PushSync(
         return Step.Next
     }
 
+    /**
+     * Persona nuova (spec 3b.1 §5.4): conto Credito con saldo 0. Lo stesso `clientSessionId` a ogni invio evita un
+     * doppione; con l'esito sconosciuto da più di [AMBIGUITY_WINDOW] secondi si cerca prima un conto Credito con lo
+     * stesso nome.
+     */
+    private suspend fun pushAccount(row: OutboxEntity, round: Round): Step {
+        val account = db.accountDao().byId(row.entityId) ?: return Step.Next
+        val label = "Persona «${account.name}»"
+        val sent = markProcessing(row) ?: return Step.Next
+        var searching = pastWindow(sent)
+        val remote = try {
+            val found = if (searching) {
+                read.accounts().firstOrNull { it.category == PERSON_CATEGORY && sameTagName(it.name, account.name) }
+            } else {
+                null
+            }
+            searching = false
+            found ?: write.addAccount(
+                AccountCreateDto(
+                    name = account.name, category = PERSON_CATEGORY, icon = PERSON_ICON, color = PERSON_COLOR,
+                    currency = account.currency, clientSessionId = sent.clientSessionId ?: sent.entityId,
+                ),
+            )
+        } catch (e: EzbException) {
+            return outcome(sent, label, e, round, searching)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            return interrupted(sent, e, mayHaveArrived = e is IOException)
+        }
+        try {
+            linkAccount(sent, account, remote)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            return interrupted(sent, e, mayHaveArrived = true)
+        }
+        return Step.Next
+    }
+
     private suspend fun pushTransaction(row: OutboxEntity, round: Round): Step {
         // Riga chiusa più indietro in questo giro (es. negozio rifiutato) o tolta nel frattempo
         val current = db.outboxDao().byEntity(row.entityId)
@@ -137,7 +212,7 @@ class PushSync(
         // createdAt è troncato al secondo: si aspetta un secondo in più, mai meno della conferma
         val hold = holdSeconds()
         if (hold > 0 && clock() - row.createdAt < hold + 1) return Step.Next
-        if (waitsForPlaces(current, tx, round)) return Step.Next
+        if (waitsForPlaces(current, tx, round) || waitsForPeople(current, tx, round)) return Step.Next
         val sent = markProcessing(row) ?: return Step.Next
         // Esito sconosciuto da troppo: l'anti-duplicato del server potrebbe averla dimenticata
         var searching = pastWindow(sent)
@@ -186,6 +261,151 @@ class PushSync(
     }
 
     /**
+     * Vero se la transazione usa una persona non ancora sul server: aspetta senza contare come errore, oppure,
+     * se la persona è stata rifiutata, la sua riga di coda [row] diventa `failed`.
+     */
+    private suspend fun waitsForPeople(row: OutboxEntity, tx: TransactionEntity, round: Round): Boolean {
+        val accountId = listOfNotNull(tx.sourceAccountId, tx.destinationAccountId)
+            .firstOrNull { it.startsWith(LOCAL_ACCOUNT_PREFIX) } ?: return false
+        val accountRow = db.outboxDao().byEntity(accountId)
+        if (accountRow?.status == OutboxStatus.FAILED) {
+            val name = db.accountDao().byId(accountId)?.name.orEmpty()
+            fail(row, "Spesa", personRejected(name, accountRow.lastError.orEmpty()), round)
+        }
+        return true
+    }
+
+    /**
+     * Foto di uno scontrino (spec 3b.1 §7.3): dopo l'invio della transazione di destinazione si carica con la
+     * sessione e si collega con una modifica che rimanda la transazione del server con la foto in più.
+     * Non ferma mai il giro e non è mai un errore dell'invio: senza sessione, senza rete o con la transazione
+     * non ancora sul server (o con una modifica del telefono in attesa) la riga resta `pending` e riprova al giro
+     * dopo, al massimo [MAX_PICTURE_ATTEMPTS] volte. Un rifiuto del server la chiude: la foto resta solo sul telefono.
+     * Fa eccezione il token API rifiutato durante il collegamento: ferma il giro come per le altre righe.
+     */
+    private suspend fun pushPicture(row: OutboxEntity, round: Round): Step {
+        val pic = db.receiptDao().picture(row.entityId)
+        if (pic == null || pic.status != PictureStatus.PENDING) {
+            db.outboxDao().delete(row.id)
+            return Step.Next
+        }
+        val target = db.transactionDao().byLocalId(pic.targetLocalId)
+        if (target == null) {
+            closePicture(row, pic, PictureStatus.FAILED)
+            return Step.Next
+        }
+        val remoteId = target.remoteId
+        if (remoteId == null || target.syncStatus != SyncStatus.SYNCED || target.localChange != null) return Step.Next
+        val uploads = pictures ?: return Step.Next
+        val token = uploads.sessionToken() ?: return Step.Next
+        val sent = markProcessing(row) ?: return Step.Next
+        val tried = pic.copy(attempts = pic.attempts + 1)
+        val pictureId = tried.pictureId ?: when (val up = upload(tried, uploads, token)) {
+            is Upload.Done -> up.pictureId
+            is Upload.Retry -> return retryPicture(sent, tried)
+            is Upload.Closed -> return closePicture(sent, tried, up.status)
+        }
+        val uploaded = tried.copy(pictureId = pictureId)
+        try {
+            // L'id resta anche se il collegamento fallisce: al giro dopo non si ricarica
+            db.receiptDao().updatePicture(uploaded)
+            val server = read.transaction(remoteId) ?: return closePicture(sent, uploaded, PictureStatus.FAILED)
+            val linked = if (server.pictures.any { it.pictureId == pictureId }) {
+                server
+            } else {
+                server.copy(pictures = server.pictures + PictureDto(pictureId)).also { withPicture ->
+                    try {
+                        write.modifyTransaction(withPicture.toEntity(target.localId, clock()).toModifyDto())
+                    } catch (e: EzbException.Api) {
+                        if (!e.isNothingWillBeUpdated) throw e
+                    }
+                }
+            }
+            linkPicture(sent, uploaded, target.localId, linked)
+            deleteQuietly(uploads, pic.path)
+        } catch (e: EzbException.Unauthorized) {
+            // Lettura e modifica usano il token API: rifiutato, vale per tutto l'invio
+            return outcome(sent, "Foto", e, round)
+        } catch (e: EzbException.Api) {
+            if (e.httpStatus >= 500) return retryPicture(sent, uploaded)
+            return closePicture(sent, uploaded, PictureStatus.FAILED)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            return retryPicture(sent, uploaded)
+        }
+        return Step.Next
+    }
+
+    private sealed interface Upload {
+        data class Done(val pictureId: String) : Upload
+        data object Retry : Upload
+        data class Closed(val status: String) : Upload
+    }
+
+    /** Carica la foto con la sessione; un rifiuto della sessione la segnala e si riprova più avanti. */
+    private suspend fun upload(pic: PendingPictureEntity, uploads: PictureUploads, token: String): Upload {
+        val ext = pic.path.substringAfterLast('.', "").lowercase()
+        val mime = PICTURE_TYPES[ext] ?: return Upload.Closed(PictureStatus.FAILED)
+        val bytes = uploads.read(pic.path) ?: return Upload.Closed(PictureStatus.FAILED)
+        return try {
+            Upload.Done(read.uploadPicture(bytes, "${pic.groupId}.$ext", mime, token, clientSessionId = pic.groupId).pictureId)
+        } catch (_: EzbException.Unauthorized) {
+            uploads.sessionRejected(token)
+            Upload.Retry
+        } catch (e: EzbException.Api) {
+            when {
+                e.httpStatus >= 500 -> Upload.Retry
+                // Rotta assente: il server ha le foto spente
+                e.httpStatus == 404 -> Upload.Closed(PictureStatus.UNSUPPORTED)
+                else -> Upload.Closed(PictureStatus.FAILED)
+            }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            Upload.Retry
+        }
+    }
+
+    /** La foto riprova al giro dopo, con la riga di coda di nuovo `pending`; dopo troppi tentativi si chiude. */
+    private suspend fun retryPicture(row: OutboxEntity, pic: PendingPictureEntity): Step {
+        if (pic.attempts >= MAX_PICTURE_ATTEMPTS) return closePicture(row, pic, PictureStatus.FAILED)
+        db.withTransaction {
+            db.receiptDao().updatePicture(pic)
+            save(row.copy(status = OutboxStatus.PENDING))
+        }
+        return Step.Next
+    }
+
+    /** La foto non si caricherà più: resta sul telefono con [status], la riga di coda si toglie. */
+    private suspend fun closePicture(row: OutboxEntity, pic: PendingPictureEntity, status: String): Step {
+        db.withTransaction {
+            db.receiptDao().updatePicture(pic.copy(status = status))
+            db.outboxDao().delete(row.id)
+        }
+        return Step.Next
+    }
+
+    /**
+     * La foto è collegata: la transazione prende la versione del server con la foto (e la sua impronta, così il
+     * download non vede un conflitto), la foto diventa `linked` e la riga di coda si toglie.
+     */
+    private suspend fun linkPicture(row: OutboxEntity, pic: PendingPictureEntity, localId: String, server: TransactionDto) =
+        db.withTransaction {
+            db.transactionDao().byLocalId(localId)?.let { db.transactionDao().save(it.applyServer(server)) }
+            db.receiptDao().updatePicture(pic.copy(status = PictureStatus.LINKED))
+            db.outboxDao().delete(row.id)
+        }
+
+    private fun deleteQuietly(uploads: PictureUploads, path: String) {
+        try {
+            uploads.delete(path)
+        } catch (_: Exception) {
+            // Il file in più non fa danni: la foto è già sul server
+        }
+    }
+
+    /**
      * Modifica o cancellazione di una transazione già sul server (§6.3). Prima rilegge la transazione:
      * se nel frattempo è cambiata sul server non invia nulla e segna un conflitto; se ha già l'impronta della
      * riga locale, la modifica è già arrivata (es. ritentativo dopo un timeout) e non si rimanda.
@@ -196,7 +416,7 @@ class PushSync(
         val deleting = row.op == OutboxOp.DELETE_TRANSACTION
         val label = if (deleting) "Eliminazione" else "Modifica"
         val before = db.transactionDao().byLocalId(row.entityId) ?: return Step.Next
-        if (!deleting && waitsForPlaces(current, before, round)) return Step.Next
+        if (!deleting && (waitsForPlaces(current, before, round) || waitsForPeople(current, before, round))) return Step.Next
         val sent = markProcessing(row) ?: return Step.Next
         // Con la riga processing il telefono non la cambia più: si legge la versione da inviare
         val tx = db.transactionDao().byLocalId(row.entityId) ?: return Step.Next
@@ -292,6 +512,21 @@ class PushSync(
         val updated = current.copy(status = OutboxStatus.PROCESSING, attempts = current.attempts + 1, updatedAt = clock())
         save(updated)
         updated
+    }
+
+    /** La persona ha un conto sul server: il suo id sostituisce quello locale ovunque e la riga di coda si toglie. */
+    private suspend fun linkAccount(row: OutboxEntity, account: AccountEntity, remote: AccountDto) = db.withTransaction {
+        if (db.accountDao().byId(remote.id) == null) db.accountDao().insertLocal(remote.flatten().first())
+        db.accountDao().delete(account.id)
+        for (tx in db.transactionDao().withAccount(account.id)) {
+            db.transactionDao().save(
+                tx.copy(
+                    sourceAccountId = if (tx.sourceAccountId == account.id) remote.id else tx.sourceAccountId,
+                    destinationAccountId = if (tx.destinationAccountId == account.id) remote.id else tx.destinationAccountId,
+                ),
+            )
+        }
+        db.outboxDao().delete(row.id)
     }
 
     /** Il negozio ha un id sul server: lo sostituisce a quello locale ovunque e toglie la riga di coda. */
@@ -422,20 +657,27 @@ class PushSync(
 
     /**
      * Rifiuto: riga (e spesa) `failed` con il motivo, che diventa anche l'ultimo errore dell'invio.
-     * Per un negozio falliscono subito anche le spese in coda che lo usano.
+     * Per un negozio o una persona falliscono subito anche le transazioni in coda che li usano.
      */
     private suspend fun fail(row: OutboxEntity, label: String, reason: String, round: Round) {
         save(row.copy(status = OutboxStatus.FAILED, lastError = reason))
         recordError(label, reason, round)
-        if (row.op != OutboxOp.CREATE_TAG) return
-        val name = db.tagDao().byId(row.entityId)?.name.orEmpty()
-        for (tx in db.transactionDao().withTag(row.entityId)) {
+        val (users, why) = when (row.op) {
+            OutboxOp.CREATE_TAG ->
+                db.transactionDao().withTag(row.entityId) to placeRejected(db.tagDao().byId(row.entityId)?.name.orEmpty(), reason)
+            OutboxOp.CREATE_ACCOUNT ->
+                db.transactionDao().withAccount(row.entityId) to personRejected(db.accountDao().byId(row.entityId)?.name.orEmpty(), reason)
+            else -> return
+        }
+        for (tx in users) {
             val out = db.outboxDao().byEntity(tx.localId) ?: continue
-            if (out.status in ACTIVE) fail(out, "Spesa", placeRejected(name, reason), round)
+            if (out.status in ACTIVE) fail(out, "Spesa", why, round)
         }
     }
 
     private fun placeRejected(name: String, reason: String) = "Negozio «$name» non accettato: $reason"
+
+    private fun personRejected(name: String, reason: String) = "Persona «$name» non accettata: $reason"
 
     private suspend fun recordError(label: String, message: String, round: Round) {
         round.errors = true
@@ -459,6 +701,19 @@ class PushSync(
         const val SEARCH_MARGIN = 60L
         const val MAX_TRANSIENT = 3
         private const val MAYBE_SENT = "Potrebbe essere già sul server"
+
+        /** Conto di tipo Credito: una persona (spec 3b.1 §5.4), con icona e colore predefiniti. */
+        private const val PERSON_CATEGORY = 6
+        private const val PERSON_ICON = "1"
+        private const val PERSON_COLOR = "000000"
+
+        /** Tentativi di caricamento e collegamento di una foto prima di lasciarla solo sul telefono. */
+        const val MAX_PICTURE_ATTEMPTS = 5
+
+        /** Formati accettati dal server per le foto (`imageFileExtensionContentTypeMap`, v2.2.0). */
+        private val PICTURE_TYPES = mapOf(
+            "jpg" to "image/jpeg", "jpeg" to "image/jpeg", "png" to "image/png", "gif" to "image/gif", "webp" to "image/webp",
+        )
         private val ACTIVE = listOf(OutboxStatus.PENDING, OutboxStatus.PROCESSING)
         private val CHANGE_OPS = listOf(OutboxOp.MODIFY_TRANSACTION, OutboxOp.DELETE_TRANSACTION)
         private val TRANSACTION_OPS =

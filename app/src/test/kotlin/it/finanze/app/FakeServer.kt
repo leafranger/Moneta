@@ -4,8 +4,10 @@ import it.finanze.app.data.remote.RemoteSource
 import it.finanze.app.data.remote.RemoteWriter
 import it.finanze.app.data.remote.baseHash
 import it.finanze.ezb.EzbException
+import it.finanze.ezb.dto.AccountCreateDto
 import it.finanze.ezb.dto.AccountDto
 import it.finanze.ezb.dto.CategoryDto
+import it.finanze.ezb.dto.PictureDto
 import it.finanze.ezb.dto.TagDto
 import it.finanze.ezb.dto.TagGroupDto
 import it.finanze.ezb.dto.TemplateDto
@@ -35,7 +37,19 @@ class FakeServer(var now: Long = 0) : RemoteSource, RemoteWriter {
     val tags = mutableListOf<TagDto>()
     val tagGroups = mutableListOf(TagGroupDto(id = "5", name = "Luogo"))
 
+    val accounts = mutableListOf<AccountDto>()
+
+    /** Richieste di creazione di conti ricevute, nell'ordine. */
+    val accountRequests = mutableListOf<AccountCreateDto>()
+
+    /** Una foto caricata: cosa è arrivato e l'id che il server le ha dato. */
+    class Upload(val bytes: ByteArray, val name: String, val mime: String, val token: String, val clientSessionId: String, val pictureId: String)
+
+    val uploads = mutableListOf<Upload>()
+
     var onAdd: suspend (TransactionCreateDto) -> Behaviour = { Behaviour.Ok }
+    var onAddAccount: suspend (AccountCreateDto) -> Behaviour = { Behaviour.Ok }
+    var onUpload: suspend (token: String) -> Behaviour = { Behaviour.Ok }
     var onAddTag: suspend (name: String, groupId: String) -> Behaviour = { _, _ -> Behaviour.Ok }
     /** Cosa fa il server con una ricerca per intervallo; solo Ok e Throw hanno senso. */
     var onList: suspend () -> Behaviour = { Behaviour.Ok }
@@ -71,12 +85,16 @@ class FakeServer(var now: Long = 0) : RemoteSource, RemoteWriter {
 
     private var nextId = 1000L
     private val sessions = mutableMapOf<String, Pair<String, Long>>()
+    private val accountSessions = mutableMapOf<String, Pair<String, Long>>()
 
     /** Riavvio del server: la memoria dell'anti-duplicato si perde. */
-    fun restart() = sessions.clear()
+    fun restart() {
+        sessions.clear()
+        accountSessions.clear()
+    }
 
     override suspend fun version() = "2.2.0"
-    override suspend fun accounts() = emptyList<AccountDto>()
+    override suspend fun accounts() = accounts.toList()
     override suspend fun categories() = emptyList<CategoryDto>()
     override suspend fun tags() = tags.toList()
     override suspend fun tagGroups() = tagGroups.toList()
@@ -121,7 +139,7 @@ class FakeServer(var now: Long = 0) : RemoteSource, RemoteWriter {
             tagIds = req.tagIds,
             comment = req.comment,
             // Come il server vero: le foto non elencate si staccano, la posizione omessa si azzera
-            pictures = old.pictures.filter { it.pictureId in req.pictureIds },
+            pictures = old.pictures.filter { it.pictureId in req.pictureIds } + uploaded(req.pictureIds - old.pictures.map { it.pictureId }.toSet()),
             geoLocation = req.geoLocation,
         )
         if (updated.baseHash() == old.baseHash()) throw EzbException.Api(NOTHING_WILL_BE_UPDATED, "nulla da aggiornare", 400)
@@ -173,6 +191,48 @@ class FakeServer(var now: Long = 0) : RemoteSource, RemoteWriter {
         tags += tag
         if (behaviour == Behaviour.SaveThenTimeout) throw timeout()
         tag
+    }
+
+    override suspend fun addAccount(req: AccountCreateDto): AccountDto = writing {
+        accountRequests += req
+        val behaviour = onAddAccount(req)
+        if (behaviour is Behaviour.Throw) throw behaviour.e
+        if (behaviour == Behaviour.Timeout) throw timeout()
+        val saved = knownAccount(req.clientSessionId) ?: AccountDto(
+            id = (nextId++).toString(), name = req.name, category = req.category, type = req.type,
+            currency = req.currency, balance = req.balance,
+        ).also {
+            accounts += it
+            accountSessions[req.clientSessionId] = it.id to now
+        }
+        if (behaviour == Behaviour.SaveThenTimeout) throw timeout()
+        saved
+    }
+
+    override suspend fun uploadPicture(
+        bytes: ByteArray,
+        name: String,
+        mime: String,
+        sessionToken: String,
+        clientSessionId: String,
+    ): PictureDto = writing {
+        val behaviour = onUpload(sessionToken)
+        if (behaviour is Behaviour.Throw) throw behaviour.e
+        if (behaviour == Behaviour.Timeout) throw timeout()
+        val id = (nextId++).toString()
+        uploads += Upload(bytes, name, mime, sessionToken, clientSessionId, id)
+        if (behaviour == Behaviour.SaveThenTimeout) throw timeout()
+        PictureDto(id, "http://server/pictures/$id.jpg?token=segreto")
+    }
+
+    /** Le foto caricate tra [ids], come le elenca il server dopo il collegamento. */
+    private fun uploaded(ids: Collection<String>): List<PictureDto> =
+        uploads.filter { it.pictureId in ids }.map { PictureDto(it.pictureId, "http://server/pictures/${it.pictureId}.jpg") }
+
+    private fun knownAccount(sessionId: String): AccountDto? {
+        val (id, at) = accountSessions[sessionId] ?: return null
+        if (now - at >= DEDUP_SECONDS) return null
+        return accounts.firstOrNull { it.id == id }
     }
 
     private suspend fun <T> writing(block: suspend () -> T): T {

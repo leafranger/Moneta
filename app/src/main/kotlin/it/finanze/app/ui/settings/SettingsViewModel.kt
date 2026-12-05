@@ -28,7 +28,16 @@ import it.finanze.app.data.local.TemplateEntity
 import it.finanze.app.domain.Places
 import it.finanze.app.domain.QuickEntries
 import it.finanze.app.domain.QuickEntry
+import it.finanze.app.draft.engine.OllamaEngine
+import it.finanze.app.draft.engine.OllamaException
+import it.finanze.app.draft.engine.PcUnreachable
+import it.finanze.app.draft.engine.ollamaUrlProblem
 import it.finanze.app.prefs.UserPrefs
+import it.finanze.app.security.SecretError
+import it.finanze.app.security.SecretStore
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
 import it.finanze.app.sync.PullSync
 import it.finanze.app.ui.components.TxKind
 import it.finanze.app.ui.shell.ERROR_STATUSES
@@ -75,6 +84,35 @@ data class SettingsUi(
     /** Spazio occupato dalle foto salvate. */
     val photoBytes: Long = 0,
 )
+
+/**
+ * Motore della bozza nelle impostazioni del modello: [engine] è quello in uso, [askWarning] chiede di accettare l'avviso
+ * prima di passare a Gemini (solo la prima volta), [hasKey] dice se la chiave di Gemini è salvata.
+ */
+data class GeminiUi(val engine: String, val askWarning: Boolean = false, val hasKey: Boolean = false, val message: String? = null)
+
+/**
+ * Il PC di casa nelle impostazioni del modello: i campi salvati, se il valore dell'header è salvato, se il modello
+ * legge le immagini (dall'ultima prova), una prova in corso e l'esito dell'ultima operazione.
+ */
+data class OllamaUi(
+    val url: String,
+    val model: String,
+    val headerName: String,
+    val hasHeader: Boolean,
+    val vision: Boolean,
+    val testing: Boolean = false,
+    val message: String? = null,
+)
+
+/** Quello che serve alle impostazioni del PC di casa: il motore con le preferenze salvate e il valore dell'header. */
+interface OllamaAccess {
+    fun engine(): OllamaEngine?
+    fun hasHeader(): Boolean
+
+    /** Salva il valore dell'header; vuoto lo cancella. Può lanciare SecretError. */
+    fun saveHeader(value: String)
+}
 
 private val FormatoScadenza = DateTimeFormatter.ofPattern("d MMM", Locale.ITALIAN)
 
@@ -138,9 +176,23 @@ class SettingsViewModel(
     private val requestImages: () -> Unit,
     private val clock: () -> Long = { System.currentTimeMillis() },
     private val zone: ZoneId = ZoneId.of("Europe/Rome"),
+    private val secrets: SecretStore? = null,
+    private val ollamaAccess: OllamaAccess? = null,
 ) : ViewModel() {
 
     private val meta = db.metadataDao()
+
+    private val geminiState = MutableStateFlow(GeminiUi(prefs.engine, hasKey = hasGeminiKey()))
+
+    /** Motore, avviso e chiave di Gemini; cambia solo con i metodi qui sotto. */
+    val gemini: StateFlow<GeminiUi> = geminiState.asStateFlow()
+
+    private val ollamaState = MutableStateFlow(
+        OllamaUi(prefs.ollamaUrl, prefs.ollamaModel, prefs.ollamaHeaderName, ollamaAccess?.hasHeader() == true, prefs.ollamaVision),
+    )
+
+    /** Indirizzo, modello e header del PC di casa; cambia solo con i metodi qui sotto. */
+    val ollama: StateFlow<OllamaUi> = ollamaState.asStateFlow()
 
     private val preferenze = prefs.changes.map { Preferenze(prefs.lockTimeoutSeconds, prefs.undoSeconds, prefs.reducedMotion, prefs.showTimeZone) }
 
@@ -295,6 +347,110 @@ class SettingsViewModel(
         }
     }
 
+    /** Sceglie il motore; Gemini, la prima volta, aspetta che l'utente accetti l'avviso. */
+    fun setEngine(engine: String) {
+        if (engine == UserPrefs.ENGINE_GEMINI && !prefs.geminiWarningAccepted) {
+            geminiState.update { it.copy(askWarning = true) }
+            return
+        }
+        prefs.engine = engine
+        geminiState.update { it.copy(engine = engine, askWarning = false) }
+    }
+
+    /** L'utente ha letto l'avviso: da qui Gemini è il motore e l'avviso non si chiede più. */
+    fun acceptGeminiWarning() {
+        prefs.geminiWarningAccepted = true
+        setEngine(UserPrefs.ENGINE_GEMINI)
+    }
+
+    fun dismissGeminiWarning() = geminiState.update { it.copy(askWarning = false) }
+
+    /** Salva la chiave di Gemini cifrata; una chiave vuota la cancella. */
+    fun saveGeminiKey(key: String) {
+        val s = secrets ?: return
+        val messaggio = try {
+            if (key.isBlank()) s.clearGeminiKey() else s.saveGeminiKey(key.trim())
+            null
+        } catch (_: SecretError) {
+            if (key.isBlank()) "Chiave non cancellata: riprova" else "Chiave non salvata: riprova"
+        }
+        geminiState.update { it.copy(hasKey = hasGeminiKey(), message = messaggio) }
+    }
+
+    private fun hasGeminiKey(): Boolean = try {
+        secrets?.loadGeminiKey() != null
+    } catch (_: SecretError) {
+        false
+    }
+
+    /**
+     * Salva indirizzo, modello e nome dell'header del PC di casa, e il valore dell'header se scritto. Un indirizzo non
+     * ammesso o un modello mancante non salvano nulla. Con un indirizzo o un modello nuovi, "legge le immagini" torna
+     * falso fino alla prossima prova. Restituisce se è andato tutto bene.
+     */
+    fun saveOllama(url: String, model: String, headerName: String, headerValue: String): Boolean {
+        val problema = ollamaUrlProblem(url) ?: "Manca il modello".takeIf { model.isBlank() }
+        if (problema != null) {
+            ollamaState.update { it.copy(message = problema) }
+            return false
+        }
+        if (url.trim() != prefs.ollamaUrl || model.trim() != prefs.ollamaModel) prefs.ollamaVision = false
+        prefs.ollamaUrl = url.trim()
+        prefs.ollamaModel = model.trim()
+        prefs.ollamaHeaderName = headerName.trim()
+        val errore = if (headerValue.isBlank()) null else saveHeader(headerValue)
+        ollamaState.update {
+            it.copy(
+                url = prefs.ollamaUrl, model = prefs.ollamaModel, headerName = prefs.ollamaHeaderName,
+                hasHeader = ollamaAccess?.hasHeader() == true, vision = prefs.ollamaVision, message = errore ?: "Salvato",
+            )
+        }
+        return errore == null
+    }
+
+    /** Cancella il valore dell'header di accesso. */
+    fun clearOllamaHeader() {
+        val errore = saveHeader("")
+        ollamaState.update { it.copy(hasHeader = ollamaAccess?.hasHeader() == true, message = errore ?: "Valore cancellato") }
+    }
+
+    private fun saveHeader(value: String): String? {
+        val access = ollamaAccess ?: return null
+        return try {
+            access.saveHeader(value)
+            null
+        } catch (_: SecretError) {
+            if (value.isBlank()) "Valore non cancellato: riprova" else "Valore non salvato: riprova"
+        }
+    }
+
+    /**
+     * "Prova collegamento": salva i campi, chiede al PC se il modello c'è e se legge le immagini, e se lo ricorda.
+     * Restituisce se i campi sono stati salvati.
+     */
+    fun testOllama(url: String, model: String, headerName: String, headerValue: String): Boolean {
+        if (ollamaState.value.testing || !saveOllama(url, model, headerName, headerValue)) return false
+        val engine = ollamaAccess?.engine() ?: return true
+        ollamaState.update { it.copy(testing = true, message = "Prova in corso…") }
+        viewModelScope.launch {
+            val esito = try {
+                val r = engine.probe()
+                if (r.modelFound) prefs.ollamaVision = r.vision
+                when {
+                    !r.modelFound -> "Modello non trovato sul PC"
+                    r.vision -> "Collegato · il modello legge le immagini"
+                    else -> "Collegato · il modello non legge le immagini"
+                }
+            } catch (_: PcUnreachable) {
+                "PC non raggiungibile"
+            } catch (e: OllamaException) {
+                "PC di casa: ${e.message}"
+            }
+            ollamaState.update { it.copy(testing = false, vision = prefs.ollamaVision, message = esito) }
+        }
+        return true
+    }
+
     fun setDefaultAccount(id: String) {
         viewModelScope.launch { meta.put(MetaKeys.DEFAULT_ACCOUNT, id) }
     }
@@ -312,6 +468,8 @@ class SettingsViewModel(
                 SettingsViewModel(
                     db, container.prefs, container.images, container.sessions.status,
                     uscita = container.sessions::logout, requestImages = container::requestImages,
+                    secrets = container.secrets,
+                    ollamaAccess = container.ollamaAccess,
                 )
             }
         }

@@ -20,17 +20,30 @@ import kotlinx.coroutines.flow.Flow
 
 @Dao
 abstract class AccountDao {
-    @Query("DELETE FROM accounts") protected abstract suspend fun deleteAll()
+    /** Le persone create sul telefono (pending) restano finché il server non le conferma. */
+    @Query("DELETE FROM accounts WHERE pending = 0") protected abstract suspend fun deleteSynced()
     @Insert protected abstract suspend fun insertAll(items: List<AccountEntity>)
 
     @Transaction
     open suspend fun replaceAll(items: List<AccountEntity>) {
-        deleteAll()
+        deleteSynced()
         insertAll(items)
     }
 
     @Query("SELECT * FROM accounts ORDER BY category, displayOrder")
     abstract fun observeAll(): Flow<List<AccountEntity>>
+
+    @Query("SELECT * FROM accounts WHERE id = :id")
+    abstract suspend fun byId(id: String): AccountEntity?
+
+    @Query("SELECT * FROM accounts WHERE category = :category ORDER BY displayOrder, id")
+    abstract suspend fun inCategory(category: Int): List<AccountEntity>
+
+    @Insert(onConflict = OnConflictStrategy.ABORT)
+    abstract suspend fun insertLocal(a: AccountEntity)
+
+    @Query("DELETE FROM accounts WHERE id = :id")
+    abstract suspend fun delete(id: String)
 }
 
 @Dao
@@ -46,6 +59,10 @@ abstract class CategoryDao {
 
     @Query("SELECT * FROM categories ORDER BY type, displayOrder")
     abstract fun observeAll(): Flow<List<CategoryEntity>>
+
+    /** La prima sottocategoria visibile di un tipo del server (1 entrata, 2 uscita, 3 trasferimento); null se non c'è. */
+    @Query("SELECT * FROM categories WHERE type = :type AND hidden = 0 AND parentId != '0' ORDER BY displayOrder, id LIMIT 1")
+    abstract suspend fun firstSubcategory(type: Int): CategoryEntity?
 }
 
 @Dao
@@ -99,6 +116,53 @@ abstract class TagDao {
 
     @Query("SELECT * FROM tag_groups ORDER BY displayOrder")
     abstract fun observeGroups(): Flow<List<TagGroupEntity>>
+
+    @Query("SELECT * FROM tag_groups ORDER BY displayOrder")
+    abstract suspend fun groups(): List<TagGroupEntity>
+
+    @Query("SELECT * FROM tags WHERE groupId = :groupId ORDER BY displayOrder")
+    abstract suspend fun inGroup(groupId: String): List<TagEntity>
+}
+
+@Dao
+abstract class DraftDao {
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    abstract suspend fun upsert(d: DraftEntity)
+
+    @Query("SELECT * FROM drafts WHERE id = :id")
+    abstract suspend fun byId(id: String): DraftEntity?
+
+    @Query("DELETE FROM drafts WHERE id = :id")
+    abstract suspend fun delete(id: String)
+
+    /** Tutte le bozze, dalla toccata per prima all'ultima. */
+    @Query("SELECT * FROM drafts ORDER BY updatedAt, rowid")
+    abstract fun observeAll(): Flow<List<DraftEntity>>
+
+    @Query("SELECT * FROM drafts ORDER BY updatedAt, rowid")
+    abstract suspend fun all(): List<DraftEntity>
+}
+
+/** Righe e foto degli scontrini confermati. */
+@Dao
+abstract class ReceiptDao {
+    @Insert abstract suspend fun insertLines(lines: List<ReceiptLineEntity>)
+
+    @Query("SELECT * FROM receipt_lines WHERE groupId = :groupId ORDER BY idx")
+    abstract suspend fun lines(groupId: String): List<ReceiptLineEntity>
+
+    @Insert abstract suspend fun insertPicture(p: PendingPictureEntity)
+
+    @Update abstract suspend fun updatePicture(p: PendingPictureEntity)
+
+    @Query("SELECT * FROM pending_pictures WHERE groupId = :groupId")
+    abstract suspend fun picture(groupId: String): PendingPictureEntity?
+
+    @Query("DELETE FROM receipt_lines WHERE groupId = :groupId")
+    abstract suspend fun deleteLines(groupId: String)
+
+    @Query("DELETE FROM pending_pictures WHERE groupId = :groupId")
+    abstract suspend fun deletePicture(groupId: String)
 }
 
 @Dao
@@ -206,6 +270,14 @@ abstract class TransactionDao {
     @Query("DELETE FROM transactions WHERE localId = :localId")
     abstract suspend fun deleteByLocalId(localId: String)
 
+    /** Le transazioni di uno scontrino. */
+    @Query("SELECT * FROM transactions WHERE groupId = :groupId ORDER BY localId")
+    abstract suspend fun inGroup(groupId: String): List<TransactionEntity>
+
+    /** Transazioni che usano il conto, come origine o come destinazione. */
+    @Query("SELECT * FROM transactions WHERE sourceAccountId = :accountId OR destinationAccountId = :accountId")
+    abstract suspend fun withAccount(accountId: String): List<TransactionEntity>
+
     /** Transazioni che hanno il tag nell'elenco CSV (voce intera, non parte di un altro id). */
     @Query("SELECT * FROM transactions WHERE instr(',' || tagIds || ',', ',' || :tagId || ',') > 0")
     abstract suspend fun withTag(tagId: String): List<TransactionEntity>
@@ -245,7 +317,7 @@ abstract class TransactionDao {
     /**
      * Applica le transazioni scaricate dal server (design §6.4), confrontandone l'impronta con `baseHash`:
      * - nuove → inserite;
-     * - `synced` → prendono il server (mantenendo localId e localUpdatedAt) se `baseHash` è nullo o diverso;
+     * - `synced` → prendono il server (mantenendo localId, localUpdatedAt e groupId) se `baseHash` è nullo o diverso;
      *   con la stessa impronta si aggiornano solo `editable` e i dati delle foto;
      * - con una modifica locale → lasciate stare se il server è quello di partenza (`baseHash`, o null: lo
      *   controlla l'invio) o ha già la versione del telefono; altrimenti conflitto, anche con la coda `failed`;
@@ -271,7 +343,7 @@ abstract class TransactionDao {
                         insertLocal(item)
                     } else {
                         free.remove(local)
-                        save(item.copy(localId = local.localId, localUpdatedAt = local.localUpdatedAt, baseHash = serverHash))
+                        save(item.copy(localId = local.localId, localUpdatedAt = local.localUpdatedAt, baseHash = serverHash, groupId = local.groupId))
                         deleteOutboxOf(local.localId)
                     }
                 }
@@ -284,7 +356,7 @@ abstract class TransactionDao {
                 }
                 existing.syncStatus == SyncStatus.SYNCED -> when {
                     existing.baseHash != serverHash ->
-                        save(item.copy(localId = existing.localId, localUpdatedAt = existing.localUpdatedAt, baseHash = serverHash))
+                        save(item.copy(localId = existing.localId, localUpdatedAt = existing.localUpdatedAt, baseHash = serverHash, groupId = existing.groupId))
                     // Stessa impronta: `editable` e i dati delle foto (es. l'indirizzo) possono essere cambiati lo stesso
                     existing.editable != item.editable || existing.pictures != item.pictures ->
                         save(existing.copy(editable = item.editable, pictures = item.pictures))

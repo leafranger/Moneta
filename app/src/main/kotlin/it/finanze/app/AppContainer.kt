@@ -21,6 +21,7 @@ import it.finanze.app.session.EzbSessionApi
 import it.finanze.app.session.LoginSkip
 import it.finanze.app.session.SessionManager
 import it.finanze.app.session.SessionStatus
+import it.finanze.app.sync.PictureUploads
 import it.finanze.app.sync.PullSync
 import it.finanze.app.sync.PushSync
 import it.finanze.app.sync.SyncJobs
@@ -29,12 +30,36 @@ import it.finanze.app.sync.SyncState
 import it.finanze.app.sync.SyncWorker
 import it.finanze.ezb.EzbClient
 import it.finanze.ezb.EzbConfigs
+import android.net.ConnectivityManager
+import android.net.Network
+import it.finanze.app.security.SecretError
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import androidx.lifecycle.ViewModelProvider
+import androidx.lifecycle.viewmodel.initializer
+import androidx.lifecycle.viewmodel.viewModelFactory
+import it.finanze.app.draft.DraftQueue
+import it.finanze.app.draft.DraftRepository
+import it.finanze.app.draft.OpenDrafts
+import it.finanze.app.draft.engine.DraftEngine
+import it.finanze.app.draft.engine.GeminiEngine
+import it.finanze.app.draft.engine.LiteRtRuntime
+import it.finanze.app.draft.engine.ModelStore
+import it.finanze.app.draft.engine.OllamaEngine
+import it.finanze.app.draft.engine.ollamaUrl
+import it.finanze.app.draft.engine.OnDeviceEngine
+import it.finanze.app.draft.engine.RuleParser
+import it.finanze.app.draft.engine.recognizeText
+import it.finanze.app.draft.loadCatalog
+import it.finanze.app.ui.draft.DraftViewModel
+import it.finanze.app.ui.settings.OllamaAccess
+import okhttp3.HttpUrl.Companion.toHttpUrl
 import java.io.File
 import it.finanze.app.security.tokenFingerprint as fingerprintOf
 
@@ -71,7 +96,116 @@ class AppContainer(private val context: Context, scope: CoroutineScope) {
     val session = SessionHooks()
 
     private var db: FinanzeDatabase? = null
-    val writer = LocalWriter(db = ::database, clock = { System.currentTimeMillis() / 1000 })
+    /** Modello sul telefono per la bozza (scaricato o importato dall'utente). */
+    val models = ModelStore(File(context.filesDir, "modello"))
+    private var runtime: LiteRtRuntime? = null
+    private var runtimePath: String? = null
+
+    private val runtimeLock = Any()
+
+    /** Il modello caricato per il file installato; ne tiene uno solo e lo sostituisce se il file cambia. */
+    fun currentRuntime(): LiteRtRuntime? = synchronized(runtimeLock) {
+        val m = models.installed() ?: return null
+        runtime?.takeIf { runtimePath == m.file.path } ?: LiteRtRuntime(m.file.path, context.cacheDir.path).also {
+            runtime?.close()
+            runtime = it
+            runtimePath = m.file.path
+        }
+    }
+
+    /** Elimina il modello installato, dopo averlo tolto dalla memoria. */
+    fun deleteModel() = synchronized(runtimeLock) {
+        closeRuntime()
+        models.delete()
+    }
+
+    /** Bozze in sospeso del database [db] della sessione. */
+    fun draftRepository(db: FinanzeDatabase) = DraftRepository(db = { db }, images = images)
+
+    /** Al blocco il modello esce dalla memoria. */
+    private fun closeRuntime() = synchronized(runtimeLock) {
+        runtime?.close()
+        runtime = null
+        runtimePath = null
+    }
+
+    private val onDeviceEngine: DraftEngine = OnDeviceEngine(
+        ocr = ::recognizeText,
+        runtime = ::currentRuntime,
+        rules = RuleParser(),
+    )
+
+    /** Gemini solo se scelto e dopo l'avviso accettato; altrimenti nessuna richiesta esce verso Google. */
+    private val geminiEngine = GeminiEngine(GeminiEngine.BASE_URL.toHttpUrl(), key = { secrets.loadGeminiKey() })
+
+    private val ollamaClient = OllamaEngine.defaultClient()
+
+    /**
+     * Valore dell'header di accesso al PC di casa, letto allo sblocco: dopo pochi minuti il Keystore chiede di nuovo
+     * l'impronta, e la coda delle bozze deve poterlo usare finché l'app è sbloccata. Esce dalla memoria al blocco.
+     */
+    @Volatile private var ollamaHeaderValue: String? = null
+
+    /** Il PC di casa con le preferenze salvate; null se mancano indirizzo (o non è ammesso) o modello. */
+    fun ollamaEngine(): OllamaEngine? {
+        val url = ollamaUrl(prefs.ollamaUrl) ?: return null
+        val model = prefs.ollamaModel.trim().takeIf { it.isNotEmpty() } ?: return null
+        return OllamaEngine(url, model, header = ::ollamaHeader, vision = prefs.ollamaVision, ocr = ::recognizeText, client = ollamaClient)
+    }
+
+    private fun ollamaHeader(): Pair<String, String>? {
+        val name = prefs.ollamaHeaderName.trim().takeIf { it.isNotEmpty() } ?: return null
+        return ollamaHeaderValue?.let { name to it }
+    }
+
+    /** Salva (o, vuoto, cancella) il valore dell'header di accesso. Può lanciare SecretError. */
+    fun saveOllamaHeader(value: String) {
+        val v = value.trim()
+        if (v.isEmpty()) secrets.clearOllamaHeader() else secrets.saveOllamaHeader(v)
+        ollamaHeaderValue = v.ifEmpty { null }
+    }
+
+    /** Per le impostazioni del PC di casa. */
+    val ollamaAccess = object : OllamaAccess {
+        override fun engine() = ollamaEngine()
+        override fun hasHeader() = secrets.hasOllamaHeader()
+        override fun saveHeader(value: String) = saveOllamaHeader(value)
+    }
+
+    /** Il motore della bozza scelto nelle impostazioni; il PC di casa senza indirizzo o modello fallisce e passa al telefono. */
+    private fun draftEngine(): DraftEngine = when (prefs.engine) {
+        UserPrefs.ENGINE_GEMINI -> if (prefs.geminiWarningAccepted) geminiEngine else onDeviceEngine
+        UserPrefs.ENGINE_OLLAMA -> ollamaEngine() ?: OllamaEngine.unconfigured
+        else -> onDeviceEngine
+    }
+
+    /** Bozze aperte in una pagina: la coda delle bozze in attesa non le tocca. */
+    private val openDrafts = OpenDrafts()
+
+    /** ViewModel della bozza per il database [db] della sessione; il motore si sceglie a ogni analisi. */
+    fun draftFactory(db: FinanzeDatabase): ViewModelProvider.Factory = viewModelFactory {
+        initializer {
+            // Registrato dopo quello della shell: il ViewModel è già svuotato quando il modello si chiude
+            val chiudi = object : () -> Unit {
+                override fun invoke() {
+                    closeRuntime()
+                    session.remove(this)
+                }
+            }
+            session.add(chiudi)
+            DraftViewModel(
+                engineFor = ::draftEngine,
+                fallback = onDeviceEngine,
+                catalog = { loadCatalog(db) },
+                repo = draftRepository(db),
+                writer = writer,
+                clock = { System.currentTimeMillis() },
+                open = openDrafts,
+            )
+        }
+    }
+
+    val writer = LocalWriter(db = ::database, clock = { System.currentTimeMillis() / 1000 }, deletePhoto = { images.delete(it) })
     private var token: String? = null
     private var runner: SyncRunner? = null
 
@@ -89,6 +223,42 @@ class AppContainer(private val context: Context, scope: CoroutineScope) {
         clock = { System.currentTimeMillis() / 1000 },
         retentionDays = { prefs.photoRetentionDays },
     )
+
+    /** Bozze in attesa del PC di casa: si riprovano solo con il PC scelto come motore e ad app sbloccata. */
+    private val draftQueue = DraftQueue(
+        db = ::database,
+        images = images,
+        engine = { if (prefs.engine == UserPrefs.ENGINE_OLLAMA) ollamaEngine() else null },
+        catalog = ::loadCatalog,
+        open = openDrafts,
+    )
+
+    /** Il giro ogni 2 minuti delle bozze in attesa; il blocco lo ferma con le sync. */
+    private var draftRetries: Job? = null
+
+    /** "Riprova ora", o la rete tornata: un giro sulle bozze in attesa se l'app è sbloccata. Il blocco lo ferma. */
+    fun retryWaitingDrafts() {
+        if (lock.locked.value) return
+        syncJobs.launch { draftQueue.retryAll() }
+    }
+
+    init {
+        context.getSystemService(ConnectivityManager::class.java)?.registerDefaultNetworkCallback(
+            object : ConnectivityManager.NetworkCallback() {
+                override fun onAvailable(network: Network) = retryWaitingDrafts()
+            },
+        )
+    }
+
+    /** Foto degli scontrini dall'archivio delle immagini, caricate con la sessione (spec 3b.1 §7.3). */
+    private val receiptPictures = object : PictureUploads {
+        override fun read(path: String) = images.read(path)
+        override fun delete(path: String) = images.delete(path)
+        override fun sessionToken() = sessions.token()
+        override fun sessionRejected(token: String) {
+            sessions.markExpired(token)
+        }
+    }
 
     /**
      * Lucchetto e stato di tutti i runner, per tutta la vita del processo: un runner nuovo (dopo un
@@ -113,7 +283,21 @@ class AppContainer(private val context: Context, scope: CoroutineScope) {
         if (token == null) token = secrets.loadToken()
         images.open(ImageCrypto(ImageCrypto.keyFrom(secrets.dbPassphrase())))
         sessions.onUnlocked()
+        ollamaHeaderValue = try {
+            secrets.loadOllamaHeader()
+        } catch (_: SecretError) {
+            null
+        }
         syncJobs.resume()
+        // Bozze in attesa del PC: subito e poi ogni 2 minuti, finché l'app resta sbloccata
+        if (draftRetries?.isActive != true) {
+            draftRetries = syncJobs.launch {
+                while (true) {
+                    draftQueue.retryAll()
+                    delay(DRAFT_RETRY_MS)
+                }
+            }
+        }
         // Fuori dal syncGate: il rinnovo della sessione non fa aspettare né è fatto aspettare dalla sync
         syncJobs.launch { sessions.refresh() }
         lock.unlocked()
@@ -132,6 +316,7 @@ class AppContainer(private val context: Context, scope: CoroutineScope) {
             runner = null
             token = null
             sessions.onLocked()
+            ollamaHeaderValue = null
             db?.close()
             db = null
         }
@@ -174,7 +359,7 @@ class AppContainer(private val context: Context, scope: CoroutineScope) {
         val t = token ?: return null
         val remote = EzbRemoteSource(EzbClient(EzbConfigs.lan(t)))
         val clock = { System.currentTimeMillis() / 1000 }
-        val push = PushSync(database, remote, remote, clock, holdSeconds = { prefs.undoSeconds.toLong() })
+        val push = PushSync(database, remote, remote, clock, holdSeconds = { prefs.undoSeconds.toLong() }, pictures = receiptPictures)
         return SyncRunner(push, PullSync(database, remote, clock), database, clock, syncGate, syncStateFlow).also { runner = it }
     }
 
@@ -210,5 +395,9 @@ class AppContainer(private val context: Context, scope: CoroutineScope) {
         secrets.wipe()
         cipher.deleteKey()
         WorkManager.getInstance(context).cancelUniqueWork(SyncWorker.NAME)
+    }
+
+    private companion object {
+        const val DRAFT_RETRY_MS = 2 * 60_000L
     }
 }

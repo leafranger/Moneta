@@ -25,7 +25,12 @@ import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.Mic
 import androidx.compose.material.icons.rounded.PhotoCamera
 import androidx.compose.material.icons.rounded.Repeat
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import it.finanze.app.draft.Draft
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.FilledIconButton
 import androidx.compose.material3.Icon
@@ -49,7 +54,13 @@ import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.compose.runtime.collectAsState
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 import it.finanze.app.domain.QuickEntry
+import it.finanze.app.ui.draft.CaptureScreen
+import it.finanze.app.ui.draft.DraftStart
+import it.finanze.app.ui.draft.PhraseSheet
 import it.finanze.app.ui.components.AnimatedAmount
 import it.finanze.app.ui.components.EmptyState
 import it.finanze.app.ui.components.MonetaTopBar
@@ -71,17 +82,26 @@ private const val AGGIORNA_OROLOGIO_MS = 30_000L
 /**
  * Schermata iniziale (spec §8.1): totali di oggi e del mese, tipo, abituali a un tocco, "+ Importo".
  * [onOpenAmount] apre il tastierino (precompilato o no) per il tipo scelto; Scrivi, Foto e Voce
- * aprono il foglio "In arrivo" con [onOpenComingSoon]; [offline] lo decide la shell.
+ * aprono la fotocamera o il foglio della frase e poi [onOpenDraft]; [offline] lo decide la shell.
  * [snackbar] è la conferma con "Annulla": la shell la condivide con i salvataggi da "+ Importo".
  */
+/** L'elenco delle bozze in sospeso resta aperto solo se ce n'è più d'una: con una sola basta la scheda. */
+fun keepDraftList(open: Boolean, count: Int): Boolean = open && count > 1
+
 @Composable
 fun InsertScreen(
     vm: InsertViewModel,
     onOpenAmount: (QuickEntry?, TxKind) -> Unit,
-    onOpenComingSoon: () -> Unit,
+    onOpenDraft: (DraftStart) -> Unit,
     onOpenMenu: () -> Unit,
     offline: Boolean,
     modifier: Modifier = Modifier,
+    pendingDrafts: List<Draft> = emptyList(),
+    onResumeDraft: (String) -> Unit = {},
+    onDiscardDraft: (String) -> Unit = {},
+    waitingDrafts: Int = 0,
+    onRetryWaiting: () -> Unit = {},
+    onWaitingOnPhone: () -> Unit = {},
     snackbar: SaveSnackbarState = remember { SaveSnackbarState(vm.undoSeconds) },
 ) {
     val ui by vm.ui.collectAsStateWithLifecycle()
@@ -103,6 +123,65 @@ fun InsertScreen(
             }
         }
     }
+    // La scheda mostra la più recente; le altre si aprono dall'elenco
+    val pendingDraft = pendingDrafts.firstOrNull()
+    var elencoBozze by remember { mutableStateOf(false) }
+    // Scartate o confermate le altre, l'elenco si chiude e non si riapre da solo quando le bozze tornano a essere più d'una
+    LaunchedEffect(pendingDrafts.size) { elencoBozze = keepDraftList(elencoBozze, pendingDrafts.size) }
+    if (keepDraftList(elencoBozze, pendingDrafts.size)) {
+        AlertDialog(
+            onDismissRequest = { elencoBozze = false },
+            title = { Text("Bozze in sospeso") },
+            text = {
+                Column {
+                    pendingDrafts.forEach { d ->
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Text(d.place?.takeIf { it.isNotBlank() } ?: "Bozza", maxLines = 1, modifier = Modifier.weight(1f))
+                            TextButton(onClick = { onDiscardDraft(d.id) }) { Text("Scarta") }
+                            TextButton(onClick = { elencoBozze = false; onResumeDraft(d.id) }) { Text("Riprendi") }
+                        }
+                    }
+                }
+            },
+            confirmButton = { TextButton(onClick = { elencoBozze = false }) { Text("Chiudi") } },
+        )
+    }
+    var nuovaBozza by remember { mutableStateOf<DraftStart?>(null) }
+    nuovaBozza?.let { start ->
+        AlertDialog(
+            onDismissRequest = { nuovaBozza = null },
+            title = { Text("Scartare la bozza in sospeso?") },
+            text = { Text("Per iniziarne una nuova, quella in sospeso si scarta.") },
+            confirmButton = {
+                TextButton(onClick = {
+                    nuovaBozza = null
+                    pendingDraft?.let { onDiscardDraft(it.id) }
+                    onOpenDraft(start)
+                }) { Text("Scarta") }
+            },
+            dismissButton = { TextButton(onClick = { nuovaBozza = null }) { Text("Annulla") } },
+        )
+    }
+    val ingresso by vm.input.collectAsState()
+    val scatto by vm.photo.collectAsState()
+    when (ingresso) {
+        InsertInput.PHOTO -> Dialog(
+            onDismissRequest = vm::closeInput,
+            properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false),
+        ) { CaptureScreen(onPhoto = vm::photoTaken, onClose = vm::closeInput) }
+        InsertInput.PHRASE, InsertInput.VOICE -> PhraseSheet(
+            hasPhoto = scatto != null,
+            startVoice = ingresso == InsertInput.VOICE,
+            onAnalyze = { frase ->
+                val start = DraftStart(scatto, frase)
+                vm.closeInput()
+                // Una sola bozza alla volta: quella in sospeso si scarta solo se l'utente lo conferma
+                if (pendingDraft == null) onOpenDraft(start) else nuovaBozza = start
+            },
+            onDismiss = vm::closeInput,
+        )
+        null -> Unit
+    }
     LaunchedEffect(vm) {
         while (true) {
             vm.refresh()
@@ -120,6 +199,9 @@ fun InsertScreen(
                     verticalArrangement = Arrangement.spacedBy(12.dp),
                 ) {
                     Totali(ui, vm.monthName())
+                    pendingDraft?.let { BozzaInSospeso(it, onResume = { onResumeDraft(it.id) }, onDiscard = { onDiscardDraft(it.id) }) }
+                    if (pendingDrafts.size > 1) AltreBozze(pendingDrafts.size) { elencoBozze = true }
+                    if (waitingDrafts > 0) InAttesaDelPc(waitingDrafts, onRetryWaiting, onWaitingOnPhone)
                     TypeSelector(ui.kind, vm::selectKind)
                     Box(Modifier.weight(1f).fillMaxWidth()) {
                         when {
@@ -146,7 +228,7 @@ fun InsertScreen(
                     BarraInBasso(
                         onImporto = { onOpenAmount(null, ui.kind) },
                         colori = colori,
-                        onInArrivo = onOpenComingSoon,
+                        onInput = vm::open,
                     )
                 }
             }
@@ -234,7 +316,7 @@ private fun Abituali(
 }
 
 @Composable
-private fun BarraInBasso(onImporto: () -> Unit, colori: KindColors, onInArrivo: () -> Unit) {
+private fun BarraInBasso(onImporto: () -> Unit, colori: KindColors, onInput: (InsertInput) -> Unit) {
     Row(
         Modifier.fillMaxWidth().padding(bottom = 12.dp),
         horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -250,14 +332,14 @@ private fun BarraInBasso(onImporto: () -> Unit, colori: KindColors, onInArrivo: 
             Spacer(Modifier.width(6.dp))
             Text("Importo", style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.SemiBold, fontSize = 15.sp)
         }
-        PulsanteInArrivo(Icons.Rounded.Edit, "Scrivi", onInArrivo)
-        PulsanteInArrivo(Icons.Rounded.PhotoCamera, "Foto", onInArrivo)
-        PulsanteInArrivo(Icons.Rounded.Mic, "Voce", onInArrivo)
+        PulsanteIngresso(Icons.Rounded.Edit, "Scrivi") { onInput(InsertInput.PHRASE) }
+        PulsanteIngresso(Icons.Rounded.PhotoCamera, "Foto") { onInput(InsertInput.PHOTO) }
+        PulsanteIngresso(Icons.Rounded.Mic, "Voce") { onInput(InsertInput.VOICE) }
     }
 }
 
 @Composable
-private fun PulsanteInArrivo(icon: ImageVector, descrizione: String, onClick: () -> Unit) {
+private fun PulsanteIngresso(icon: ImageVector, descrizione: String, onClick: () -> Unit) {
     FilledIconButton(
         onClick = onClick,
         shape = RoundedCornerShape(16.dp),
@@ -268,5 +350,56 @@ private fun PulsanteInArrivo(icon: ImageVector, descrizione: String, onClick: ()
         modifier = Modifier.size(48.dp),
     ) {
         Icon(icon, contentDescription = descrizione)
+    }
+}
+
+/** "N bozze in sospeso" con Vedi, che apre l'elenco di tutte. */
+@Composable
+private fun AltreBozze(count: Int, onOpen: () -> Unit) {
+    Surface(color = MaterialTheme.colorScheme.surfaceContainer, shape = MaterialTheme.shapes.large) {
+        Row(
+            Modifier.fillMaxWidth().padding(start = 16.dp, end = 8.dp, top = 4.dp, bottom = 4.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text("$count bozze in sospeso", style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f))
+            TextButton(onClick = onOpen) { Text("Vedi") }
+        }
+    }
+}
+
+/** "N bozze in attesa del PC" con Riprova ora e Analizza sul telefono (la più vecchia). */
+@Composable
+private fun InAttesaDelPc(count: Int, onRetry: () -> Unit, onPhone: () -> Unit) {
+    Surface(color = MaterialTheme.colorScheme.surfaceContainer, shape = MaterialTheme.shapes.large) {
+        Column(Modifier.fillMaxWidth().padding(start = 16.dp, end = 8.dp, top = 10.dp, bottom = 4.dp)) {
+            Text(
+                if (count == 1) "1 bozza in attesa del PC" else "$count bozze in attesa del PC",
+                style = MaterialTheme.typography.bodyMedium,
+            )
+            androidx.compose.foundation.layout.Row(Modifier.align(Alignment.End)) {
+                TextButton(onClick = onPhone) { Text("Analizza sul telefono") }
+                TextButton(onClick = onRetry) { Text("Riprova ora") }
+            }
+        }
+    }
+}
+
+/** "Bozza in sospeso · <negozio>" con Riprendi e Scarta. */
+@Composable
+private fun BozzaInSospeso(draft: Draft, onResume: () -> Unit, onDiscard: () -> Unit) {
+    Surface(color = MaterialTheme.colorScheme.surfaceContainer, shape = MaterialTheme.shapes.large) {
+        androidx.compose.foundation.layout.Row(
+            Modifier.fillMaxWidth().padding(start = 16.dp, end = 8.dp, top = 4.dp, bottom = 4.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text(
+                listOfNotNull("Bozza in sospeso", draft.place).joinToString(" · "),
+                style = MaterialTheme.typography.bodyMedium,
+                maxLines = 1,
+                modifier = Modifier.weight(1f),
+            )
+            TextButton(onClick = onDiscard) { Text("Scarta") }
+            TextButton(onClick = onResume) { Text("Riprendi") }
+        }
     }
 }

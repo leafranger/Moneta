@@ -19,6 +19,8 @@ data class AccountEntity(
     val isLiability: Boolean,
     val hidden: Boolean,
     val displayOrder: Int,
+    /** true per le persone create sul telefono e non ancora sul server (id con prefisso [LOCAL_ACCOUNT_PREFIX]). */
+    val pending: Boolean = false,
 )
 
 @Entity(tableName = "categories")
@@ -110,6 +112,8 @@ data class TransactionEntity(
     val serverSnapshot: String? = null,
     /** Conflitto: il server ha cancellato la transazione. */
     val serverDeleted: Boolean = false,
+    /** Scontrino a cui appartiene (le sue transazioni condividono l'id); null per le altre. */
+    val groupId: String? = null,
 )
 
 /** Modifica locale in attesa di conferma su una transazione già sul server. */
@@ -127,9 +131,13 @@ data class MetadataEntity(
 /** Prefisso dell'id di un tag creato sul telefono, prima che il server gliene dia uno. */
 const val LOCAL_TAG_PREFIX = "local:"
 
+/** Prefisso dell'id di un conto (una persona) creato sul telefono, prima che il server gliene dia uno. */
+const val LOCAL_ACCOUNT_PREFIX = "local-acc:"
+
 /**
  * Coda di invio: una riga per ogni operazione da portare sul server.
- * [entityId] è il localId della transazione o l'id "local:<uuid>" del tag.
+ * [entityId] è il localId della transazione, l'id "local:<uuid>" del tag, l'id "local-acc:<uuid>" del conto
+ * o, per una foto, il groupId dello scontrino.
  */
 @Entity(tableName = "outbox", indices = [Index("entityId")])
 data class OutboxEntity(
@@ -144,7 +152,7 @@ data class OutboxEntity(
     val ambiguousSince: Long? = null,
     /** Esiti sconosciuti consecutivi non dovuti alla rete. */
     val transientFailures: Int = 0,
-    /** Solo per create_transaction; null = si usa [entityId]. */
+    /** Solo per create_transaction e create_account; null = si usa [entityId]. */
     val clientSessionId: String? = null,
     val lastError: String? = null,
     val createdAt: Long,
@@ -156,6 +164,8 @@ object OutboxOp {
     const val CREATE_TRANSACTION = "create_transaction"
     const val MODIFY_TRANSACTION = "modify_transaction"
     const val DELETE_TRANSACTION = "delete_transaction"
+    const val CREATE_ACCOUNT = "create_account"
+    const val UPLOAD_PICTURE = "upload_picture"
 }
 
 object OutboxStatus {
@@ -185,6 +195,58 @@ data class CachedImageEntity(
     val bytes: Long,
     val downloadedAt: Long,
 )
+
+/** Bozza in sospeso (spec 3b.1 §9): la bozza intera in JSON, finché non viene confermata o scartata. */
+@Entity(tableName = "drafts")
+data class DraftEntity(
+    @PrimaryKey val id: String,
+    val json: String,
+    val updatedAt: Long,
+)
+
+/**
+ * Una riga di uno scontrino confermato (spec 3b.1 §7.4), per lo storico dei prezzi. [role] è il nome di
+ * un [it.finanze.app.draft.LineRole]; [people] è l'elenco JSON dei nomi delle persone della riga.
+ */
+@Entity(tableName = "receipt_lines", primaryKeys = ["groupId", "idx"])
+data class ReceiptLineEntity(
+    val groupId: String,
+    val idx: Int,
+    val text: String,
+    val amountCents: Long?,
+    val role: String,
+    val people: String,
+)
+
+/**
+ * Foto di uno scontrino da caricare sul server e collegare alla transazione [targetLocalId].
+ * [path] è il percorso nell'archivio immagini; [pictureId] è l'id del server dopo il caricamento.
+ */
+@Entity(tableName = "pending_pictures")
+data class PendingPictureEntity(
+    @PrimaryKey val groupId: String,
+    val path: String,
+    val targetLocalId: String,
+    val pictureId: String?,
+    /** Uno di [PictureStatus]. */
+    val status: String,
+    val attempts: Int = 0,
+)
+
+/** Stati di una foto di scontrino. */
+object PictureStatus {
+    /** Da caricare o da collegare. */
+    const val PENDING = "pending"
+
+    /** Caricata e collegata alla transazione: il file sul telefono non serve più. */
+    const val LINKED = "linked"
+
+    /** Rifiutata dal server (formato, dimensione) o transazione sparita: resta solo sul telefono. */
+    const val FAILED = "failed"
+
+    /** Il server non accetta foto (`enable_transaction_picture` spento): resta solo sul telefono. */
+    const val UNSUPPORTED = "unsupported"
+}
 
 /** Stati di sincronizzazione di una transazione (design §7). */
 object SyncStatus {

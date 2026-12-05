@@ -1,0 +1,110 @@
+<!DOCTYPE html><html lang="it"><head><meta charset="utf-8"><title>Moneta 3b — attesa della bozza</title>
+<link href="https://fonts.googleapis.com/css2?family=Sora:wght@400;600;700&display=swap" rel="stylesheet">
+<style>
+:root{--night:#0F0D14;--surf:#1A1722;--surf2:#24202F;--line:#2E2A3A;--vio:#7C4DFF;--vio2:#A98BFF;--lime:#C6F432;--ora:#F0905E;--txt:#ECE9F5;--mut:#9B96AD}
+*{box-sizing:border-box}body{margin:0;background:#08070B;color:var(--txt);font-family:Sora,system-ui,sans-serif;padding:28px}
+h1{font-size:22px;margin:0 0 6px}p.sub{color:var(--mut);margin:0 0 6px;font-size:14px;max-width:1100px;line-height:1.5}
+.phrase{display:inline-block;background:var(--surf);border:1px solid var(--line);border-radius:10px;padding:8px 12px;font-size:13px;color:var(--txt);margin:10px 0 22px}
+.row3{display:flex;gap:34px;flex-wrap:wrap}
+.col{display:flex;flex-direction:column;align-items:center;gap:12px;cursor:pointer}
+.col.sel .phone{outline:3px solid var(--lime);outline-offset:6px}
+.cap{width:300px}.cap b{font-size:15px}.cap p{color:var(--mut);font-size:12.5px;line-height:1.45;margin:4px 0 0}
+.phone{width:300px;height:620px;background:var(--night);border-radius:34px;border:1px solid #2a2635;position:relative;overflow:hidden;box-shadow:0 20px 60px #0008}
+.top{height:44px;display:flex;align-items:center;justify-content:space-between;padding:0 18px;font-size:11px;color:var(--mut)}
+.receipt{position:absolute;left:22px;right:22px;top:58px;height:330px;background:linear-gradient(#f4f1ea,#e9e4d8);border-radius:6px;color:#2b2b2b;font-family:"Courier New",monospace;font-size:12.5px;padding:16px 16px;transform:rotate(-1.2deg);transition:all .7s cubic-bezier(.2,.8,.2,1)}
+.receipt .l{display:flex;justify-content:space-between;padding:3px 4px;border-radius:3px;position:relative;transition:background .3s}
+.receipt .l.hit{background:#7C4DFF33;box-shadow:inset 0 0 0 1.5px #7C4DFF}
+.receipt .c{text-align:center;font-weight:bold;margin-bottom:8px}
+.scan{position:absolute;left:0;right:0;height:3px;background:var(--lime);box-shadow:0 0 18px 4px #C6F43299;top:0;opacity:0}
+.steps{position:absolute;left:16px;right:16px;bottom:16px;display:flex;gap:6px}
+.st{flex:1;height:5px;border-radius:3px;background:var(--surf2);overflow:hidden}.st i{display:block;height:100%;width:0;background:var(--vio2);transition:width .4s}
+.st.done i{background:var(--lime)}
+.stlab{position:absolute;left:16px;right:16px;bottom:28px;font-size:12px;color:var(--mut);display:flex;justify-content:space-between}
+.stlab b{color:var(--txt);font-weight:600}
+.sheet{position:absolute;left:0;right:0;bottom:0;height:0;background:var(--surf);border-radius:22px 22px 0 0;transition:height .7s cubic-bezier(.2,.8,.2,1);padding:14px 16px;overflow:hidden}
+.item{display:flex;align-items:center;gap:8px;font-size:13px;padding:7px 0;border-bottom:1px solid var(--line);opacity:0;transform:translateY(10px);transition:all .4s}
+.item.on{opacity:1;transform:none}.item .n{flex:1}.item .a{font-variant-numeric:tabular-nums}
+.chip{font-size:10.5px;padding:3px 8px;border-radius:20px;font-weight:600;transform:scale(0);transition:transform .35s cubic-bezier(.3,1.6,.5,1)}
+.chip.on{transform:scale(1)}.chip.mia{background:#C6F43222;color:var(--lime)}.chip.di{background:#7C4DFF33;color:var(--vio2)}.chip.ign{background:#ffffff12;color:var(--mut)}
+.item.ignr .n,.item.ignr .a{text-decoration:line-through;color:var(--mut)}
+.sum{margin-top:10px;font-size:12.5px;line-height:1.7;opacity:0;transition:opacity .5s}.sum.on{opacity:1}.sum .g{color:var(--lime)}.sum .o{color:var(--ora)}
+.btn{margin-top:10px;background:var(--vio);color:#fff;text-align:center;border-radius:14px;padding:11px;font-weight:600;font-size:14px;opacity:0;transition:opacity .4s}.btn.on{opacity:1}
+.mini{position:absolute;top:56px;left:18px;width:58px;height:78px;background:linear-gradient(#f4f1ea,#e2dccd);border-radius:5px;overflow:hidden}
+.mini::after{content:"";position:absolute;left:0;right:0;height:2px;background:var(--lime);top:0;animation:mscan 1.4s linear infinite;box-shadow:0 0 8px var(--lime)}
+@keyframes mscan{to{top:100%}}
+.paper{position:absolute;left:90px;right:18px;top:56px;bottom:150px;background:var(--surf);border-radius:14px;padding:12px;font-size:12.5px;overflow:hidden}
+.paper .hd{font-weight:700;font-size:14px;margin-bottom:4px;min-height:18px}.paper .meta{color:var(--mut);font-size:11px;margin-bottom:8px;min-height:14px}
+.caret::after{content:"▍";color:var(--lime);animation:bl .8s steps(1) infinite}@keyframes bl{50%{opacity:0}}
+.log{position:absolute;left:16px;right:16px;top:150px;font-size:12px;line-height:1.55}
+.logl{display:flex;gap:8px;opacity:0;transform:translateX(-8px);transition:all .35s;padding:3px 0}.logl.on{opacity:1;transform:none}
+.dot{width:16px;height:16px;border-radius:50%;flex:none;margin-top:1px;display:flex;align-items:center;justify-content:center;font-size:10px}
+.dot.run{border:2px solid var(--vio2);border-top-color:transparent;animation:sp .8s linear infinite}.dot.ok{background:var(--lime);color:#111}
+@keyframes sp{to{transform:rotate(360deg)}}
+.ring{position:absolute;top:58px;left:50%;transform:translateX(-50%);width:84px;height:84px}
+.ring svg{transform:rotate(-90deg)}.ring .pc{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;font-weight:700;font-size:18px}
+.draft{position:absolute;left:16px;right:16px;bottom:16px;background:var(--surf);border-radius:16px;padding:12px 14px;font-size:12.5px}
+.fld{display:flex;justify-content:space-between;padding:4px 0;border-bottom:1px solid var(--line)}.fld span:first-child{color:var(--mut)}
+.fld .v{transition:color .3s}.fld .v.q{color:var(--ora)}.fld .v.ok{color:var(--txt)}
+.replay{margin-top:18px;color:var(--mut);font-size:12px}
+</style></head><body>
+<h1>Versione unita: scan di A, avanzamento di C, righe e chip di A</h1>
+<p class="sub">Sopra: la foto con lo scan. In mezzo: l'anello con la percentuale e il diario (si vedono le ultime 3 frasi). Sotto: le righe che entrano una alla volta, con il chip di chi è che compare su ognuna.</p>
+<div class="phrase">🎤 «panino e acqua sono miei, lo spritz di Nicola l'ho pagato io, il caffè è di Luca»</div>
+<div class="row3"><div class="col"><div class="phone" id="M"><div class="top"><span>Bozza</span><span>9:41</span></div>
+ <div class="receipt" id="Mr" style="height:300px"><div class="c">BAR CENTRALE</div><div class="l">CAFFE'<span>1,20</span></div><div class="l">SPRITZ<span>5,00</span></div><div class="l">PANINO CRUDO<span>4,50</span></div><div class="l">ACQUA NAT.<span>1,00</span></div><div class="l" style="margin-top:10px;font-weight:bold">TOTALE<span>11,70</span></div><div class="scan" id="Msc"></div></div>
+ <div id="Mprog" style="position:absolute;left:16px;right:16px;top:372px;display:flex;gap:12px;align-items:flex-start;transition:top .7s cubic-bezier(.2,.8,.2,1)">
+  <div style="position:relative;width:52px;height:52px;flex:none"><svg width="52" height="52" style="transform:rotate(-90deg)"><circle cx="26" cy="26" r="21" stroke="#24202F" stroke-width="5" fill="none"/><circle id="Mring" cx="26" cy="26" r="21" stroke="#C6F432" stroke-width="5" fill="none" stroke-linecap="round" stroke-dasharray="132" stroke-dashoffset="132" style="transition:stroke-dashoffset .5s"/></svg><div id="Mpc" style="position:absolute;inset:0;display:flex;align-items:center;justify-content:center;font-weight:700;font-size:12px">0%</div></div>
+  <div id="Mlog" style="flex:1;font-size:12px;line-height:1.5"></div></div>
+ <div class="sheet" id="Msh"></div></div>
+ <div class="cap"><b>Unita</b><p>Lo scontrino si accende riga per riga; poi sale e lascia posto alla bozza, mentre anello e diario restano visibili fino alla fine.</p></div></div></div>
+<p class="replay">Bozze ad alta fedeltà ma finte: tempi accelerati (sul GT 2 il secondo passo durerà di più).</p>
+<script>
+const W=ms=>new Promise(r=>setTimeout(r,ms));
+const ITEMS=[["Caffè","1,20 €","ign","Luca"],["Spritz","5,00 €","di","di Nicola"],["Panino crudo","4,50 €","mia","Mia"],["Acqua naturale","1,00 €","mia","Mia"]];
+const SUM='<div class="sum" id="SUMID"><span class="g">Uscita da Contanti · 5,50 €</span><br><span class="g">Nicola ti deve · 5,00 €</span><br><span style="color:#9B96AD">Caffè di Luca · ignorato</span></div><div class="btn" id="BTNID">Conferma · 10,50 €</div>';
+function pick(el){document.querySelectorAll('.col').forEach(c=>c.classList.remove('sel'));el.classList.add('sel');if(window.selectOption)try{window.selectOption(el)}catch(e){}}
+async function A(){const r=document.getElementById('Ar'),sc=document.getElementById('Asc'),lab=document.getElementById('Alab'),sh=document.getElementById('Ash'),st=[...document.querySelectorAll('#A .st')];
+ for(;;){r.style.transform='rotate(-1.2deg)';r.style.top='58px';r.style.opacity=1;sh.style.height='0';sh.innerHTML='';st.forEach(s=>{s.className='st';s.firstChild.style.width='0'});[...r.querySelectorAll('.l')].forEach(l=>l.classList.remove('hit'));
+  lab.innerHTML='<b>Leggo lo scontrino…</b><span>1/3</span>';await W(600);
+  sc.style.transition='none';sc.style.top='0';sc.style.opacity=1;await W(50);sc.style.transition='top 2.2s linear';sc.style.top='320px';
+  const ls=[...r.querySelectorAll('.l')];for(let i=0;i<ls.length;i++){await W(420);ls[i].classList.add('hit');st[0].firstChild.style.width=((i+1)/ls.length*100)+'%'}
+  await W(400);sc.style.opacity=0;st[0].classList.add('done');lab.innerHTML='<b>Capisco la frase…</b><span>2/3</span>';
+  r.style.top='-150px';r.style.transform='rotate(0) scale(.82)';r.style.opacity=.35;await W(500);
+  sh.style.height='400px';sh.innerHTML='<div style="font-weight:700;font-size:14px">Bar Centrale <span style="color:#9B96AD;font-weight:400;font-size:12px">· oggi 9:38</span></div>'+ITEMS.map((it,i)=>'<div class="item" id="ai'+i+'"><span class="n">'+it[0]+'</span><span class="chip '+it[2]+'">'+it[3]+'</span><span class="a">'+it[1]+'</span></div>').join('')+SUM.replace('SUMID','As').replace('BTNID','Ab');
+  for(let i=0;i<ITEMS.length;i++){await W(550);document.getElementById('ai'+i).classList.add('on');st[1].firstChild.style.width=((i+1)/ITEMS.length*100)+'%'}
+  st[1].classList.add('done');lab.innerHTML='<b>Assegno i ruoli…</b><span>3/3</span>';
+  for(let i=0;i<ITEMS.length;i++){await W(380);const e=document.getElementById('ai'+i);e.querySelector('.chip').classList.add('on');if(ITEMS[i][2]=='ign')e.classList.add('ignr');st[2].firstChild.style.width=((i+1)/ITEMS.length*100)+'%'}
+  st[2].classList.add('done');lab.style.opacity=0;await W(300);document.getElementById('As').classList.add('on');await W(300);document.getElementById('Ab').classList.add('on');await W(3800);lab.style.opacity=1}}
+async function type(el,txt,sp=35){el.classList.add('caret');for(const ch of txt){el.textContent+=ch;await W(sp)}el.classList.remove('caret')}
+async function B(){const hd=document.getElementById('Bhd'),me=document.getElementById('Bmeta'),it=document.getElementById('Bit'),lab=document.getElementById('Blab'),sm=document.getElementById('Bsum');
+ for(;;){hd.textContent='';me.textContent='';it.innerHTML='';sm.style.opacity=0;lab.innerHTML='<b>Leggo e riscrivo…</b><span></span>';await W(700);
+  await type(hd,'Bar Centrale');await type(me,'oggi · 9:38 · Contanti',22);
+  for(let i=0;i<ITEMS.length;i++){const d=document.createElement('div');d.className='item on';d.innerHTML='<span class="n"></span><span class="chip '+ITEMS[i][2]+'">'+ITEMS[i][3]+'</span><span class="a"></span>';it.appendChild(d);
+   await type(d.querySelector('.n'),ITEMS[i][0],40);await type(d.querySelector('.a'),ITEMS[i][1],30);lab.innerHTML='<b>Capisco chi ha preso cosa…</b><span></span>';await W(150);d.querySelector('.chip').classList.add('on');if(ITEMS[i][2]=='ign')d.classList.add('ignr')}
+  lab.innerHTML='<b>Pronto</b><span></span>';sm.innerHTML=SUM.replace('SUMID','Bs').replace('BTNID','Bb');sm.style.opacity=1;await W(100);document.getElementById('Bs').classList.add('on');document.getElementById('Bb').classList.add('on');await W(4200)}}
+async function C(){const ring=document.getElementById('Cring'),pc=document.getElementById('Cpc'),lg=document.getElementById('Clog'),dr=document.getElementById('Cdr');
+ const F=[["Dove","Bar Centrale"],["Quando","oggi 9:38"],["Totale","11,70 €"],["Tue righe","Panino, Acqua · 5,50 €"],["Nicola","ti deve 5,00 €"],["Ignorato","Caffè (Luca)"]];
+ const L=["Ho letto 5 righe dalla foto","Negozio: Bar Centrale","Totale 11,70 € — le righe tornano","«panino e acqua» → tue","«spritz di Nicola» → Nicola ti deve","«caffè di Luca» → ignorato"];
+ for(;;){lg.innerHTML='';dr.innerHTML=F.map((f,i)=>'<div class="fld"><span>'+f[0]+'</span><span class="v q" id="cf'+i+'">?</span></div>').join('')+'<div class="btn" id="Cb">Conferma · 10,50 €</div>';ring.style.strokeDashoffset=226;pc.textContent='0%';await W(600);
+  for(let i=0;i<L.length;i++){const d=document.createElement('div');d.className='logl';d.innerHTML='<span class="dot run"></span><span>'+L[i]+'</span>';lg.appendChild(d);await W(30);d.classList.add('on');await W(650);
+   d.querySelector('.dot').className='dot ok';d.querySelector('.dot').textContent='✓';const v=document.getElementById('cf'+i);v.textContent=F[i][1];v.className='v ok';if(i==4)v.style.color='#C6F432';
+   const p=Math.round((i+1)/L.length*100);pc.textContent=p+'%';ring.style.strokeDashoffset=226*(1-p/100)}
+  document.getElementById('Cb').classList.add('on');await W(4200)}}
+
+async function M(){const r=document.getElementById('Mr'),sc=document.getElementById('Msc'),sh=document.getElementById('Msh'),lg=document.getElementById('Mlog'),ring=document.getElementById('Mring'),pc=document.getElementById('Mpc'),pr=document.getElementById('Mprog');
+ let n=0;const TOT=12;const prog=()=>{n++;const p=Math.round(n/TOT*100);pc.textContent=p+'%';ring.style.strokeDashoffset=132*(1-p/100)};
+ const say=async(t,ms=500)=>{const prev=lg.querySelector('.logl:last-child .dot');if(prev){prev.className='dot ok';prev.textContent='✓'}const d=document.createElement('div');d.className='logl';d.innerHTML='<span class="dot run"></span><span>'+t+'</span>';lg.appendChild(d);while(lg.children.length>3)lg.removeChild(lg.firstChild);await W(30);d.classList.add('on');await W(ms)};
+ for(;;){n=-1;prog();lg.innerHTML='';r.style.transform='rotate(-1.2deg)';r.style.top='58px';r.style.opacity=1;pr.style.top='372px';sh.style.height='0';sh.innerHTML='';[...r.querySelectorAll('.l')].forEach(l=>l.classList.remove('hit'));
+  await W(500);await say('Leggo lo scontrino…',200);
+  sc.style.transition='none';sc.style.top='0';sc.style.opacity=1;await W(50);sc.style.transition='top 2.2s linear';sc.style.top='290px';
+  const ls=[...r.querySelectorAll('.l')];for(let i=0;i<ls.length;i++){await W(420);ls[i].classList.add('hit');prog()}
+  sc.style.opacity=0;await say('Ho letto 5 righe · Bar Centrale');prog();await say('Totale 11,70 € — le righe tornano');prog();
+  r.style.top='-160px';r.style.transform='rotate(0) scale(.8)';r.style.opacity=.3;pr.style.top='120px';await W(400);
+  sh.style.height='400px';sh.innerHTML='<div style="font-weight:700;font-size:14px">Bar Centrale <span style="color:#9B96AD;font-weight:400;font-size:12px">· oggi 9:38</span></div>'+ITEMS.map((it,i)=>'<div class="item" id="mi'+i+'"><span class="n">'+it[0]+'</span><span class="chip '+it[2]+'">'+it[3]+'</span><span class="a">'+it[1]+'</span></div>').join('')+SUM.replace('SUMID','Ms').replace('BTNID','Mb');
+  await say('Capisco la frase…',300);
+  const why=['«il caffè è di Luca» → ignorato','«lo spritz di Nicola» → ti deve 5,00 €','«panino e acqua sono miei» → tuoi',null];
+  for(let i=0;i<ITEMS.length;i++){document.getElementById('mi'+i).classList.add('on');prog();await W(450);const e=document.getElementById('mi'+i);e.querySelector('.chip').classList.add('on');if(ITEMS[i][2]=='ign')e.classList.add('ignr');prog();if(why[i])await say(why[i],350);else await W(300)}
+  await say('Pronto',200);const last=lg.querySelector('.logl:last-child .dot');last.className='dot ok';last.textContent='✓';
+  document.getElementById('Ms').classList.add('on');await W(250);document.getElementById('Mb').classList.add('on');await W(4500)}}
+M();
+</script></body></html>

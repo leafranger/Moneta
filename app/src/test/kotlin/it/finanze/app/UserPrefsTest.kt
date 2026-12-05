@@ -78,6 +78,27 @@ class UserPrefsTest {
     }
 
     @Test
+    fun pcDiCasa() {
+        val p = nuove()
+        assertEquals(UserPrefs.ENGINE_PHONE, p.engine)
+        assertEquals("", p.ollamaUrl)
+        assertEquals("", p.ollamaModel)
+        assertEquals("", p.ollamaHeaderName)
+        assertFalse(p.ollamaVision)
+        p.engine = UserPrefs.ENGINE_OLLAMA
+        p.ollamaUrl = "https://dominio.it/ollama"
+        p.ollamaModel = "qwen2.5vl:7b"
+        p.ollamaHeaderName = "X-Accesso"
+        p.ollamaVision = true
+        val q = nuove()
+        assertEquals(UserPrefs.ENGINE_OLLAMA, q.engine)
+        assertEquals("https://dominio.it/ollama", q.ollamaUrl)
+        assertEquals("qwen2.5vl:7b", q.ollamaModel)
+        assertEquals("X-Accesso", q.ollamaHeaderName)
+        assertTrue(q.ollamaVision)
+    }
+
+    @Test
     fun changesEmetteAdOgniModifica() {
         val p = nuove()
         val prima = p.changes.value

@@ -43,7 +43,7 @@ class ShellState(private val session: SessionHooks? = null) : ViewModel() {
     /** Vero se si può sostituire la schermata senza perdere lavoro: nessuna pagina di inserimento, modifica o conflitto. */
     val atSafePoint: Boolean
         get() = when (overlay) {
-            is Overlay.Amount, is Overlay.Edit, is Overlay.Conflict -> false // Gallery è sicura: solo lettura
+            is Overlay.Amount, is Overlay.Edit, is Overlay.Conflict, is Overlay.Draft -> false // Gallery è sicura: solo lettura
             else -> true
         }
 
