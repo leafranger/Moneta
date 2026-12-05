@@ -30,6 +30,25 @@ class PromptTest {
     }
 
     @Test
+    fun esempiConPersoneFuoriElencoESenzaId() {
+        val withUgo = catalog.copy(people = listOf(Named("p-99", "Ugo")))
+        val p = buildPrompt(emptyList(), "", 0L, withUgo)
+        assertFalse("ex-persona" in p)
+        // Negli esempi le persone hanno solo il nome e non sono mai quelle dell'elenco
+        assertEquals(1, Regex("\\bUgo\\b").findAll(p).count())
+        assertFalse(Regex("\"people\":\\[\\{\"accountId\"").containsMatchIn(p.substringAfter("Esempi").substringBefore("Elenchi")))
+    }
+
+    @Test
+    fun elenchiDopoGliEsempi() {
+        val p = buildPrompt(emptyList(), "", 0L, catalog)
+        val firstExample = p.indexOf("{\"lines\":[{\"text\"")
+        assertTrue(firstExample >= 0)
+        assertTrue(p.indexOf("p-99") > firstExample)
+        assertTrue(p.indexOf("c-77") > firstExample)
+    }
+
+    @Test
     fun esempiNonUsanoIdPlausibili() {
         val p = buildPrompt(emptyList(), "", 0L, catalog)
         assertFalse(Regex("\"accountId\":\"\\d").containsMatchIn(p))
