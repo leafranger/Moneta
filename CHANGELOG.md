@@ -10,6 +10,7 @@ Le note di ogni versione diventano il testo della release su GitHub e compaiono 
 ### Novità
 - **Foto dalla galleria**: in Foto, "Galleria" ti fa scegliere uno scontrino già fotografato.
 - **Dettatura come nei messaggi**: tieni premuto il microfono per parlare e lascia per fermare; scorri in su per bloccarlo e tocca Stop quando hai finito, scorri a sinistra per annullare.
+- **Modifica della bozza rifatta**: ha lo stesso aspetto dell'inserimento dettagliato, con le righe in cima e sotto categoria, negozio, conto, data e tag.
 
 ### Correzioni
 - "Modifica" nella bozza non va più a capo.

@@ -157,7 +157,7 @@ fun AmountViewModel.formActions(onOpenCategory: () -> Unit, onOpenPlace: () -> U
 /**
  * Modulo unico (spec §4, §6.5): lo stesso nella pagina Modifica e nei Dettagli di "+ Importo", con
  * le sole righe di [rows]. Scorre da sé. Categoria e negozio aprono i selettori di chi lo ospita;
- * data, ora, fuso e importo di arrivo si scelgono qui.
+ * data, ora, fuso e importo di arrivo si scelgono qui. [header] va in cima e scorre con il modulo (le righe della bozza).
  */
 @OptIn(ExperimentalLayoutApi::class, ExperimentalMaterial3Api::class)
 @Composable
@@ -169,6 +169,7 @@ fun TransactionForm(
     now: () -> Long,
     actions: FormActions,
     modifier: Modifier = Modifier,
+    header: @Composable () -> Unit = {},
 ) {
     var sceltaData by rememberSaveable { mutableStateOf(false) }
     var giornoScelto by rememberSaveable { mutableStateOf<Long?>(null) }
@@ -188,6 +189,7 @@ fun TransactionForm(
         modifier.verticalScroll(rememberScrollState()).padding(top = 14.dp, bottom = 16.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp),
     ) {
+        header()
         if (FormRow.ITEM in rows) {
             Gruppo("Cosa") {
                 CampoCosa(ui.item, actions.onItem)
@@ -438,7 +440,7 @@ private fun usi(n: Int): String = when (n) {
 
 /** Gruppo del modulo con la sua etichetta. */
 @Composable
-private fun Gruppo(etichetta: String, contenuto: @Composable () -> Unit) {
+internal fun Gruppo(etichetta: String, contenuto: @Composable () -> Unit) {
     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
         Text(
             etichetta.uppercase(Locale.ITALIAN),
