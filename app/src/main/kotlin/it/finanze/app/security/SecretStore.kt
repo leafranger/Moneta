@@ -27,6 +27,7 @@ class SecretStore(private val dir: File, private val cipher: SecretCipher) {
     private val tokenFile = File(dir, "token.bin")
     private val dbKeyFile = File(dir, "dbkey.bin")
     private val sessionFile = File(dir, "session.bin")
+    private val geminiFile = File(dir, "gemini.bin")
 
     fun hasToken(): Boolean = tokenFile.exists()
 
@@ -44,6 +45,16 @@ class SecretStore(private val dir: File, private val cipher: SecretCipher) {
         sessionFile.delete()
     }
 
+    /** Chiave dell'API di Gemini (opzione di prova), cifrata come il token API. */
+    fun saveGeminiKey(key: String) = write(geminiFile, key.toByteArray(Charsets.UTF_8))
+
+    fun loadGeminiKey(): String? = if (geminiFile.exists()) String(read(geminiFile), Charsets.UTF_8) else null
+
+    /** Cancella la chiave di Gemini. Non usa il Keystore. */
+    fun clearGeminiKey() {
+        geminiFile.delete()
+    }
+
     /** Passphrase del database: 32 byte casuali generati al primo uso e poi sempre gli stessi. */
     fun dbPassphrase(): ByteArray {
         if (dbKeyFile.exists()) return read(dbKeyFile)
@@ -57,6 +68,7 @@ class SecretStore(private val dir: File, private val cipher: SecretCipher) {
         tokenFile.delete()
         dbKeyFile.delete()
         sessionFile.delete()
+        geminiFile.delete()
     }
 
     private fun write(file: File, plain: ByteArray) {

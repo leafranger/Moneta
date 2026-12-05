@@ -83,7 +83,29 @@ class UserPrefs(private val prefs: SharedPreferences) {
             _changes.value++
         }
 
+    /** Motore della bozza: "phone" (sul telefono, di serie) o "gemini" (prova, manda la foto a Google). */
+    var engine: String
+        get() = prefs.getString(KEY_ENGINE, ENGINE_PHONE).takeIf { it in ENGINES } ?: ENGINE_PHONE
+        set(value) {
+            require(value in ENGINES) { "Motore non valido: $value" }
+            prefs.edit().putString(KEY_ENGINE, value).apply()
+            _changes.value++
+        }
+
+    /** L'utente ha letto e accettato l'avviso: con Gemini la foto dello scontrino esce dal telefono. */
+    var geminiWarningAccepted: Boolean
+        get() = prefs.getBoolean(KEY_GEMINI_WARNING, false)
+        set(value) {
+            prefs.edit().putBoolean(KEY_GEMINI_WARNING, value).apply()
+            _changes.value++
+        }
+
     companion object {
+        const val ENGINE_PHONE = "phone"
+        const val ENGINE_GEMINI = "gemini"
+        private val ENGINES = listOf(ENGINE_PHONE, ENGINE_GEMINI)
+        private const val KEY_ENGINE = "draft_engine"
+        private const val KEY_GEMINI_WARNING = "gemini_warning_accepted"
         private const val KEY_RELEASES = "update_releases_json"
         private const val KEY_LAST_CHECK = "update_last_check"
         private const val KEY_TOKEN_EXPIRY = "update_token_expiry"

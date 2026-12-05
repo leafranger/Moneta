@@ -46,6 +46,20 @@ class SecretStoreTest {
     }
 
     @Test
+    fun chiaveGeminiCifrata() {
+        val s = store()
+        assertTrue(s.loadGeminiKey() == null)
+        s.saveGeminiKey("AIza-x")
+        assertEquals("AIza-x", s.loadGeminiKey())
+        assertFalse(String(tmp.root.resolve("gemini.bin").readBytes(), Charsets.ISO_8859_1).contains("AIza-x"))
+        s.clearGeminiKey()
+        assertTrue(s.loadGeminiKey() == null)
+        s.saveGeminiKey("AIza-y")
+        s.wipe()
+        assertTrue(s.loadGeminiKey() == null)
+    }
+
+    @Test
     fun passphraseStabile() {
         val s = store()
         val a = s.dbPassphrase()
