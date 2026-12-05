@@ -40,7 +40,8 @@ data class DiaryLine(val text: String, val running: Boolean)
 /**
  * Stato della bozza. [diary] tiene gli ultimi 3 passi; [ocrLines] sono le righe lette dalla foto e [lit] gli indici di
  * quelle già capite; [lines] sono le righe capite finora, poi quelle della bozza. [draft] e [plan] ci sono solo a
- * analisi finita ([DraftPhase.Ready]). [notice] è un avviso per l'utente.
+ * analisi finita ([DraftPhase.Ready]). [notice] è un avviso per l'utente; [catalog] dà i nomi di conti, categorie,
+ * persone e tag della bozza.
  */
 data class DraftUi(
     val phase: DraftPhase = DraftPhase.Thinking,
@@ -52,6 +53,7 @@ data class DraftUi(
     val plan: ReceiptPlan? = null,
     val draft: Draft? = null,
     val notice: String? = null,
+    val catalog: Catalog? = null,
 )
 
 /**
@@ -300,7 +302,7 @@ class DraftViewModel(
     /** Mostra [d] con il suo piano sopra [base]. */
     private fun show(d: Draft, base: DraftUi) {
         val userAccount = d.accountId ?: session?.catalog?.defaultAccountId ?: return
-        state.value = base.copy(draft = d, lines = d.lines, plan = planReceipt(d, userAccount))
+        state.value = base.copy(draft = d, lines = d.lines, plan = planReceipt(d, userAccount), catalog = session?.catalog)
     }
 
     /** La bozza a metà analisi: le righe capite finora, tutto il resto incerto. */

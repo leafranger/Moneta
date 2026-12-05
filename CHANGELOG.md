@@ -8,7 +8,7 @@ Le note di ogni versione diventano il testo della release su GitHub e compaiono 
 ## [Non rilasciato]
 
 ### Novità
-- In Inserisci, "Scrivi", "Foto" e "Voce" non dicono più "In arrivo": puoi scrivere o dettare una frase, oppure fotografare uno scontrino, e avviare l'analisi. Per la foto e per la dettatura l'app chiede il permesso della fotocamera e del microfono solo quando li usi.
+- **Bozza da foto, frase o voce**: in Inserisci, "Foto", "Scrivi" e "Voce" non dicono più "In arrivo". Fotografa uno scontrino, scrivi o detta una frase ("lo spritz di Nicola l'ho pagato io") e Moneta prepara una bozza: mentre legge vedi lo scontrino che si accende riga per riga, la percentuale e cosa ha capito; poi le righe con chi le ha prese, quanto spendi tu, la barra divisa fra te e gli altri, chi ti deve e a chi devi. Un tocco sul ruolo di una riga lo cambia. Nulla si registra finché non premi "Conferma"; "Annulla" scarta la bozza. Per la foto e per la dettatura l'app chiede il permesso della fotocamera e del microfono solo quando li usi.
 
 ## [0.3.3] - 2026-12-04
 

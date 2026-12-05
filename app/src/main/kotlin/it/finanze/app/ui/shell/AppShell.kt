@@ -81,8 +81,10 @@ import it.finanze.app.ui.components.SaveSnackbarState
 import it.finanze.app.ui.components.EDGE_ZONE
 import it.finanze.app.ui.components.TxKind
 import it.finanze.app.ui.components.inEdgeZone
+import it.finanze.app.ui.draft.DraftScreen
 import it.finanze.app.ui.draft.DraftStart
 import it.finanze.app.ui.draft.DraftViewModel
+import it.finanze.app.ui.draft.draftSaveMessage
 import it.finanze.app.ui.edit.EditScreen
 import it.finanze.app.ui.images.GalleryScreen
 import it.finanze.app.ui.images.LocalImageStore
@@ -429,14 +431,37 @@ private fun Shell(
                     }
                 }
                 is Overlay.Draft -> ViewModelScope(stato, ShellState.PAGINA, pagina) {
-                    // Segnaposto: la schermata di attesa e riepilogo arriva con il passo successivo
                     val bozza: DraftViewModel = viewModel(factory = container.draftFactory(db))
                     LaunchedEffect(bozza) { bozza.startOnce(pagina.start.photo, pagina.start.phrase) }
-                    Surface(Modifier.fillMaxSize().safeDrawingPadding(), color = MaterialTheme.colorScheme.background) {
-                        Column(Modifier.padding(24.dp)) {
-                            Text("Analisi in corso", style = MaterialTheme.typography.titleMedium)
-                            Button(onClick = { bozza.cancel(); overlay = null }) { Text("Annulla") }
-                        }
+                    val statoBozza by bozza.ui.collectAsState()
+                    Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
+                        DraftScreen(
+                            ui = statoBozza,
+                            photo = pagina.start.photo,
+                            onCancel = { bozza.cancel(); overlay = null },
+                            // Modifica apre la bozza completa con il passo successivo
+                            onEdit = {},
+                            onConfirm = {
+                                val d = statoBozza.draft
+                                val piano = statoBozza.plan
+                                if (d != null && piano != null) {
+                                    val messaggio = draftSaveMessage(d, piano)
+                                    // Nello scope della shell: la conferma non si perde con una rotazione
+                                    stato.viewModelScope.launch {
+                                        val gruppo = bozza.confirm() ?: return@launch
+                                        overlay = null
+                                        tab = Tab.INSERT
+                                        conferma.show(messaggio) {
+                                            stato.viewModelScope.launch {
+                                                db.transactionDao().inGroup(gruppo).forEach { container.writer.undo(it.localId) }
+                                            }
+                                        }
+                                    }
+                                }
+                            },
+                            onRole = { riga, scelta -> bozza.setRole(riga, scelta.role, scelta.people, scelta.shares, null) },
+                            modifier = Modifier.safeDrawingPadding(),
+                        )
                     }
                 }
                 is Overlay.Gallery -> GalleryScreen(pagina.paths, pagina.start, onClose = { overlay = null })
