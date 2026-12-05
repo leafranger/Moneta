@@ -4,6 +4,7 @@ App Android personale che usa ezBookkeeping 2.2.0 (homelab) come archivio uffici
 Design: `docs/superpowers/specs/2026-12-01-finanze-android-design.md` (generale) e
 `docs/superpowers/specs/2026-12-01-moneta-ui-design.md` (interfaccia).
 Dopo la fase 3a: `docs/superpowers/handoff/2026-12-04-moneta-dopo-fase3a.md`.
+Dopo la fase 3b.1 (bozza con AI): `docs/superpowers/handoff/2026-12-05-moneta-dopo-fase3b1.md`.
 
 ## Moduli
 
@@ -96,6 +97,38 @@ Il token API serve a sincronizzazione e download. Foto e icone personalizzate in
 Senza sessione l'app fa tutto il resto: le foto mai scaricate restano un segnaposto.
 Le foto delle transazioni degli ultimi N giorni (Impostazioni → Account web, predefinito 60) e le icone personalizzate si
 scaricano a casa e restano visibili offline; "Libera spazio" le cancella.
+
+## Modello AI (bozza da foto, frase e voce)
+
+Moneta prepara la bozza di una spesa da una foto dello scontrino, da una frase scritta o dettata. Nulla si registra finché non premi "Conferma". Il motore si sceglie in Impostazioni → Modello AI.
+
+- **PC di casa** (principale): Ollama sul PC di casa. Legge meglio e non pesa sul telefono.
+- **Telefono**: lettura dello scontrino con ML Kit e modello gemma3-1b sulla GPU; se il modello manca o non risponde, un analizzatore a regole prepara una bozza parziale. Il modello si scarica solo con il Wi-Fi o si importa da un file.
+- **Gemini** (facoltativo, di prova): serve una tua chiave. Con Gemini spento non esce nulla verso Google.
+
+### PC di casa con Ollama
+
+1. Sul PC di casa installa Ollama e scarica un modello (con le foto serve uno che le legge).
+2. Esponi Ollama dietro lo stesso reverse proxy https di ezBookkeeping, con un controllo su un header segreto. Esempio per nginx, con nome e valore segnaposto:
+
+       location /ollama/ {
+           if ($http_x_moneta_accesso != "VALORE-SEGRETO") { return 403; }
+           proxy_pass http://127.0.0.1:11434/;
+           proxy_read_timeout 300s;
+       }
+
+   Con Caddy:
+
+       handle_path /ollama/* {
+           @senza_header not header X-Moneta-Accesso "VALORE-SEGRETO"
+           respond @senza_header 403
+           reverse_proxy 127.0.0.1:11434
+       }
+
+3. In Moneta: Impostazioni → Modello AI → PC di casa. Scrivi l'indirizzo https (per esempio `https://il-tuo-dominio/ollama`), il nome del modello, il nome dell'header e il suo valore. Il valore resta cifrato sul telefono.
+4. Premi "Prova collegamento": dice se il PC risponde, se il modello c'è e se legge le foto.
+
+Se il PC è spento o non raggiungibile, la bozza non si perde: resta in attesa con foto e frase e Moneta la riprova da sola solo mentre l'app è aperta e sbloccata. In Inserisci vedi quante bozze aspettano, con "Riprova ora" e "Analizza sul telefono". L'indirizzo deve essere https.
 
 ## Prova su dispositivo
 

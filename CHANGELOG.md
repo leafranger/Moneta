@@ -13,8 +13,15 @@ Le note di ogni versione diventano il testo della release su GitHub e compaiono 
 - **Bozza in sospeso**: se esci da una bozza senza confermarla, in Inserisci trovi "Bozza in sospeso" con Riprendi e Scarta. Se ne inizi una nuova, Moneta ti chiede prima di scartare la vecchia.
 - **Persone in Conti**: le persone con cui dividi le spese hanno la loro sezione in fondo alla scheda Conti, con il saldo: in verde chi ti deve dei soldi, in arancio a chi li devi tu. Non contano nel patrimonio e non compaiono fra i conti di "+ Importo".
 - **Scontrino in Movimenti**: il dettaglio di una transazione nata da uno scontrino mostra le altre transazioni dello stesso scontrino, ognuna con il suo stato.
-- **Modello AI nel menu**: scegli il motore (Telefono o Gemini), scarica il modello solo con il Wi-Fi o importalo da un file, eliminalo e prova quanto è veloce. Per Gemini salvi la tua chiave; la prima volta Moneta ti mostra cosa va a Google e aspetta che tu lo accetti. Con Gemini spento non esce nulla verso Google.
+- **Scontrini divisi**: ogni riga può essere tua, di un'altra persona, divisa o offerta. Alla conferma Moneta registra la tua spesa e, per chi ti deve o a cui devi, un trasferimento verso il suo conto. Il conto di una persona si crea la prima volta che serve. La descrizione riassume le righe.
+- **Foto dello scontrino sul server**: la foto della bozza si collega alla spesa principale. Se non c'è rete o accesso web aspetta, e le transazioni partono lo stesso.
+- **Modello AI nel menu**: scegli il motore (PC di casa, Telefono o Gemini), scarica il modello solo con il Wi-Fi o importalo da un file, eliminalo e prova quanto è veloce. Per Gemini salvi la tua chiave; la prima volta Moneta ti mostra cosa va a Google e aspetta che tu lo accetti. Con Gemini spento non esce nulla verso Google.
 - **Analisi sul PC di casa**: in Modello AI c'è la scelta "PC di casa". Scrivi l'indirizzo https di Ollama, il nome del modello e, se serve, un header di accesso; "Prova collegamento" dice se il modello c'è e se legge le foto. Se il PC non risponde, la bozza non si perde: resta in attesa con foto e frase, e Moneta la riprova da sola mentre l'app è aperta e sbloccata. In Inserisci vedi quante bozze aspettano il PC, con "Riprova ora" e "Analizza sul telefono". Se il PC risponde con un errore, l'analisi passa al telefono. Iniziare una nuova bozza non cancella quelle in attesa.
+
+### Da sapere
+- Per il PC di casa serve Ollama dietro il tuo reverse proxy https, con un header segreto: la guida è nel README.
+- Il modello sul telefono è piccolo: la qualità sugli scontrini veri non è ancora misurata. Per le foto, il PC di casa è la scelta migliore.
+- Le bozze in attesa del PC si riprovano solo con l'app aperta e sbloccata.
 
 ## [0.3.3] - 2026-12-04
 
