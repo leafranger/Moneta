@@ -140,6 +140,27 @@ class LocalWriterTest {
     }
 
     @Test
+    fun saveReceiptNegozioNuovo() = runBlocking {
+        db.seedReceipt()
+        val draft = receiptDraft(photo = null).copy(place = " Bar Nuovo ", placeTagId = null)
+
+        val groupId = LocalWriter(db = { db }, clock = { 777 }).saveReceipt(planReceipt(draft, "2"), draft, 1000, 60)!!
+
+        val txs = db.transactionDao().inGroup(groupId)
+        val spesa = txs.single { it.type == 3 }
+        val negozio = db.tagDao().byId(spesa.tagIds.split(",").single { it.startsWith(LOCAL_TAG_PREFIX) })!!
+        assertEquals("Bar Nuovo", negozio.name)
+        assertEquals("5", negozio.groupId)
+        assertTrue(negozio.pending)
+        // Il negozio va solo sulla spesa
+        assertTrue(negozio.id !in txs.single { it.type == 4 }.tagIds.split(","))
+        // La create_tag è in coda prima delle transazioni
+        val tagRow = db.outboxDao().byEntity(negozio.id)!!
+        assertEquals(OutboxOp.CREATE_TAG, tagRow.op)
+        assertTrue(txs.all { tagRow.id < db.outboxDao().byEntity(it.localId)!!.id })
+    }
+
+    @Test
     fun scartaToglieLaPersonaNuovaSenzaUso() = runBlocking {
         db.seedReceipt()
         val draft = receiptDraft(photo = null)

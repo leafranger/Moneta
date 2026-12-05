@@ -11,6 +11,7 @@ import it.finanze.app.data.local.PictureStatus
 import it.finanze.app.data.remote.picturesList
 import it.finanze.app.draft.planReceipt
 import it.finanze.app.sync.PictureUploads
+import it.finanze.app.data.local.LOCAL_TAG_PREFIX
 import it.finanze.app.data.local.LocalWriter
 import it.finanze.app.data.local.MetaKeys
 import it.finanze.app.data.local.NewPlace
@@ -160,6 +161,65 @@ class PushSyncTest {
         assertEquals(SyncStatus.FAILED, trasf.syncStatus)
         assertTrue(coda(trasf.localId).lastError!!.contains("Persona «Nicola» non accettata"))
         assertEquals(1, server.transactions.size)
+    }
+
+    @Test
+    fun negozioNuovoDelloScontrinoPrimaDellaSpesa() = runBlocking {
+        db.seedReceipt()
+        val draft = receiptDraft(photo = null).copy(place = "Bar Nuovo", placeTagId = null)
+        val groupId = writer().saveReceipt(planReceipt(draft, "2"), draft, time = 1_796_040_000, utcOffsetMinutes = 60)!!
+        var tagGiaCreato = false
+        server.onAdd = { req ->
+            if (req.type == TxType.EXPENSE) tagGiaCreato = server.tags.any { it.name == "Bar Nuovo" }
+            Behaviour.Ok
+        }
+
+        assertEquals(SyncState.Done(now), sync().push())
+
+        assertTrue(tagGiaCreato)
+        val remoto = server.tags.single { it.name == "Bar Nuovo" && it.groupId == "5" }.id
+        assertTrue(remoto in server.transactions.single { it.type == TxType.EXPENSE }.tagIds)
+        assertTrue(remoto in db.transactionDao().inGroup(groupId).single { it.type == 3 }.tagIds.split(","))
+    }
+
+    @Test
+    fun fotoSmetteDopoTroppiTentativi() = runBlocking {
+        val foto = FakePictures(token = "sess")
+        server.onUpload = { Behaviour.Throw(EzbException.Network(SocketTimeoutException("timeout"))) }
+        val groupId = scontrino()
+
+        repeat(PushSync.MAX_PICTURE_ATTEMPTS - 1) {
+            assertEquals(SyncState.Done(now), sync(foto).push())
+            assertEquals(PictureStatus.PENDING, db.receiptDao().picture(groupId)!!.status)
+        }
+        assertEquals(SyncState.Done(now), sync(foto).push())
+
+        val pic = db.receiptDao().picture(groupId)!!
+        assertEquals(PictureStatus.FAILED, pic.status)
+        assertEquals(PushSync.MAX_PICTURE_ATTEMPTS, pic.attempts)
+        // Non tiene più viva la coda; la foto resta sul telefono
+        assertNull(db.outboxDao().byEntity(groupId))
+        assertEquals(0, db.outboxDao().countActive())
+        assertTrue(foto.files.containsKey("drafts/D1.jpg"))
+    }
+
+    @Test
+    fun fotoConTokenApiRifiutatoFermaIlGiro() = runBlocking {
+        val foto = FakePictures(token = "sess")
+        server.onGet = { Behaviour.Throw(EzbException.Unauthorized(202001, "token non valido")) }
+        val groupId = scontrino()
+
+        assertTrue(sync(foto).push() is SyncState.TokenInvalid)
+        // La foto è caricata e ricorda il suo id: al giro dopo si collega senza ricaricarla
+        val pic = db.receiptDao().picture(groupId)!!
+        assertEquals(PictureStatus.PENDING, pic.status)
+        assertNotNull(pic.pictureId)
+        assertEquals(OutboxStatus.PENDING, db.outboxDao().byEntity(groupId)!!.status)
+
+        server.onGet = { Behaviour.Ok }
+        assertEquals(SyncState.Done(now), sync(foto).push())
+        assertEquals(PictureStatus.LINKED, db.receiptDao().picture(groupId)!!.status)
+        assertEquals(1, server.uploads.size)
     }
 
     @Test

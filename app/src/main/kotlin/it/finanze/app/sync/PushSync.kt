@@ -100,7 +100,7 @@ class PushSync(
                 OutboxOp.CREATE_TAG -> pushTag(row, round)
                 OutboxOp.CREATE_ACCOUNT -> pushAccount(row, round)
                 OutboxOp.CREATE_TRANSACTION -> pushTransaction(row, round)
-                OutboxOp.UPLOAD_PICTURE -> pushPicture(row)
+                OutboxOp.UPLOAD_PICTURE -> pushPicture(row, round)
                 OutboxOp.MODIFY_TRANSACTION, OutboxOp.DELETE_TRANSACTION -> pushChange(row, round)
                 else -> Step.Next
             }
@@ -280,9 +280,10 @@ class PushSync(
      * sessione e si collega con una modifica che rimanda la transazione del server con la foto in più.
      * Non ferma mai il giro e non è mai un errore dell'invio: senza sessione, senza rete o con la transazione
      * non ancora sul server (o con una modifica del telefono in attesa) la riga resta `pending` e riprova al giro
-     * dopo. Un rifiuto del server la chiude: la foto resta solo sul telefono.
+     * dopo, al massimo [MAX_PICTURE_ATTEMPTS] volte. Un rifiuto del server la chiude: la foto resta solo sul telefono.
+     * Fa eccezione il token API rifiutato durante il collegamento: ferma il giro come per le altre righe.
      */
-    private suspend fun pushPicture(row: OutboxEntity): Step {
+    private suspend fun pushPicture(row: OutboxEntity, round: Round): Step {
         val pic = db.receiptDao().picture(row.entityId)
         if (pic == null || pic.status != PictureStatus.PENDING) {
             db.outboxDao().delete(row.id)
@@ -322,6 +323,9 @@ class PushSync(
             }
             linkPicture(sent, uploaded, target.localId, linked)
             deleteQuietly(uploads, pic.path)
+        } catch (e: EzbException.Unauthorized) {
+            // Lettura e modifica usano il token API: rifiutato, vale per tutto l'invio
+            return outcome(sent, "Foto", e, round)
         } catch (e: EzbException.Api) {
             if (e.httpStatus >= 500) return retryPicture(sent, uploaded)
             return closePicture(sent, uploaded, PictureStatus.FAILED)
@@ -363,8 +367,9 @@ class PushSync(
         }
     }
 
-    /** La foto riprova al giro dopo; la riga di coda torna `pending`. */
+    /** La foto riprova al giro dopo, con la riga di coda di nuovo `pending`; dopo troppi tentativi si chiude. */
     private suspend fun retryPicture(row: OutboxEntity, pic: PendingPictureEntity): Step {
+        if (pic.attempts >= MAX_PICTURE_ATTEMPTS) return closePicture(row, pic, PictureStatus.FAILED)
         db.withTransaction {
             db.receiptDao().updatePicture(pic)
             save(row.copy(status = OutboxStatus.PENDING))
@@ -701,6 +706,9 @@ class PushSync(
         private const val PERSON_CATEGORY = 6
         private const val PERSON_ICON = "1"
         private const val PERSON_COLOR = "000000"
+
+        /** Tentativi di caricamento e collegamento di una foto prima di lasciarla solo sul telefono. */
+        const val MAX_PICTURE_ATTEMPTS = 5
 
         /** Formati accettati dal server per le foto (`imageFileExtensionContentTypeMap`, v2.2.0). */
         private val PICTURE_TYPES = mapOf(

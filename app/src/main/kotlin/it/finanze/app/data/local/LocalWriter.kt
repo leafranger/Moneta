@@ -4,6 +4,7 @@ import it.finanze.ezb.dto.TxType
 import androidx.room.withTransaction
 import it.finanze.app.data.remote.applyServer
 import it.finanze.app.data.remote.baseHash
+import it.finanze.app.domain.Places
 import it.finanze.app.domain.categoryTypeFor
 import it.finanze.app.draft.Draft
 import it.finanze.app.draft.Kind
@@ -135,7 +136,8 @@ class LocalWriter(
      * Tutto in una transazione del database:
      * - ogni persona nuova di [plan] diventa un conto Credito locale (`local-acc:`, saldo 0, `pending`) con la sua
      *   riga `create_account`, che parte prima delle transazioni che lo usano;
-     * - ogni transazione di [plan] entra in coda con il groupId e i tag della bozza (il negozio solo sulle spese);
+     * - ogni transazione di [plan] entra in coda con il groupId e i tag della bozza (il negozio solo sulle spese;
+     *   un negozio nuovo, con nome e senza tag, diventa un tag locale del gruppo Luogo con la sua `create_tag`);
      *   una transazione con una persona prende anche il tag della persona nel gruppo "Con chi", creato se manca,
      *   se il gruppo esiste;
      * - le righe della bozza restano in `receipt_lines`; la foto, se c'è, aspetta in coda per la prima transazione;
@@ -152,6 +154,16 @@ class LocalWriter(
             val currency = draft.accountId?.let { db.accountDao().byId(it) }?.currency ?: DEFAULT_CURRENCY
             val newPeople = plan.newPeople.associateWith { createPerson(db, it, currency, now) }
             val people = PersonTags(db, now)
+            // Negozio nuovo: tag locale nel gruppo Luogo con la sua create_tag, come nel modulo; solo se una spesa lo usa
+            var placeTagId = draft.placeTagId
+            suspend fun place(): String? {
+                if (placeTagId == null) {
+                    val name = draft.place?.trim()?.takeIf { it.isNotEmpty() } ?: return null
+                    val group = Places.groupId(db.tagDao().groups()) ?: return null
+                    placeTagId = createPlace(db, NewPlace(name, group), now)
+                }
+                return placeTagId
+            }
             val localIds = plan.txs.map { p ->
                 val transfer = p.kind == Kind.TRANSFER
                 val categoryId = if (transfer) {
@@ -162,7 +174,7 @@ class LocalWriter(
                     checkNotNull(p.categoryId) { "Spesa senza categoria" }
                 }
                 val parties = listOfNotNull(p.fromAccount, p.toAccount)
-                val tagIds = draft.tagIds + listOfNotNull(draft.placeTagId.takeIf { !transfer }) +
+                val tagIds = draft.tagIds + listOfNotNull(if (transfer) null else place()) +
                     parties.mapNotNull { personName(db, it) }.mapNotNull { people.tagOf(it) }
                 val localId = newId()
                 db.transactionDao().insertLocal(
