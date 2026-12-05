@@ -102,15 +102,16 @@ scaricano a casa e restano visibili offline; "Libera spazio" le cancella.
 
 Moneta prepara la bozza di una spesa da una foto dello scontrino, da una frase scritta o dettata. Nulla si registra finché non premi "Conferma". Il motore si sceglie in Impostazioni → Modello AI.
 
-- **PC di casa** (principale): Ollama sul PC di casa. Legge meglio e non pesa sul telefono.
-- **Telefono**: lettura dello scontrino con ML Kit e modello gemma3-1b sulla GPU; se il modello manca o non risponde, un analizzatore a regole prepara una bozza parziale. Il modello si scarica solo con il Wi-Fi o si importa da un file.
-- **Gemini** (facoltativo, di prova): serve una tua chiave. Con Gemini spento non esce nulla verso Google.
+- **PC di casa**, il motore principale: Ollama sul PC di casa. Legge meglio e non pesa sul telefono.
+- **Telefono**: lettura dello scontrino con ML Kit e un modello LiteRT-LM che scarichi o importi tu, sulla GPU; se il modello manca o non risponde, un analizzatore a regole prepara una bozza parziale. Il modello si scarica solo con il Wi-Fi o si importa da un file.
+- **Gemini**, facoltativo e di prova: serve una tua chiave. Con Gemini spento non esce nulla verso Google.
 
 ### PC di casa con Ollama
 
-1. Sul PC di casa installa Ollama e scarica un modello (con le foto serve uno che le legge).
+1. Sul PC di casa installa Ollama e scarica un modello. Senza il modello che legge le foto, Moneta legge lo scontrino sul telefono con ML Kit e manda al PC le righe di testo; con un modello che le legge, manda la foto stessa.
 2. Esponi Ollama dietro lo stesso reverse proxy https di ezBookkeeping, con un controllo su un header segreto. Esempio per nginx, con nome e valore segnaposto:
 
+       client_max_body_size 20m;
        location /ollama/ {
            if ($http_x_moneta_accesso != "VALORE-SEGRETO") { return 403; }
            proxy_pass http://127.0.0.1:11434/;
