@@ -1,5 +1,6 @@
 package it.finanze.app.ui.draft
 
+import android.util.Log
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import it.finanze.app.data.local.LocalWriter
@@ -27,6 +28,7 @@ import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 
@@ -76,19 +78,30 @@ class DraftViewModel(
     private class Session(val id: String, val phrase: String, val photoPath: String?, val catalog: Catalog)
 
     private var session: Session? = null
+
+    /** Id della bozza di questa sessione, noto da subito (anche prima che la foto sia salvata): serve a scartarla. */
+    private var currentId: String? = null
     private var analysis: Job? = null
     private var saving: Job? = null
 
+    /** Vero da quando parte una conferma: le modifiche si ignorano e una seconda conferma non fa nulla. */
+    private var confirming = false
+
+    /** Scarta la bozza in corso, se c'è, e ne inizia una nuova. */
     fun start(photo: ByteArray?, phrase: String) {
-        analysis?.cancel()
+        val previous = takeOver()
         val id = newId()
+        currentId = id
         analysis = viewModelScope.launch {
+            previous()
             val path = photo?.let {
                 try {
                     repo.savePhoto(id, it)
-                } catch (_: IllegalStateException) {
+                } catch (e: IllegalStateException) {
+                    Log.w(TAG, "Foto della bozza non salvata", e)
                     null
-                } catch (_: IOException) {
+                } catch (e: IOException) {
+                    Log.w(TAG, "Foto della bozza non salvata", e)
                     null
                 }
             }
@@ -98,28 +111,42 @@ class DraftViewModel(
 
     fun resume(id: String) {
         analysis?.cancel()
+        currentId = id
         analysis = viewModelScope.launch {
-            val pending = repo.load(id) ?: return@launch
-            val d = pending.draft
-            if (pending.complete) {
-                session = Session(id, pending.phrase, d.photoPath, catalog())
-                show(d, DraftUi(phase = DraftPhase.Ready, percent = 100))
-            } else {
-                analyze(id, d.photoPath?.let(repo::photo), pending.phrase, d.photoPath)
+            safely {
+                val pending = repo.load(id) ?: return@safely
+                val d = pending.draft
+                if (pending.complete) {
+                    session = Session(id, pending.phrase, d.photoPath, catalog())
+                    show(d, DraftUi(phase = DraftPhase.Ready, percent = 100))
+                } else {
+                    analyze(id, d.photoPath?.let(repo::photo), pending.phrase, d.photoPath)
+                }
             }
         }
     }
 
     /** Ferma l'analisi e scarta bozza e foto. */
     fun cancel() {
-        val running = analysis
-        val id = session?.id
-        session = null
-        analysis = null
+        val discard = takeOver()
         state.value = DraftUi()
-        viewModelScope.launch {
+        viewModelScope.launch { discard() }
+    }
+
+    /**
+     * Stacca la sessione in corso e restituisce come chiuderla: fermare l'analisi, aspettare i salvataggi e scartare
+     * bozza e foto, anche se la foto si stava ancora salvando.
+     */
+    private fun takeOver(): suspend () -> Unit {
+        val running = analysis
+        val pendingSave = saving
+        val id = currentId
+        session = null
+        currentId = null
+        analysis = null
+        return {
             running?.cancelAndJoin()
-            saving?.join()
+            pendingSave?.join()
             if (id != null) repo.discard(id)
         }
     }
@@ -132,8 +159,9 @@ class DraftViewModel(
         )
     }
 
-    /** Modifica la bozza pronta e la salva. */
+    /** Modifica la bozza pronta e la salva; durante una conferma non fa nulla. */
     fun edit(transform: (Draft) -> Draft) {
+        if (confirming) return
         val s = session ?: return
         val d = state.value.draft ?: return
         val next = transform(d)
@@ -143,49 +171,82 @@ class DraftViewModel(
 
     /**
      * Registra la bozza: le transazioni del piano vanno in coda e la bozza si cancella. Restituisce l'id del gruppo,
-     * o null se non c'è una bozza pronta, l'app è bloccata o manca la categoria.
+     * o null se non c'è una bozza pronta, una conferma è già in corso, l'app è bloccata o manca la categoria.
      */
     suspend fun confirm(): String? {
+        if (confirming) return null
         val s = state.value
         val d = s.draft ?: return null
         val plan = s.plan ?: return null
-        analysis?.cancelAndJoin()
-        saving?.join()
-        val timeMs = d.time ?: clock()
-        val offset = ZoneId.systemDefault().rules.getOffset(Instant.ofEpochMilli(timeMs)).totalSeconds / 60
-        val groupId = try {
-            writer.saveReceipt(plan, d, timeMs / 1000, offset)
-        } catch (e: IllegalStateException) {
-            state.update { it.copy(notice = e.message) }
-            return null
-        } ?: return null
-        session = null
-        state.value = DraftUi()
-        return groupId
+        confirming = true
+        try {
+            analysis?.cancelAndJoin()
+            saving?.join()
+            // Da qui la sessione non esiste più: nessun salvataggio può riscrivere la bozza che saveReceipt cancella
+            val open = session
+            val id = currentId
+            session = null
+            currentId = null
+            val timeMs = d.time ?: clock()
+            val offset = ZoneId.systemDefault().rules.getOffset(Instant.ofEpochMilli(timeMs)).totalSeconds / 60
+            val groupId = try {
+                writer.saveReceipt(plan, d, timeMs / 1000, offset)
+            } catch (e: IllegalStateException) {
+                Log.w(TAG, "Bozza non registrata", e)
+                state.update { it.copy(notice = e.message) }
+                null
+            }
+            if (groupId == null) {
+                // Niente scritto: la bozza resta aperta e si può riprovare
+                session = open
+                currentId = id
+                return null
+            }
+            state.value = DraftUi()
+            return groupId
+        } finally {
+            confirming = false
+        }
     }
 
-    private suspend fun analyze(id: String, photo: ByteArray?, phrase: String, photoPath: String?) {
+    private suspend fun analyze(id: String, photo: ByteArray?, phrase: String, photoPath: String?) = safely {
         val cat = catalog()
         val s = Session(id, phrase, photoPath, cat)
         session = s
         state.value = DraftUi(phase = if (photo != null) DraftPhase.Reading else DraftPhase.Thinking)
         val now = clock()
         val primary = engineFor()
-        val failure = runEngine(primary, s, photo, now) ?: return
-        if (primary === fallback) return failed()
+        val failure = runEngine(primary, s, photo, now) ?: return@safely
+        Log.w(TAG, "Motore ${primary.name} non riuscito", failure)
+        if (primary === fallback) return@safely failed()
         diary(if (failure is EngineOffline) OFFLINE else NO_GEMINI)
-        state.update { it.copy(lines = emptyList(), lit = emptySet()) }
-        if (runEngine(fallback, s, photo, now) != null) failed()
+        state.update { it.copy(lines = emptyList(), lit = emptySet(), percent = 0) }
+        runEngine(fallback, s, photo, now)?.let {
+            Log.w(TAG, "Motore ${fallback.name} non riuscito", it)
+            failed()
+        }
     }
 
-    /** Fa girare [engine] fino in fondo; restituisce l'errore, o null se è andato bene. La cancellazione passa. */
-    private suspend fun runEngine(engine: DraftEngine, s: Session, photo: ByteArray?, now: Long): Throwable? = try {
-        engine.run(photo, s.phrase, now, s.catalog).collect { on(it, s, now) }
-        null
+    /** [block], con ogni errore che non sia del motore (elenco, foto, bozza illeggibile, conti) chiuso in [failed]. */
+    private suspend fun safely(block: suspend () -> Unit) = try {
+        block()
     } catch (e: CancellationException) {
         throw e
     } catch (e: Exception) {
-        e
+        Log.w(TAG, "Analisi della bozza interrotta", e)
+        failed()
+    }
+
+    /**
+     * Fa girare [engine] fino in fondo; restituisce l'errore del motore, o null se è andato bene. Gli errori nel
+     * trattare gli eventi non sono del motore e passano, come la cancellazione.
+     */
+    private suspend fun runEngine(engine: DraftEngine, s: Session, photo: ByteArray?, now: Long): Throwable? {
+        var failure: Throwable? = null
+        engine.run(photo, s.phrase, now, s.catalog)
+            .catch { e -> if (e is CancellationException || e !is Exception) throw e else failure = e }
+            .collect { on(it, s, now) }
+        return failure
     }
 
     private fun on(event: EngineEvent, s: Session, now: Long) {
@@ -255,6 +316,7 @@ class DraftViewModel(
     }
 
     private companion object {
+        const val TAG = "Bozza"
         const val MAX_DIARY = 3
         const val OFFLINE = "Senza rete: analisi sul telefono"
         const val NO_GEMINI = "Gemini non disponibile: analisi sul telefono"

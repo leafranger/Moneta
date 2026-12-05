@@ -29,7 +29,9 @@ import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.async
 import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.FlowCollector
 import kotlinx.coroutines.flow.first
@@ -126,14 +128,19 @@ class DraftViewModelTest {
 
     private fun telefono() = FakeEngine("Telefono") { completo() }
 
-    private fun vm(engine: DraftEngine, fallback: DraftEngine = engine) = DraftViewModel(
+    private fun vm(
+        engine: DraftEngine,
+        fallback: DraftEngine = engine,
+        cat: suspend () -> Catalog = { catalog },
+        ids: () -> String = { "D1" },
+    ) = DraftViewModel(
         engineFor = { engine },
         fallback = fallback,
-        catalog = { catalog },
+        catalog = cat,
         repo = repo,
         writer = LocalWriter(db = { db }, clock = { adesso / 1000 }),
         clock = { adesso },
-        newId = { "D1" },
+        newId = ids,
     ).also {
         vms += it
         osservato = it
@@ -294,6 +301,96 @@ class DraftViewModelTest {
         assertEquals(3, fine.lines.size)
         assertEquals("Gemini non disponibile: analisi sul telefono", diario().first())
         assertTrue("Senza rete: analisi sul telefono" !in diario())
+    }
+
+    @Test
+    fun annullaMentreParteScartaLaFoto() = runTest {
+        // La foto è salvata, l'elenco non è ancora arrivato
+        val elenco = CompletableDeferred<Catalog>()
+        val vm = vm(telefono(), cat = { elenco.await() })
+        vm.start(foto, "")
+        withContext(Dispatchers.Default) { withTimeout(5_000) { while (images.read("drafts/D1.jpg") == null) delay(10) } }
+
+        vm.cancel()
+
+        withContext(Dispatchers.Default) { withTimeout(5_000) { while (images.read("drafts/D1.jpg") != null) delay(10) } }
+        assertEquals(DraftUi(), vm.ui.value)
+    }
+
+    @Test
+    fun nuovoInizioScartaLaBozzaPrecedente() = runTest {
+        val mai = CompletableDeferred<Unit>()
+        var giri = 0
+        val engine = FakeEngine("Telefono") {
+            if (++giri == 1) {
+                emit(parsed(panino))
+                mai.await()
+            } else {
+                completo()
+            }
+        }
+        var n = 0
+        val vm = vm(engine, ids = { "D${++n}" })
+        vm.start(foto, "")
+        repo.pending().until { it?.id == "D1" }
+
+        vm.start(byteArrayOf(9), "")
+        vm.until { it.phase == DraftPhase.Ready }
+
+        assertEquals("D2", repo.pending().until { it?.lines?.size == 3 }!!.id)
+        assertNull(repo.load("D1"))
+        assertNull(images.read("drafts/D1.jpg"))
+        assertArrayEquals(byteArrayOf(9), images.read("drafts/D2.jpg"))
+    }
+
+    @Test
+    fun modificaDuranteLaConfermaIgnorataEConfermaUnaVolta() = runTest {
+        db.seedReceipt()
+        val vm = vm(telefono())
+        vm.start(foto, "")
+        vm.until { it.phase == DraftPhase.Ready }
+        repo.pending().until { it?.lines?.size == 3 }
+
+        val prima = async(Dispatchers.Main) { vm.confirm() }
+        vm.setRole(2, LineRole.MINE, emptyList(), emptyList(), null)
+        val seconda = vm.confirm()
+        val groupId = prima.await()
+
+        assertNotNull(groupId)
+        assertNull(seconda)
+        assertNull(vm.confirm())
+        assertEquals(2, db.transactionDao().inGroup(groupId!!).size)
+        assertNull(repo.load("D1"))
+        assertNull(repo.pending().first())
+        assertNull(vm.ui.value.draft)
+    }
+
+    @Test
+    fun ilTelefonoRipartiDaZero() = runTest {
+        val gemini = FakeEngine("Gemini") {
+            emit(EngineEvent.Progress(60))
+            throw EngineOffline()
+        }
+        vm(gemini, fallback = telefono()).apply { start(foto, "") }.until { it.phase == DraftPhase.Ready }
+
+        assertEquals(60, stati.first().percent)
+        val primoDelTelefono = stati.first { it.diary.lastOrNull()?.text == "Leggo lo scontrino" }
+        assertEquals(0, primoDelTelefono.percent)
+        assertTrue(primoDelTelefono.lines.isEmpty())
+    }
+
+    @Test
+    fun elencoIlleggibileChiudeLAnalisi() = runTest {
+        val rotto: suspend () -> Catalog = { throw IllegalStateException("database chiuso") }
+        val fine = vm(telefono(), cat = rotto).apply { start(null, "") }.until { it.phase == DraftPhase.Ready }
+        assertEquals("Analisi non riuscita", fine.notice)
+        assertNull(fine.draft)
+
+        // Anche riprendendo una bozza finita
+        vm(telefono()).apply { start(null, "") }.until { it.phase == DraftPhase.Ready }
+        repo.pending().until { it?.lines?.size == 3 }
+        val ripresa = vm(telefono(), cat = rotto).apply { resume("D1") }.until { it.phase == DraftPhase.Ready }
+        assertEquals("Analisi non riuscita", ripresa.notice)
     }
 
     @Test
