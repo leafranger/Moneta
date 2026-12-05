@@ -12,6 +12,7 @@ import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertIs
 import kotlin.test.assertNull
+import kotlin.test.assertTrue
 
 class EzbSessionClientTest {
 
@@ -120,6 +121,26 @@ class EzbSessionClientTest {
         assertEquals("9", l.items.single().id)
         assertEquals(1700000000L, l.expiresAt)
         assertFalse(l.toString().contains("token="))
+    }
+
+    @Test
+    fun uploadPicture() = runBlocking {
+        risponde("""{"pictureId":"77","originalUrl":"/pictures/77.jpg?token=segreto"}""")
+        val foto = client.uploadPicture(byteArrayOf(1, 2, 3), "g1.jpg", "image/jpeg", clientSessionId = "g1")
+        assertEquals("77", foto.pictureId)
+        val req = server.takeRequest()
+        assertEquals("POST", req.method)
+        assertEquals("/api/v1/transaction/pictures/upload.json", req.path)
+        // Con la sessione, non con il token API
+        assertEquals("Bearer ebk-tk-s", req.getHeader("Authorization"))
+        assertTrue(req.getHeader("Content-Type")!!.startsWith("multipart/form-data"))
+        val body = req.body.readUtf8()
+        assertTrue(body.contains("name=\"picture\"; filename=\"g1.jpg\""), body)
+        assertTrue(body.contains("Content-Type: image/jpeg"), body)
+        // L'anti-duplicato del server per le foto: stesso clientSessionId, stessa foto
+        assertTrue(body.contains("name=\"clientSessionId\""), body)
+        assertTrue(body.contains("g1"), body)
+        assertFalse(foto.toString().contains("token"))
     }
 
     @Test

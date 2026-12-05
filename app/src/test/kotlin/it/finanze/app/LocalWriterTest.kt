@@ -2,7 +2,15 @@ package it.finanze.app
 
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
+import it.finanze.app.data.local.AccountEntity
+import it.finanze.app.data.local.DraftEntity
 import it.finanze.app.data.local.EditResult
+import it.finanze.app.data.local.LOCAL_ACCOUNT_PREFIX
+import it.finanze.app.data.local.LOCAL_TAG_PREFIX
+import it.finanze.app.data.local.PictureStatus
+import it.finanze.app.draft.LineRole
+import it.finanze.app.draft.PersonRef
+import it.finanze.app.draft.planReceipt
 import it.finanze.app.data.local.FinanzeDatabase
 import it.finanze.app.data.local.LocalChange
 import it.finanze.app.data.local.LocalWriter
@@ -50,6 +58,119 @@ class LocalWriterTest {
         type = 3, categoryId = "5", sourceAccountId = "2", destinationAccountId = "9",
         amountCents = 1250, tagIds = listOf("b", "a"), comment = "caffè", time = 1000, utcOffsetMinutes = 60,
     )
+
+    @Test
+    fun saveReceiptAtomico() = runBlocking {
+        var seq = 0
+        val w = LocalWriter(db = { db }, newId = { "id${++seq}" }, clock = { 777 })
+        db.seedReceipt()
+        val draft = receiptDraft()
+        db.draftDao().upsert(DraftEntity(draft.id, "{}", 1))
+        val plan = planReceipt(draft, "2")
+
+        val groupId = w.saveReceipt(plan, draft, time = 1000, utcOffsetMinutes = 60)!!
+
+        // Persona nuova: conto Credito locale, saldo 0, in coda
+        val persona = db.accountDao().observeAll().first().single { it.category == 6 }
+        assertTrue(persona.id.startsWith(LOCAL_ACCOUNT_PREFIX))
+        assertEquals("Nicola", persona.name)
+        assertTrue(persona.pending)
+        assertEquals(0L, persona.balanceCents)
+        assertEquals("EUR", persona.currency)
+        assertEquals(OutboxOp.CREATE_ACCOUNT, db.outboxDao().byEntity(persona.id)!!.op)
+
+        // Due transazioni del gruppo, in coda
+        val txs = db.transactionDao().inGroup(groupId)
+        assertEquals(2, txs.size)
+        val spesa = txs.single { it.type == 3 }
+        val trasf = txs.single { it.type == 4 }
+        assertEquals("5", spesa.categoryId)
+        assertEquals("2", spesa.sourceAccountId)
+        assertNull(spesa.destinationAccountId)
+        assertEquals(550L, spesa.sourceAmount)
+        assertEquals("31,9", spesa.tagIds)
+        assertEquals(plan.txs.first().comment, spesa.comment)
+        assertEquals(1000L, spesa.time)
+        assertEquals(60, spesa.utcOffset)
+        assertEquals(SyncStatus.PENDING, spesa.syncStatus)
+        assertEquals("40", trasf.categoryId)
+        assertEquals("2", trasf.sourceAccountId)
+        assertEquals(persona.id, trasf.destinationAccountId)
+        assertEquals(500L, trasf.sourceAmount)
+        assertEquals(500L, trasf.destinationAmount)
+        for (t in txs) assertEquals(OutboxOp.CREATE_TRANSACTION, db.outboxDao().byEntity(t.localId)!!.op)
+
+        // Il tag della persona nel gruppo "Con chi", creato perché mancava
+        val tagNicola = db.tagDao().byId(trasf.tagIds.split(",").single { it.startsWith(LOCAL_TAG_PREFIX) })!!
+        assertEquals("Nicola", tagNicola.name)
+        assertEquals("8", tagNicola.groupId)
+        assertEquals(listOf("9", tagNicola.id).sorted().joinToString(","), trasf.tagIds)
+        assertEquals(OutboxOp.CREATE_TAG, db.outboxDao().byEntity(tagNicola.id)!!.op)
+
+        // Righe dello scontrino, foto in attesa sulla spesa principale, bozza cancellata
+        val righe = db.receiptDao().lines(groupId)
+        assertEquals(listOf("Panino", "Acqua", "Spritz"), righe.map { it.text })
+        assertEquals(listOf(450L, 100L, 500L), righe.map { it.amountCents })
+        assertEquals(LineRole.OF_PERSON.name, righe[2].role)
+        assertTrue(righe[2].people.contains("Nicola"))
+        val foto = db.receiptDao().picture(groupId)!!
+        assertEquals("drafts/D1.jpg", foto.path)
+        assertEquals(spesa.localId, foto.targetLocalId)
+        assertNull(foto.pictureId)
+        assertEquals(PictureStatus.PENDING, foto.status)
+        assertEquals(OutboxOp.UPLOAD_PICTURE, db.outboxDao().byEntity(groupId)!!.op)
+        assertNull(db.draftDao().byId("D1"))
+    }
+
+    @Test
+    fun saveReceiptPersonaEsistente() = runBlocking {
+        db.seedReceipt()
+        db.accountDao().insertLocal(AccountEntity("70", "0", "Nicola", 6, "EUR", 0, false, false, false, 9))
+        db.tagDao().insertLocal(TagEntity("88", "nicola", "8", false, 1))
+        val draft = receiptDraft(photo = null, nicola = PersonRef("70", "Nicola"))
+
+        val groupId = LocalWriter(db = { db }, clock = { 777 }).saveReceipt(planReceipt(draft, "2"), draft, 1000, 60)!!
+
+        val trasf = db.transactionDao().inGroup(groupId).single { it.type == 4 }
+        assertEquals("70", trasf.destinationAccountId)
+        assertEquals("88,9", trasf.tagIds)
+        assertEquals(1, db.accountDao().observeAll().first().count { it.category == 6 })
+        assertNull(db.receiptDao().picture(groupId))
+        assertNull(db.outboxDao().byEntity(groupId))
+    }
+
+    @Test
+    fun scartaToglieLaPersonaNuovaSenzaUso() = runBlocking {
+        db.seedReceipt()
+        val draft = receiptDraft(photo = null)
+        val w = LocalWriter(db = { db }, clock = { 777 })
+        val groupId = w.saveReceipt(planReceipt(draft, "2"), draft, 1000, 60)!!
+        val trasf = db.transactionDao().inGroup(groupId).single { it.type == 4 }
+        val persona = trasf.destinationAccountId!!
+
+        assertTrue(w.discard(trasf.localId))
+
+        // Il conto si crea solo se lo scontrino lo usa ancora
+        assertNull(db.accountDao().byId(persona))
+        assertNull(db.outboxDao().byEntity(persona))
+    }
+
+    @Test
+    fun saveReceiptNonScriveNullaSeFallisce() = runBlocking {
+        db.seedReceipt(transferCategory = false)
+        val draft = receiptDraft()
+        db.draftDao().upsert(DraftEntity(draft.id, "{}", 1))
+
+        val w = LocalWriter(db = { db }, clock = { 777 })
+        val esito = runCatching { w.saveReceipt(planReceipt(draft, "2"), draft, 1000, 60) }
+
+        // Senza categoria di trasferimento lo scontrino non si salva, nemmeno a metà
+        assertTrue(esito.isFailure)
+        assertEquals(0, db.transactionDao().count())
+        assertTrue(db.accountDao().observeAll().first().none { it.pending })
+        assertEquals(0, db.outboxDao().countActive())
+        assertNotNull(db.draftDao().byId("D1"))
+    }
 
     @Test
     fun salvaComePending() = runBlocking {

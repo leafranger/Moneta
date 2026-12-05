@@ -6,6 +6,7 @@ import it.finanze.app.data.local.SyncStatus
 import it.finanze.app.data.local.TagEntity
 import it.finanze.app.data.local.TagGroupEntity
 import it.finanze.app.data.local.TemplateEntity
+import it.finanze.app.data.local.LOCAL_ACCOUNT_PREFIX
 import it.finanze.app.data.local.LOCAL_TAG_PREFIX
 import it.finanze.app.data.local.TransactionEntity
 import it.finanze.ezb.dto.AccountDto
@@ -100,6 +101,7 @@ fun TransactionDto.toEntity(localId: String, now: Long) = TransactionEntity(
 fun TransactionEntity.toCreateDto(clientSessionId: String): TransactionCreateDto {
     val tag = tagIds.split(",").filter { it.isNotEmpty() }
     check(tag.none { it.startsWith(LOCAL_TAG_PREFIX) }) { "Tag ancora locale nella spesa $localId" }
+    checkNoLocalAccount()
     return TransactionCreateDto(
         type = TxType.entries.first { it.code == type },
         categoryId = categoryId,
@@ -120,6 +122,7 @@ fun TransactionEntity.toCreateDto(clientSessionId: String): TransactionCreateDto
 fun TransactionEntity.toModifyDto(): TransactionModifyDto {
     val tag = tagIds.split(",").filter { it.isNotEmpty() }
     check(tag.none { it.startsWith(LOCAL_TAG_PREFIX) }) { "Tag ancora locale nella spesa $localId" }
+    checkNoLocalAccount()
     return TransactionModifyDto(
         id = checkNotNull(remoteId) { "Spesa $localId senza id sul server" },
         type = TxType.entries.first { it.code == type },
@@ -137,6 +140,11 @@ fun TransactionEntity.toModifyDto(): TransactionModifyDto {
         geoLocation = geoLocation(),
     )
 }
+
+private fun TransactionEntity.checkNoLocalAccount() =
+    check(listOfNotNull(sourceAccountId, destinationAccountId).none { it.startsWith(LOCAL_ACCOUNT_PREFIX) }) {
+        "Conto ancora locale nella transazione $localId"
+    }
 
 /** Copia della versione del server da conservare in `serverSnapshot` durante un conflitto. */
 fun TransactionDto.toSnapshot(): String = Json.encodeToString(TransactionDto.serializer(), this)

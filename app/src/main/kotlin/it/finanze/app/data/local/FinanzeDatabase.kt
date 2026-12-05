@@ -13,9 +13,9 @@ import net.zetetic.database.sqlcipher.SupportOpenHelperFactory
     entities = [
         AccountEntity::class, CategoryEntity::class, TagEntity::class, TagGroupEntity::class,
         TemplateEntity::class, TransactionEntity::class, MetadataEntity::class, OutboxEntity::class,
-        CachedImageEntity::class,
+        CachedImageEntity::class, DraftEntity::class, ReceiptLineEntity::class, PendingPictureEntity::class,
     ],
-    version = 5,
+    version = 6,
     exportSchema = true,
 )
 abstract class FinanzeDatabase : RoomDatabase() {
@@ -27,6 +27,8 @@ abstract class FinanzeDatabase : RoomDatabase() {
     abstract fun metadataDao(): MetadataDao
     abstract fun outboxDao(): OutboxDao
     abstract fun cachedImageDao(): CachedImageDao
+    abstract fun draftDao(): DraftDao
+    abstract fun receiptDao(): ReceiptDao
 
     companion object {
         const val FILE_NAME = "finanze.db"
@@ -92,19 +94,45 @@ abstract class FinanzeDatabase : RoomDatabase() {
         }
 
         /**
+         * Versione 6 (fase 3b.1): persone create sul telefono (`accounts.pending`), scontrini (`transactions.groupId`
+         * e `receipt_lines`), bozze in sospeso e foto degli scontrini da caricare.
+         */
+        val MIGRATION_5_6 = object : Migration(5, 6) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE accounts ADD COLUMN pending INTEGER NOT NULL DEFAULT 0")
+                db.execSQL("ALTER TABLE transactions ADD COLUMN groupId TEXT")
+                db.execSQL(
+                    "CREATE TABLE IF NOT EXISTS drafts (id TEXT NOT NULL, json TEXT NOT NULL, updatedAt INTEGER NOT NULL, " +
+                        "PRIMARY KEY(id))",
+                )
+                db.execSQL(
+                    "CREATE TABLE IF NOT EXISTS receipt_lines (groupId TEXT NOT NULL, idx INTEGER NOT NULL, text TEXT NOT NULL, " +
+                        "amountCents INTEGER, role TEXT NOT NULL, people TEXT NOT NULL, PRIMARY KEY(groupId, idx))",
+                )
+                db.execSQL(
+                    "CREATE TABLE IF NOT EXISTS pending_pictures (groupId TEXT NOT NULL, path TEXT NOT NULL, " +
+                        "targetLocalId TEXT NOT NULL, pictureId TEXT, status TEXT NOT NULL, attempts INTEGER NOT NULL, " +
+                        "PRIMARY KEY(groupId))",
+                )
+            }
+        }
+
+        private val MIGRATIONS = arrayOf(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6)
+
+        /**
          * Con [passphrase] apre il database cifrato con SQLCipher sul file [FILE_NAME].
          * Con null crea un database in memoria, senza cifratura: solo per i test.
          */
         fun create(context: Context, passphrase: ByteArray?): FinanzeDatabase {
             if (passphrase == null) {
                 return Room.inMemoryDatabaseBuilder(context, FinanzeDatabase::class.java)
-                    .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5)
+                    .addMigrations(*MIGRATIONS)
                     .build()
             }
             System.loadLibrary("sqlcipher")
             return Room.databaseBuilder(context, FinanzeDatabase::class.java, FILE_NAME)
                 .openHelperFactory(SupportOpenHelperFactory(passphrase))
-                .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5)
+                .addMigrations(*MIGRATIONS)
                 .build()
         }
     }

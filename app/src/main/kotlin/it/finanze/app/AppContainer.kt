@@ -21,6 +21,7 @@ import it.finanze.app.session.EzbSessionApi
 import it.finanze.app.session.LoginSkip
 import it.finanze.app.session.SessionManager
 import it.finanze.app.session.SessionStatus
+import it.finanze.app.sync.PictureUploads
 import it.finanze.app.sync.PullSync
 import it.finanze.app.sync.PushSync
 import it.finanze.app.sync.SyncJobs
@@ -89,6 +90,16 @@ class AppContainer(private val context: Context, scope: CoroutineScope) {
         clock = { System.currentTimeMillis() / 1000 },
         retentionDays = { prefs.photoRetentionDays },
     )
+
+    /** Foto degli scontrini dall'archivio delle immagini, caricate con la sessione (spec 3b.1 §7.3). */
+    private val receiptPictures = object : PictureUploads {
+        override fun read(path: String) = images.read(path)
+        override fun delete(path: String) = images.delete(path)
+        override fun sessionToken() = sessions.token()
+        override fun sessionRejected(token: String) {
+            sessions.markExpired(token)
+        }
+    }
 
     /**
      * Lucchetto e stato di tutti i runner, per tutta la vita del processo: un runner nuovo (dopo un
@@ -174,7 +185,7 @@ class AppContainer(private val context: Context, scope: CoroutineScope) {
         val t = token ?: return null
         val remote = EzbRemoteSource(EzbClient(EzbConfigs.lan(t)))
         val clock = { System.currentTimeMillis() / 1000 }
-        val push = PushSync(database, remote, remote, clock, holdSeconds = { prefs.undoSeconds.toLong() })
+        val push = PushSync(database, remote, remote, clock, holdSeconds = { prefs.undoSeconds.toLong() }, pictures = receiptPictures)
         return SyncRunner(push, PullSync(database, remote, clock), database, clock, syncGate, syncStateFlow).also { runner = it }
     }
 

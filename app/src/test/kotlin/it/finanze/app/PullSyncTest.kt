@@ -86,6 +86,8 @@ class PullSyncTest {
         val gets = mutableListOf<String>()
         override suspend fun version(): String = failOnVersion?.let { throw it } ?: version
         override suspend fun accounts() = accounts
+        override suspend fun uploadPicture(bytes: ByteArray, name: String, mime: String, sessionToken: String, clientSessionId: String) =
+            throw UnsupportedOperationException()
         override suspend fun categories() = listOf(CategoryDto(id = "1", name = "Bar", type = 2))
         override suspend fun tags() = listOf(TagDto(id = "31", name = "Coop", groupId = "5"))
         override suspend fun tagGroups() = listOf(TagGroupDto(id = "5", name = "Luogo"))

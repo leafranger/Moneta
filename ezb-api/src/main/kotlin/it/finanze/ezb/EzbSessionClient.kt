@@ -2,6 +2,7 @@ package it.finanze.ezb
 
 import it.finanze.ezb.dto.CustomIconListDto
 import it.finanze.ezb.dto.EzbJson
+import it.finanze.ezb.dto.PictureDto
 import it.finanze.ezb.dto.TokenRefreshDto
 import it.finanze.ezb.dto.TransactionDto
 import kotlinx.coroutines.Dispatchers
@@ -39,6 +40,29 @@ class EzbSessionClient(private val config: EzbConfig) {
 
     suspend fun customIcons(): CustomIconListDto =
         http.get("custom_icons/list.json", emptyMap(), CustomIconListDto.serializer())
+
+    /**
+     * Carica la foto di uno scontrino con la sessione; il `pictureId` restituito va in `pictureIds` di add/modify.
+     *
+     * Verificato sul sorgente v2.2.0 (`pkg/api/transaction_pictures.go`, `cmd/webserver.go`):
+     * - `POST /api/v1/transaction/pictures/upload.json`, registrata solo con `enable_transaction_picture = true`
+     *   (predefinito false); altrimenti il server risponde 404 `ErrApiNotFound`.
+     * - Token nell'intestazione `Authorization`: il gruppo `/api/v1` accetta il token di sessione e il token API
+     *   (`bindApi` senza restrizioni). Si usa la sessione per scelta dell'utente (spec 3b.1 §7.3); con la sessione la
+     *   risposta ha anche `?token=` in `originalUrl`, che non va loggato né salvato.
+     * - Campo multipart `picture` (si usa il primo file); campo facoltativo `clientSessionId`: con l'anti-duplicato
+     *   attivo un nuovo invio con lo stesso valore restituisce la foto già caricata.
+     * - Dimensione: vuota rifiutata (`ErrTransactionPictureIsEmpty`), massimo `max_transaction_picture_size`,
+     *   predefinito 10 MB (`ErrExceedMaxTransactionPictureFileSize`).
+     * - Formato dall'estensione del nome del file: jpg, jpeg, png, gif, webp (`ErrImageTypeNotSupported`).
+     * - La foto resta "nuova" (non collegata) finché add.json o modify.json non la elencano in `pictureIds`;
+     *   modify.json aggiunge le foto nuove e stacca quelle non elencate.
+     */
+    suspend fun uploadPicture(bytes: ByteArray, fileName: String, mime: String, clientSessionId: String? = null): PictureDto =
+        http.postMultipart(
+            "transaction/pictures/upload.json", "picture", bytes, fileName, mime, PictureDto.serializer(),
+            fields = clientSessionId?.let { mapOf("clientSessionId" to it) }.orEmpty(),
+        )
 
     /** Una transazione, con le sue foto (`with_pictures=true`). */
     suspend fun transaction(id: String): TransactionDto =

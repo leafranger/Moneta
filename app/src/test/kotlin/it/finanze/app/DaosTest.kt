@@ -105,6 +105,30 @@ class DaosTest {
     }
 
     @Test
+    fun replaceAllTieneLePersoneNuove() = runBlocking {
+        val persona = conto("local-acc:1").copy(name = "Nicola", category = 6, pending = true)
+        db.accountDao().replaceAll(listOf(conto("1")))
+        db.accountDao().insertLocal(persona)
+        db.accountDao().replaceAll(listOf(conto("4")))
+        assertEquals(listOf("4", "local-acc:1"), db.accountDao().observeAll().first().map { it.id }.sorted())
+        assertEquals(persona, db.accountDao().byId("local-acc:1"))
+    }
+
+    @Test
+    fun upsertTieneLoScontrino() = runBlocking {
+        val dao = db.transactionDao()
+        dao.insertLocal(tx("L1", "9", comment = "vecchio").copy(groupId = "G1"))
+        dao.insertLocal(tx("L2", null, status = SyncStatus.PENDING).copy(groupId = "G1"))
+        db.outboxDao().insert(
+            OutboxEntity(op = OutboxOp.CREATE_TRANSACTION, entityId = "L2", status = OutboxStatus.PENDING, attempts = 1, createdAt = 0, updatedAt = 0),
+        )
+        dao.upsertFromServer(listOf(tx("N1", "9", comment = "server"), tx("N2", "10")), dao.unsentWithoutRemote())
+        assertEquals(listOf("L1", "L2"), dao.inGroup("G1").map { it.localId })
+        assertEquals("server", dao.byLocalId("L1")!!.comment)
+        assertEquals("10", dao.byLocalId("L2")!!.remoteId)
+    }
+
+    @Test
     fun upsertNonToccaPending() = runBlocking {
         val dao = db.transactionDao()
         dao.insertLocal(tx("L1", "9", status = SyncStatus.PENDING, comment = "locale"))

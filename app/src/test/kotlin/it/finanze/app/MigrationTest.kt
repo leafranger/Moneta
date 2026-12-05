@@ -150,6 +150,59 @@ class MigrationTest {
         db.close()
     }
 
+    @Test
+    fun da5a6PersoneGruppiEFoto() {
+        helper.createDatabase(DB, 5).apply {
+            execSQL("INSERT INTO accounts VALUES ('2', '0', 'Contanti', 1, 'EUR', 5000, 1, 0, 0, 1)")
+            execSQL(
+                "INSERT INTO transactions VALUES ('L1', NULL, 3, '11', 1796047500, 60, '21', NULL, 120, NULL, 0, '1,2', 'caffè', 'pending', NULL, 99, '[]', NULL, NULL, 1, NULL, NULL, 0)",
+            )
+            execSQL(
+                "INSERT INTO outbox (op, entityId, status, attempts, transientFailures, createdAt, updatedAt) " +
+                    "VALUES ('create_transaction', 'L1', 'pending', 0, 0, 99, 99)",
+            )
+            close()
+        }
+
+        val db = helper.runMigrationsAndValidate(
+            DB, 6, true, FinanzeDatabase.MIGRATION_1_2, FinanzeDatabase.MIGRATION_2_3, FinanzeDatabase.MIGRATION_3_4,
+            FinanzeDatabase.MIGRATION_4_5, FinanzeDatabase.MIGRATION_5_6,
+        )
+
+        db.query("SELECT name, balanceCents, pending FROM accounts WHERE id = '2'").use { c ->
+            assertTrue(c.moveToFirst())
+            assertEquals("Contanti", c.getString(0))
+            assertEquals(5000L, c.getLong(1))
+            assertEquals(0, c.getInt(2))
+        }
+        db.query("SELECT sourceAmount, syncStatus, groupId FROM transactions WHERE localId = 'L1'").use { c ->
+            assertTrue(c.moveToFirst())
+            assertEquals(120L, c.getLong(0))
+            assertEquals("pending", c.getString(1))
+            assertTrue(c.isNull(2))
+        }
+        db.query("SELECT op, status FROM outbox").use { c ->
+            assertTrue(c.moveToFirst())
+            assertEquals("create_transaction", c.getString(0))
+            assertEquals("pending", c.getString(1))
+        }
+        db.execSQL("INSERT INTO drafts VALUES ('D1', '{}', 5)")
+        db.execSQL("INSERT INTO receipt_lines VALUES ('G1', 0, 'Panino', 450, 'MINE', '[]')")
+        db.execSQL("INSERT INTO receipt_lines VALUES ('G1', 1, 'Coperto', NULL, 'MINE', '[]')")
+        db.execSQL("INSERT INTO pending_pictures VALUES ('G1', 'drafts/D1.jpg', 'L1', NULL, 'pending', 0)")
+        db.query("SELECT COUNT(*) FROM receipt_lines WHERE groupId = 'G1'").use { c ->
+            assertTrue(c.moveToFirst())
+            assertEquals(2, c.getInt(0))
+        }
+        db.query("SELECT path, pictureId, status FROM pending_pictures").use { c ->
+            assertTrue(c.moveToFirst())
+            assertEquals("drafts/D1.jpg", c.getString(0))
+            assertTrue(c.isNull(1))
+            assertEquals("pending", c.getString(2))
+        }
+        db.close()
+    }
+
     private companion object {
         const val DB = "migrazione-test.db"
     }

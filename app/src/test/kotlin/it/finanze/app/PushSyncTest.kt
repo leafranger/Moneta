@@ -6,6 +6,11 @@ import androidx.test.ext.junit.runners.AndroidJUnit4
 import it.finanze.app.FakeServer.Behaviour
 import it.finanze.app.data.local.FinanzeDatabase
 import it.finanze.app.data.local.EditResult
+import it.finanze.app.data.local.LOCAL_ACCOUNT_PREFIX
+import it.finanze.app.data.local.PictureStatus
+import it.finanze.app.data.remote.picturesList
+import it.finanze.app.draft.planReceipt
+import it.finanze.app.sync.PictureUploads
 import it.finanze.app.data.local.LocalWriter
 import it.finanze.app.data.local.MetaKeys
 import it.finanze.app.data.local.NewPlace
@@ -64,11 +69,172 @@ class PushSyncTest {
 
     private fun writer() = LocalWriter(db = { db }, clock = { now })
 
-    private fun sync() = PushSync(
+    private fun sync(pictures: PictureUploads? = null) = PushSync(
         db, server, server,
         clock = { server.now = now; now },
         holdSeconds = { hold },
+        pictures = pictures,
     )
+
+    /** Archivio immagini e sessione finti. */
+    private class FakePictures(var token: String?) : PictureUploads {
+        val files = mutableMapOf("drafts/D1.jpg" to byteArrayOf(1, 2, 3))
+        val rejected = mutableListOf<String>()
+        override fun read(path: String) = files[path]
+        override fun delete(path: String) {
+            files.remove(path)
+        }
+        override fun sessionToken() = token
+        override fun sessionRejected(token: String) {
+            rejected += token
+        }
+    }
+
+    private suspend fun scontrino(photo: String? = "drafts/D1.jpg"): String {
+        db.seedReceipt()
+        val draft = receiptDraft(photo)
+        return writer().saveReceipt(planReceipt(draft, "2"), draft, time = 1_796_040_000, utcOffsetMinutes = 60)!!
+    }
+
+    @Test
+    fun personaPrimaDelleTransazioni() = runBlocking {
+        val groupId = scontrino(photo = null)
+        val inviate = mutableListOf<Pair<TransactionCreateDto, Int>>()
+        server.onAdd = { req -> inviate += req to server.accounts.size; Behaviour.Ok }
+
+        assertEquals(SyncState.Done(now), sync().push())
+
+        val nicola = server.accounts.single()
+        assertEquals("Nicola", nicola.name)
+        assertEquals(6, nicola.category)
+        val richiesta = server.accountRequests.single()
+        assertEquals("0", richiesta.balance)
+        assertTrue(richiesta.clientSessionId.startsWith(LOCAL_ACCOUNT_PREFIX))
+        // Il trasferimento parte dopo il conto, con l'id del server
+        val trasf = inviate.single { it.first.type == TxType.TRANSFER }
+        assertEquals(1, trasf.second)
+        assertEquals(nicola.id, trasf.first.destinationAccountId)
+        assertEquals(2, server.transactions.size)
+        // Sul telefono l'id locale sparisce ovunque
+        assertEquals(false, db.accountDao().byId(nicola.id)!!.pending)
+        assertTrue(db.accountDao().observeAll().first().none { it.id.startsWith(LOCAL_ACCOUNT_PREFIX) })
+        val txs = db.transactionDao().inGroup(groupId)
+        assertTrue(txs.all { it.syncStatus == SyncStatus.SYNCED })
+        assertEquals(nicola.id, txs.single { it.type == 4 }.destinationAccountId)
+        assertEquals(0, db.outboxDao().countActive())
+    }
+
+    @Test
+    fun personaNonDuplicataAlRitento() = runBlocking {
+        var tentativi = 0
+        server.onAddAccount = { if (tentativi++ == 0) Behaviour.SaveThenTimeout else Behaviour.Ok }
+        val groupId = scontrino(photo = null)
+
+        assertEquals(SyncState.Offline, sync().push())
+        // Esito sconosciuto: le transazioni aspettano la persona
+        assertEquals(0, server.transactions.size)
+        assertTrue(db.transactionDao().inGroup(groupId).all { it.syncStatus == SyncStatus.PENDING })
+
+        now += 30
+        assertEquals(SyncState.Done(now), sync().push())
+
+        assertEquals(1, server.accounts.size)
+        assertEquals(2, server.accountRequests.size)
+        assertEquals(1, server.accountRequests.map { it.clientSessionId }.distinct().size)
+        assertEquals(2, server.transactions.size)
+        assertEquals(server.accounts.single().id, server.transactions.single { it.type == TxType.TRANSFER }.destinationAccountId)
+        assertTrue(db.transactionDao().inGroup(groupId).all { it.syncStatus == SyncStatus.SYNCED })
+    }
+
+    @Test
+    fun personaRifiutataFermaLeSueTransazioni() = runBlocking {
+        server.onAddAccount = { Behaviour.Throw(EzbException.Api(201001, "nome non valido", 400)) }
+        val groupId = scontrino(photo = null)
+
+        assertEquals(SyncState.Done(now), sync().push())
+
+        val txs = db.transactionDao().inGroup(groupId)
+        // La spesa senza persone parte; il trasferimento verso la persona rifiutata si ferma con il motivo
+        assertEquals(SyncStatus.SYNCED, txs.single { it.type == 3 }.syncStatus)
+        val trasf = txs.single { it.type == 4 }
+        assertEquals(SyncStatus.FAILED, trasf.syncStatus)
+        assertTrue(coda(trasf.localId).lastError!!.contains("Persona «Nicola» non accettata"))
+        assertEquals(1, server.transactions.size)
+    }
+
+    @Test
+    fun fotoNonBloccaLeTransazioni() = runBlocking {
+        val foto = FakePictures(token = null)
+        val groupId = scontrino()
+
+        // Senza sessione: le transazioni partono, la foto aspetta
+        assertEquals(SyncState.Done(now), sync(foto).push())
+        assertTrue(db.transactionDao().inGroup(groupId).all { it.syncStatus == SyncStatus.SYNCED })
+        assertEquals(PictureStatus.PENDING, db.receiptDao().picture(groupId)!!.status)
+        assertEquals(OutboxStatus.PENDING, db.outboxDao().byEntity(groupId)!!.status)
+        assertTrue(server.uploads.isEmpty())
+
+        // Sessione rifiutata: nessun errore dell'invio, la foto resta in attesa
+        foto.token = "sess"
+        server.onUpload = { Behaviour.Throw(EzbException.Unauthorized(202001, "scaduta")) }
+        assertEquals(SyncState.Done(now), sync(foto).push())
+        assertEquals(listOf("sess"), foto.rejected)
+        val pic = db.receiptDao().picture(groupId)!!
+        assertEquals(PictureStatus.PENDING, pic.status)
+        assertNull(pic.pictureId)
+        assertEquals(OutboxStatus.PENDING, db.outboxDao().byEntity(groupId)!!.status)
+        assertTrue(db.transactionDao().inGroup(groupId).all { it.syncStatus == SyncStatus.SYNCED })
+        assertEquals(0, server.modifyCalls)
+        assertNull(db.metadataDao().get(MetaKeys.LAST_PUSH_ERROR))
+        assertTrue(foto.files.containsKey("drafts/D1.jpg"))
+    }
+
+    @Test
+    fun fotoCollegataDopo() = runBlocking {
+        val foto = FakePictures(token = "sess")
+        val groupId = scontrino()
+
+        assertEquals(SyncState.Done(now), sync(foto).push())
+
+        val spesa = db.transactionDao().inGroup(groupId).single { it.type == 3 }
+        val upload = server.uploads.single()
+        assertEquals("sess", upload.token)
+        assertEquals(groupId, upload.clientSessionId)
+        assertEquals("image/jpeg", upload.mime)
+        assertTrue(upload.bytes.contentEquals(byteArrayOf(1, 2, 3)))
+        val pic = db.receiptDao().picture(groupId)!!
+        assertEquals(PictureStatus.LINKED, pic.status)
+        assertEquals(upload.pictureId, pic.pictureId)
+        // Collegata alla spesa principale con una modifica
+        val modifica = server.modifyRequests.single()
+        assertEquals(spesa.remoteId, modifica.id)
+        assertEquals(listOf(upload.pictureId), modifica.pictureIds)
+        val sulServer = server.transactions.single { it.id == spesa.remoteId }
+        assertEquals(listOf(upload.pictureId), sulServer.pictures.map { it.pictureId })
+        // Sul telefono la riga ha la foto e resta allineata al server: niente conflitti al prossimo download
+        assertEquals(listOf(upload.pictureId), spesa.picturesList().map { it.pictureId })
+        assertEquals(SyncStatus.SYNCED, spesa.syncStatus)
+        assertEquals(sulServer.baseHash(), spesa.baseHash)
+        assertNull(db.outboxDao().byEntity(groupId))
+        assertEquals(0, db.outboxDao().countActive())
+        assertTrue(foto.files.isEmpty())
+    }
+
+    @Test
+    fun fotoAspettaLaTransazione() = runBlocking {
+        val foto = FakePictures(token = "sess")
+        hold = 60
+        val groupId = scontrino()
+
+        // "Annulla" ancora aperto: la spesa non parte, la foto nemmeno
+        assertEquals(SyncState.Done(now), sync(foto).push())
+        assertTrue(server.uploads.isEmpty())
+        assertEquals(PictureStatus.PENDING, db.receiptDao().picture(groupId)!!.status)
+
+        now += 120
+        assertEquals(SyncState.Done(now), sync(foto).push())
+        assertEquals(PictureStatus.LINKED, db.receiptDao().picture(groupId)!!.status)
+    }
 
     private val spesa = NewTransaction(
         type = 3, categoryId = "5", sourceAccountId = "2", destinationAccountId = null,

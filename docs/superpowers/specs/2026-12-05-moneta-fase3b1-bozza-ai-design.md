@@ -46,7 +46,13 @@ L'utente preferisce che l'AI lavori **sul telefono** (local-first). Il cloud (Ge
 - Server: ezBookkeeping 2.2.0, solo dalla rete di casa. Fuori casa la conferma mette le transazioni in coda, come oggi.
 - Tipi di conto ezBookkeeping (`AccountDto.category`): 1 contanti, 2 conto corrente, 3 carta di credito, 4 virtuale, 5 debito, 6 credito, … L'utente oggi **non ha conti per persone**.
 - Sincronizzazione: coda locale (`OutboxEntity`, `PushSync`) con anti-duplicato `clientSessionId`. Negozi nuovi già creati come tag del gruppo "Luogo".
-- Foto: si caricano con `transaction/pictures/upload.json`, che **non è documentato** e va verificato contro la 2.2.0. Probabilmente richiede la sessione della 3a, che per ora l'app usa solo per scaricare. Il collegamento alla transazione avviene con `pictureIds`.
+- Foto: si caricano con `transaction/pictures/upload.json`, non documentato. Verificato sul sorgente 2.2.0 (`pkg/api/transaction_pictures.go`, `cmd/webserver.go`):
+  - la rotta esiste solo con `enable_transaction_picture = true` nella configurazione del server (spenta di base); senza, il server risponde 404;
+  - il token va nell'intestazione: il server accetta sia la sessione sia il token API. L'app usa la sessione della 3a, per scelta dell'utente;
+  - campo multipart `picture`, più un `clientSessionId` facoltativo che evita una seconda copia se l'invio si ripete;
+  - al massimo 10 MB (`max_transaction_picture_size`), un file vuoto è rifiutato;
+  - formati riconosciuti dall'estensione del nome: jpg, jpeg, png, gif, webp;
+  - la foto si collega con `pictureIds` in `add.json` o `modify.json`; `modify.json` aggiunge le foto nuove e stacca quelle non elencate.
 - Descrizione della transazione: al massimo 255 caratteri.
 - Nel design generale §9 i modelli e il runtime sono "Gemma 1–2B via LiteRT-LM o MediaPipe". MediaPipe LLM Inference è ora in sola manutenzione: si usa **LiteRT-LM** (API Kotlin stabile). L'utente può creare l'account Hugging Face che serve per i modelli Gemma.
 - Velocità attesa, da misurare: un modello piccolo da circa 2 miliardi di parametri genera una decina di token al secondo su telefoni più recenti dell'888. Uno scontrino richiederà decine di secondi, e l'utente accetta di aspettare se l'attesa è interessante.

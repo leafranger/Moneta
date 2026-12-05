@@ -1,9 +1,13 @@
 package it.finanze.app.data.remote
 
 import it.finanze.ezb.EzbClient
+import it.finanze.ezb.EzbConfigs
 import it.finanze.ezb.EzbException
+import it.finanze.ezb.EzbSessionClient
+import it.finanze.ezb.dto.AccountCreateDto
 import it.finanze.ezb.dto.AccountDto
 import it.finanze.ezb.dto.CategoryDto
+import it.finanze.ezb.dto.PictureDto
 import it.finanze.ezb.dto.TagDto
 import it.finanze.ezb.dto.TagGroupDto
 import it.finanze.ezb.dto.TemplateDto
@@ -28,6 +32,12 @@ interface RemoteSource {
 
     /** Profilo dell'utente del token; null se la sorgente non lo dà. */
     suspend fun profile(): UserInfoDto? = null
+
+    /**
+     * Carica la foto di uno scontrino con la sessione della 3a ([sessionToken]), non con il token API.
+     * [clientSessionId] evita una seconda copia se l'invio si ripete. Fatti sull'endpoint: [EzbSessionClient.uploadPicture].
+     */
+    suspend fun uploadPicture(bytes: ByteArray, name: String, mime: String, sessionToken: String, clientSessionId: String): PictureDto
 }
 
 /** Quello che l'invio scrive sul server. Nei test si sostituisce con un server finto. */
@@ -36,6 +46,9 @@ interface RemoteWriter {
     suspend fun addTag(name: String, groupId: String): TagDto
     suspend fun modifyTransaction(req: TransactionModifyDto): TransactionDto
     suspend fun deleteTransaction(id: String)
+
+    /** Crea un conto; un nuovo invio con lo stesso `clientSessionId` restituisce quello già creato. */
+    suspend fun addAccount(req: AccountCreateDto): AccountDto
 }
 
 class EzbRemoteSource(private val client: EzbClient) : RemoteSource, RemoteWriter {
@@ -56,4 +69,7 @@ class EzbRemoteSource(private val client: EzbClient) : RemoteSource, RemoteWrite
     override suspend fun addTag(name: String, groupId: String) = client.addTag(name, groupId)
     override suspend fun modifyTransaction(req: TransactionModifyDto) = client.modifyTransaction(req)
     override suspend fun deleteTransaction(id: String) = client.deleteTransaction(id)
+    override suspend fun addAccount(req: AccountCreateDto) = client.addAccount(req)
+    override suspend fun uploadPicture(bytes: ByteArray, name: String, mime: String, sessionToken: String, clientSessionId: String) =
+        EzbSessionClient(EzbConfigs.lan(sessionToken)).uploadPicture(bytes, name, mime, clientSessionId)
 }

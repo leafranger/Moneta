@@ -111,8 +111,8 @@ class EzbClient(config: EzbConfig, logger: ((String) -> Unit)? = null) {
         http.postJson("accounts/add.json", encode(AccountCreateDto.serializer(), req), AccountDto.serializer())
 
     /**
-     * Carica la foto di uno scontrino (endpoint non documentato, v2.2.0: campo multipart `picture`).
-     * Il `pictureId` restituito va passato in `pictureIds` di add/modify.
+     * Carica la foto di uno scontrino con il token API (campo multipart `picture`). L'app carica con la sessione:
+     * vedi [EzbSessionClient.uploadPicture], con i fatti verificati sulla v2.2.0.
      */
     suspend fun uploadPicture(bytes: ByteArray, fileName: String, mime: String): PictureDto =
         http.postMultipart("transaction/pictures/upload.json", "picture", bytes, fileName, mime, PictureDto.serializer())

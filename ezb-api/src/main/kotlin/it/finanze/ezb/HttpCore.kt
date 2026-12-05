@@ -83,9 +83,11 @@ internal class HttpCore(
         fileName: String,
         mime: String,
         resultSer: KSerializer<T>,
+        fields: Map<String, String> = emptyMap(),
     ): T {
         val body = MultipartBody.Builder().setType(MultipartBody.FORM)
             .addFormDataPart(field, fileName, file.toRequestBody(mime.toMediaType()))
+            .apply { fields.forEach { (k, v) -> addFormDataPart(k, v) } }
             .build()
         return execute(uploads, Request.Builder().url(apiUrl(path)).post(body).build(), resultSer)
     }
