@@ -3,6 +3,7 @@ package it.finanze.app.draft.engine
 import android.util.Log
 import com.google.ai.edge.litertlm.Backend
 import com.google.ai.edge.litertlm.Content
+import com.google.ai.edge.litertlm.Conversation
 import com.google.ai.edge.litertlm.ConversationConfig
 import com.google.ai.edge.litertlm.Engine
 import com.google.ai.edge.litertlm.EngineConfig
@@ -10,19 +11,19 @@ import com.google.ai.edge.litertlm.Message
 import com.google.ai.edge.litertlm.MessageCallback
 import com.google.ai.edge.litertlm.SamplerConfig
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.channels.Channel
-import kotlinx.coroutines.channels.awaitClose
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.FlowCollector
-import kotlinx.coroutines.flow.buffer
-import kotlinx.coroutines.flow.callbackFlow
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
-import java.util.concurrent.atomic.AtomicBoolean
 
 /** Un modello di testo: dal prompt, la risposta a pezzi man mano che la genera. */
 interface LlmRuntime {
@@ -64,6 +65,7 @@ class LiteRtRuntime(
     private val modelPath: String,
     private val cacheDir: String? = null,
     private val preferred: LlmBackend = LlmBackend.GPU,
+    private val generationTimeoutMs: Long = 120_000,
 ) : LlmRuntime, AutoCloseable {
     private var engine: Engine? = null
 
@@ -109,6 +111,12 @@ class LiteRtRuntime(
     var lastTokenCount: Int? = null
         private set
 
+    /** Una conversazione alla volta: la nuova si apre solo dopo la chiusura della precedente. */
+    private val gate = Semaphore(1)
+
+    /** Interruzione e chiusura delle conversazioni, fuori da chi legge la risposta. */
+    private val cleanup = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+
     override suspend fun generate(prompt: String): Flow<String> {
         val engine = engine()
         lastTokenCount = null
@@ -117,47 +125,32 @@ class LiteRtRuntime(
             samplerConfig = SamplerConfig(topK = 1, topP = 1.0, temperature = 1.0),
             maxOutputToken = MAX_OUTPUT_TOKENS,
         )
-        // Callback nostra invece del Flow della libreria: quello usa trySend su un canale limitato e perde i pezzi
-        // se chi legge resta indietro; qui il canale è senza limite e si sa se la risposta è finita o interrotta.
-        return callbackFlow {
-            val conversation = engine.createConversation(config)
-            val finished = AtomicBoolean(false)
-            // Se l'invio fallisce subito, awaitClose non è ancora registrato: la conversazione si chiude qui
-            try {
-                conversation.sendMessageAsync(prompt, object : MessageCallback {
-                    override fun onMessage(message: Message) {
-                        val text = message.contents.contents.filterIsInstance<Content.Text>().joinToString("") { it.text }
-                        if (text.isNotEmpty()) trySend(text)
-                    }
-
-                    override fun onDone() {
-                        finished.set(true)
-                        lastTokenCount = runCatching { conversation.getTokenCount() }.getOrNull()
-                        Log.i(TAG, "Risposta finita, ${lastTokenCount ?: "?"} token nella conversazione")
-                        close()
-                    }
-
-                    override fun onError(throwable: Throwable) {
-                        finished.set(true)
-                        Log.w(TAG, "Risposta interrotta", throwable)
-                        close(throwable)
-                    }
-                })
-            } catch (t: Throwable) {
-                runCatching { conversation.close() }
-                throw t
-            }
-            awaitClose {
-                if (!finished.get()) runCatching { conversation.cancelProcess() }
-                runCatching { conversation.close() }
-            }
-        }.buffer(Channel.UNLIMITED).flowOn(Dispatchers.Default)
+        return streamChat(
+            open = { LiteRtChat(engine.createConversation(config)) },
+            prompt = prompt,
+            gate = gate,
+            timeoutMs = generationTimeoutMs,
+            cleanup = cleanup,
+            onFinished = { lastTokenCount = it },
+            log = { text, error -> if (error == null) Log.i(TAG, text) else Log.w(TAG, text, error) },
+        ).flowOn(Dispatchers.Default)
     }
 
-    override fun close() = synchronized(this) {
-        engine?.close()
-        engine = null
-        backend = null
+    /** Aspetta che l'ultima conversazione sia chiusa, al massimo [timeoutMs]; false se non lo è ancora. */
+    suspend fun awaitIdle(timeoutMs: Long = 5_000): Boolean = withTimeoutOrNull(timeoutMs) {
+        gate.acquire()
+        gate.release()
+    } != null
+
+    override fun close() {
+        // Prima la conversazione in corso, se c'è; il motore si chiude comunque
+        runBlocking { awaitIdle() }
+        synchronized(this) {
+            engine?.close()
+            engine = null
+            backend = null
+        }
+        cleanup.cancel()
     }
 
     private companion object {
@@ -169,6 +162,30 @@ class LiteRtRuntime(
         /** Una bozza di 20 righe sta in circa 800 token: oltre, la risposta è andata fuori strada. */
         const val MAX_OUTPUT_TOKENS = 1536
     }
+}
+
+/** Una `Conversation` di LiteRT-LM come [ChatHandle]. */
+private class LiteRtChat(private val conversation: Conversation) : ChatHandle {
+    override fun start(prompt: String, onText: (String) -> Unit, onDone: () -> Unit, onError: (Throwable) -> Unit) {
+        val finished = onDone
+        val failed = onError
+        conversation.sendMessageAsync(prompt, object : MessageCallback {
+            override fun onMessage(message: Message) {
+                val text = message.contents.contents.filterIsInstance<Content.Text>().joinToString("") { it.text }
+                if (text.isNotEmpty()) onText(text)
+            }
+
+            override fun onDone() = finished()
+
+            override fun onError(throwable: Throwable) = failed(throwable)
+        })
+    }
+
+    override fun cancel() = conversation.cancelProcess()
+
+    override fun tokenCount(): Int = conversation.getTokenCount()
+
+    override fun close() = conversation.close()
 }
 
 /**
