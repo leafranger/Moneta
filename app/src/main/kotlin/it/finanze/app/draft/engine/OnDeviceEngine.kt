@@ -227,7 +227,8 @@ internal class LineObjects {
 /** Le righe di uno scontrino lette senza modello: le voci con un prezzo, tutte dell'utente, e il totale se c'è. */
 internal data class ReceiptRows(val lines: List<EngineLine>, val totalCents: Long?)
 
-private val ROW_PRICE = Regex("""(-\s*)?(\d{1,3}(?:\.\d{3})+|\d+),(\d{2})(?!\d)""")
+// Ultimo prezzo della riga, con la virgola o col punto (5,00 · 5.00 · 1.200,50); non dentro una data come 05.12.26
+private val ROW_PRICE = Regex("""(-\s*)?(?<![\d.,])(\d{1,3}(?:\.\d{3})+|\d+)[.,](\d{2})(?!\d|[.,]\d)""")
 private val NOT_ITEM = Regex("""\b(totale|subtotale|iva|contante|contanti|pagamento|resto|importo pagato|carta|bancomat|non fiscale)\b""")
 private val TOTAL = Regex("""\btotale\b""")
 

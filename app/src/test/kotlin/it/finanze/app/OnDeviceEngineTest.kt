@@ -89,6 +89,17 @@ class OnDeviceEngineTest {
     }
 
     @Test
+    fun prezziColPuntoEMigliaia() = runTest {
+        val rows = listOf(
+            OcrLine("GRANITA SPECIALE 5.00", null), OcrLine("CENA 1.200,50", null),
+            OcrLine("DATA 05.12.26", null), OcrLine("TOTALE 1205.50", null),
+        )
+        val out = (OnDeviceEngine({ rows }, { null }, RuleParser()).run(byteArrayOf(1), "", now, catalog).toList().last() as EngineEvent.Done).output
+        assertEquals(listOf("GRANITA SPECIALE" to 500L, "CENA" to 120050L), out.lines.map { it.text to it.amountCents })
+        assertEquals(120550L, out.receiptTotalCents)
+    }
+
+    @Test
     fun jsonSenzaRigheParser() = runTest {
         val empty = FakeRuntime(listOf("""{"categoryId":"10","lines":[]}"""))
         val events = OnDeviceEngine(ocr, { empty }, RuleParser()).run(null, "panino 3 €", now, catalog).toList()
