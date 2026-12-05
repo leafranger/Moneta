@@ -81,10 +81,19 @@ fun Draft.addLine(): Draft = copy(lines = lines + DraftLine("", null, LineRole.M
 
 fun Draft.removeLine(idx: Int): Draft = copy(lines = lines.filterIndexed { i, _ -> i != idx })
 
-/** Importo scritto in euro ("5", "5,5", "5.50") in centesimi; null se non è un importo. */
+/** Importo da modificare, senza separatore delle migliaia: 123450 → "1234,50". */
+fun euroInput(cents: Long): String = "${cents / 100},${(cents % 100).toString().padStart(2, '0')}"
+
+/**
+ * Importo scritto in euro in centesimi; null se non è un importo. La virgola è il decimale ("1.234,50"); senza virgola
+ * un punto seguito da 1 o 2 cifre è il decimale ("5.50"), altrimenti i punti separano le migliaia ("1.234").
+ */
 fun parseEuroCents(text: String): Long? {
-    val t = text.trim().replace('.', ',')
-    if (!Regex("""\d{1,7}(,\d{0,2})?""").matches(t)) return null
+    val s = text.trim()
+    val decimalePunto = !s.contains(',') && Regex("""\d+\.\d{1,2}""").matches(s)
+    val t = if (decimalePunto) s.replace('.', ',') else s.replace(".", "")
+    if (!Regex("""\d{1,9}(,\d{0,2})?""").matches(t)) return null
+    if (s.contains('.') && !decimalePunto && !Regex("""\d{1,3}(\.\d{3})+(,\d{0,2})?""").matches(s)) return null
     val (euro, cent) = t.split(',').let { it[0] to it.getOrElse(1) { "" } }
     return euro.toLong() * 100 + cent.padEnd(2, '0').toLong()
 }
@@ -148,7 +157,7 @@ private fun RigaModifica(line: DraftLine, people: List<PersonRef>, onChange: ((D
             modifier = Modifier.weight(1f),
         )
         Spacer(Modifier.width(8.dp))
-        TextButton(onClick = { importo = line.amountCents?.let { formatCents(it).removeSuffix(" €") } ?: "" }) {
+        TextButton(onClick = { importo = line.amountCents?.let(::euroInput) ?: "" }) {
             Text(line.amountCents?.let { formatCents(it) } ?: "Importo")
         }
         IconButton(onClick = { onChange { d, i -> d.removeLine(i) } }) {

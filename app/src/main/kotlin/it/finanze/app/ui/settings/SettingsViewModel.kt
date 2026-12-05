@@ -85,7 +85,7 @@ data class SettingsUi(
  * Motore della bozza nelle impostazioni del modello: [engine] è quello in uso, [askWarning] chiede di accettare l'avviso
  * prima di passare a Gemini (solo la prima volta), [hasKey] dice se la chiave di Gemini è salvata.
  */
-data class GeminiUi(val engine: String, val askWarning: Boolean = false, val hasKey: Boolean = false)
+data class GeminiUi(val engine: String, val askWarning: Boolean = false, val hasKey: Boolean = false, val message: String? = null)
 
 private val FormatoScadenza = DateTimeFormatter.ofPattern("d MMM", Locale.ITALIAN)
 
@@ -333,8 +333,13 @@ class SettingsViewModel(
     /** Salva la chiave di Gemini cifrata; una chiave vuota la cancella. */
     fun saveGeminiKey(key: String) {
         val s = secrets ?: return
-        if (key.isBlank()) s.clearGeminiKey() else s.saveGeminiKey(key.trim())
-        geminiState.update { it.copy(hasKey = hasGeminiKey()) }
+        val messaggio = try {
+            if (key.isBlank()) s.clearGeminiKey() else s.saveGeminiKey(key.trim())
+            null
+        } catch (_: SecretError) {
+            if (key.isBlank()) "Chiave non cancellata: riprova" else "Chiave non salvata: riprova"
+        }
+        geminiState.update { it.copy(hasKey = hasGeminiKey(), message = messaggio) }
     }
 
     private fun hasGeminiKey(): Boolean = try {

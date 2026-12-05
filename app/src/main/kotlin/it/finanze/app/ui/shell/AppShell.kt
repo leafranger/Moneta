@@ -90,6 +90,8 @@ import it.finanze.app.ui.settings.ModelSettings
 import it.finanze.app.ui.settings.ModelViewModel
 import androidx.compose.runtime.produceState
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import it.finanze.app.ui.draft.DraftStart
 import it.finanze.app.ui.draft.DraftViewModel
 import it.finanze.app.ui.draft.draftSaveMessage
@@ -463,6 +465,11 @@ private fun Shell(
                         }
                     }
                     val bozzaPronta = statoBozza.draft
+                    // Una bozza ripresa non ha la foto nell'avvio: si legge dall'archivio
+                    val percorsoFoto = bozzaPronta?.photoPath.takeIf { pagina.start.photo == null }
+                    val fotoRipresa by produceState<ByteArray?>(null, percorsoFoto) {
+                        value = percorsoFoto?.let { p -> withContext(Dispatchers.IO) { runCatching { bozze.photo(p) }.getOrNull() } }
+                    }
                     BackHandler(enabled = modifica) { modifica = false }
                     Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
                         if (modifica && bozzaPronta != null) {
@@ -476,7 +483,7 @@ private fun Shell(
                             )
                         } else DraftScreen(
                             ui = statoBozza,
-                            photo = pagina.start.photo,
+                            photo = pagina.start.photo ?: fotoRipresa,
                             onCancel = { bozza.cancel(); overlay = null },
                             // Modifica apre la bozza completa con il passo successivo
                             onEdit = { modifica = true },

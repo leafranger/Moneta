@@ -44,6 +44,13 @@ class ModelStoreTest {
     }
 
     @Test
+    fun importSenzaHashLoCalcola() = runBlocking {
+        val info = store.import(bytes.inputStream(), null).getOrThrow()
+        assertEquals(sha, info.sha256)
+        assertEquals(info, store.installed())
+    }
+
+    @Test
     fun importPoiDelete() = runBlocking {
         val info = store.import(bytes.inputStream(), sha.uppercase()).getOrThrow()
         assertEquals(bytes.size.toLong(), info.sizeBytes)

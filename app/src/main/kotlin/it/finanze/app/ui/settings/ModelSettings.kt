@@ -97,9 +97,12 @@ class ModelViewModel(
         }
     }
 
-    fun import(input: InputStream, sha256: String) = run("Importo…") { input.use { store.import(it, sha256.trim()) } }
+    /** Importa il file scelto; senza SHA-256 scritto lo calcola e lo mostra a fine copia. */
+    fun import(input: InputStream, sha256: String) =
+        run("Importo…") { input.use { store.import(it, sha256.trim().ifBlank { null }) } }
 
     fun deleteModel() {
+        if (state.value.busy != null) return
         delete()
         state.update { ModelUi(installed = null, message = "Modello eliminato") }
     }
@@ -132,7 +135,7 @@ class ModelViewModel(
             state.update {
                 ModelUi(
                     installed = store.installed(),
-                    message = esito.fold({ "Modello installato" }, { e -> e.message ?: "Operazione non riuscita" }),
+                    message = esito.fold({ "Modello installato · SHA-256 ${it.sha256}" }, { e -> e.message ?: "Operazione non riuscita" }),
                 )
             }
         }
@@ -180,11 +183,11 @@ fun ModelSettings(settings: SettingsViewModel, model: ModelViewModel, onBack: ()
         ui.busy?.let { Text(it, color = MaterialTheme.colorScheme.onSurfaceVariant) }
         ui.message?.let { Text(it, color = MaterialTheme.colorScheme.onSurfaceVariant) }
         OutlinedTextField(url, { url = it }, label = { Text("Indirizzo del modello") }, singleLine = true, modifier = Modifier.fillMaxWidth())
-        OutlinedTextField(sha, { sha = it }, label = { Text("SHA-256") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+        OutlinedTextField(sha, { sha = it }, label = { Text("SHA-256 atteso") }, singleLine = true, modifier = Modifier.fillMaxWidth())
         val shaValido = sha.trim().length == 64
         Row {
             TextButton(onClick = { model.download(url, sha) }, enabled = ui.busy == null && url.isNotBlank() && shaValido) { Text("Scarica") }
-            TextButton(onClick = { scegliFile.launch(arrayOf("*/*")) }, enabled = ui.busy == null && shaValido) { Text("Importa da file") }
+            TextButton(onClick = { scegliFile.launch(arrayOf("*/*")) }, enabled = ui.busy == null && (sha.isBlank() || shaValido)) { Text("Importa da file") }
             TextButton(onClick = model::deleteModel, enabled = ui.busy == null && ui.installed != null) { Text("Elimina") }
         }
         TextButton(onClick = model::speedTest, enabled = ui.busy == null && ui.installed != null) { Text("Prova la velocità") }
@@ -199,6 +202,7 @@ fun ModelSettings(settings: SettingsViewModel, model: ModelViewModel, onBack: ()
             visualTransformation = PasswordVisualTransformation(),
             modifier = Modifier.fillMaxWidth(),
         )
+        gemini.message?.let { Text(it, color = MaterialTheme.colorScheme.error) }
         Row {
             TextButton(onClick = { settings.saveGeminiKey(chiave); chiave = "" }, enabled = chiave.isNotBlank()) { Text("Salva la chiave") }
             TextButton(onClick = { settings.saveGeminiKey("") }, enabled = gemini.hasKey) { Text("Cancella la chiave") }

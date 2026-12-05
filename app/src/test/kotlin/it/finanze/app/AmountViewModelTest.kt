@@ -611,6 +611,23 @@ class AmountViewModelTest {
     }
 
     @Test
+    fun modificaVersoPersonaTieneIlConto() = runTest {
+        semina()
+        db.accountDao().replaceAll(
+            listOf(
+                AccountEntity("c1", "0", "PostePay", 1, "EUR", 0, true, false, false, 0),
+                AccountEntity("p1", "0", "Nicola", 6, "EUR", 500, true, false, false, 1),
+            ),
+        )
+        storico(tx("x", 0, 10, type = 4, cat = "giro", conto = "c1", dest = "p1", importo = 500))
+        val vm = vm(kind = TxKind.TRANSFER, editLocalId = "x")
+        val ui = vm.attendi { it.destinationAccountId == "p1" }
+        assertEquals("c1", ui.accountId)
+        val scelte = withContext(Dispatchers.Default) { withTimeoutOrNull(5_000) { vm.choices.first { it.accounts.isNotEmpty() } } }!!
+        assertEquals(listOf("c1", "p1"), scelte.accounts.map { it.id })
+    }
+
+    @Test
     fun senzaGruppoLuogoNienteAggiungi() = runTest {
         semina()
         db.tagDao().replaceAll(

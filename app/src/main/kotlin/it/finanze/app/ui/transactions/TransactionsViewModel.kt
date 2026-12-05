@@ -65,6 +65,9 @@ data class TransactionsUi(
 
 private const val RECENTI = 500
 
+/** Ordine delle transazioni di uno scontrino come nel piano: prima le spese, poi i trasferimenti verso le persone. */
+private val ORDINE_SCONTRINO = compareBy<TransactionEntity>({ it.type != TxType.EXPENSE.code }, { it.localId })
+
 /** Dati di riferimento di Movimenti e dettaglio, come stanno nel database locale. */
 data class DetailRefs(
     val categories: List<CategoryEntity>,
@@ -309,7 +312,7 @@ class TransactionsViewModel(
             txs.firstOrNull { it.localId == localId }
                 ?.let { t ->
                     // Le altre transazioni dello scontrino, dalla stessa lista: niente letture in più
-                    val scontrino = t.groupId?.let { g -> txs.filter { it.groupId == g }.sortedBy { it.localId } }.orEmpty()
+                    val scontrino = t.groupId?.let { g -> txs.filter { it.groupId == g }.sortedWith(ORDINE_SCONTRINO) }.orEmpty()
                     buildTxDetail(
                         t, rif, rigaDi(t, rif, coda[t.localId]), ora / 1000, zone, img,
                         receipt = scontrino.map { rigaDi(it, rif, coda[it.localId]) },

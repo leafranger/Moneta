@@ -6,6 +6,8 @@ import it.finanze.app.draft.PersonBalance
 import it.finanze.app.draft.PersonRef
 import it.finanze.app.draft.planReceipt
 import it.finanze.app.ui.draft.addLine
+import it.finanze.app.ui.draft.euroInput
+import it.finanze.app.ui.draft.parseEuroCents
 import it.finanze.app.ui.draft.removeLine
 import it.finanze.app.ui.draft.withLine
 import it.finanze.app.ui.draft.withPaidBy
@@ -47,6 +49,18 @@ class DraftEditTest {
         val piano = planReceipt(d, "2")
         assertEquals(listOf(PersonBalance("Nicola", 650)), piano.people)
         assertEquals(400L, piano.myTotalCents)
+    }
+
+    @Test fun importiConMigliaia() {
+        assertEquals(123_450L, parseEuroCents("1.234,50"))
+        assertEquals(123_400L, parseEuroCents("1.234"))
+        assertEquals(550L, parseEuroCents("5.50"))
+        assertEquals(550L, parseEuroCents("5,5"))
+        assertEquals(100_000_000L, parseEuroCents("1.000.000"))
+        assertNull(parseEuroCents("1,2,3"))
+        assertNull(parseEuroCents(""))
+        assertEquals("1234,50", euroInput(123_450))
+        listOf(0L, 5L, 550L, 99_999L, 123_450L, 100_000_000L).forEach { assertEquals(it, parseEuroCents(euroInput(it))) }
     }
 
     @Test fun chiHaPagato() {

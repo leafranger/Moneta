@@ -40,15 +40,19 @@ class ModelStore(
         return ModelInfo(model, model.length(), sha)
     }
 
-    /** Copia il modello da [uri] (un file scelto dall'utente) e lo installa se l'hash torna; altrimenti non resta nulla. */
-    suspend fun import(uri: InputStream, expectedSha256: String): Result<ModelInfo> = withContext(io) {
+    /**
+     * Copia il modello da [uri] (un file scelto dall'utente) e lo installa se l'hash torna; altrimenti non resta nulla.
+     * Senza [expectedSha256] l'hash si calcola e si tiene quello del file.
+     */
+    suspend fun import(uri: InputStream, expectedSha256: String?): Result<ModelInfo> = withContext(io) {
         catching {
             dir.mkdirs()
             importPart.delete()
             val digest = MessageDigest.getInstance("SHA-256")
             uri.use { input -> FileOutputStream(importPart).use { out -> copy(input, out, digest) {} } }
-            if (!matches(digest, expectedSha256)) throw IOException(MISMATCH)
-            install(importPart, expectedSha256)
+            val hash = hex(digest.digest())
+            if (expectedSha256 != null && !hash.equals(expectedSha256.trim(), ignoreCase = true)) throw IOException(MISMATCH)
+            install(importPart, hash)
         }.onFailure { importPart.delete() }
     }
 
