@@ -157,10 +157,11 @@ class ModelViewModel(
     }
 }
 
-/** Pagina Modello AI: motore, modello sul telefono e chiave di Gemini. */
+/** Pagina Modello AI: motore, modello sul telefono, chiave di Gemini e PC di casa. */
 @Composable
 fun ModelSettings(settings: SettingsViewModel, model: ModelViewModel, onBack: () -> Unit, modifier: Modifier = Modifier) {
     val gemini by settings.gemini.collectAsState()
+    val pc by settings.ollama.collectAsState()
     val ui by model.ui.collectAsState()
     val context = LocalContext.current
     var url by rememberSaveable { mutableStateOf("") }
@@ -177,6 +178,7 @@ fun ModelSettings(settings: SettingsViewModel, model: ModelViewModel, onBack: ()
         Titolo("Motore")
         Scelta("Telefono", gemini.engine == UserPrefs.ENGINE_PHONE) { settings.setEngine(UserPrefs.ENGINE_PHONE) }
         Scelta("Gemini", gemini.engine == UserPrefs.ENGINE_GEMINI) { settings.setEngine(UserPrefs.ENGINE_GEMINI) }
+        Scelta("PC di casa", gemini.engine == UserPrefs.ENGINE_OLLAMA) { settings.setEngine(UserPrefs.ENGINE_OLLAMA) }
 
         Titolo("Modello sul telefono")
         Text(ui.installed?.let { "${it.file.name} · ${formatBytes(it.sizeBytes)}" } ?: "Nessun modello installato")
@@ -207,6 +209,8 @@ fun ModelSettings(settings: SettingsViewModel, model: ModelViewModel, onBack: ()
             TextButton(onClick = { settings.saveGeminiKey(chiave); chiave = "" }, enabled = chiave.isNotBlank()) { Text("Salva la chiave") }
             TextButton(onClick = { settings.saveGeminiKey("") }, enabled = gemini.hasKey) { Text("Cancella la chiave") }
         }
+
+        PcDiCasa(settings, pc)
         Spacer(Modifier.height(24.dp))
     }
     if (gemini.askWarning) {
@@ -218,6 +222,42 @@ fun ModelSettings(settings: SettingsViewModel, model: ModelViewModel, onBack: ()
             dismissButton = { TextButton(onClick = settings::dismissGeminiWarning) { Text("Annulla") } },
         )
     }
+}
+
+/** Indirizzo, modello e header di accesso di Ollama sul PC di casa, con "Prova collegamento". */
+@Composable
+private fun PcDiCasa(settings: SettingsViewModel, pc: OllamaUi) {
+    var indirizzo by rememberSaveable { mutableStateOf(pc.url) }
+    var modello by rememberSaveable { mutableStateOf(pc.model) }
+    var nomeHeader by rememberSaveable { mutableStateOf(pc.headerName) }
+    var valoreHeader by rememberSaveable { mutableStateOf("") }
+    Titolo("PC di casa")
+    OutlinedTextField(
+        indirizzo, { indirizzo = it },
+        label = { Text("Indirizzo") },
+        placeholder = { Text("https://dominio/ollama") },
+        singleLine = true,
+        modifier = Modifier.fillMaxWidth(),
+    )
+    OutlinedTextField(modello, { modello = it }, label = { Text("Modello") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+    OutlinedTextField(nomeHeader, { nomeHeader = it }, label = { Text("Header di accesso") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+    OutlinedTextField(
+        valoreHeader, { valoreHeader = it },
+        label = { Text(if (pc.hasHeader) "Valore salvato" else "Valore dell'header") },
+        singleLine = true,
+        visualTransformation = PasswordVisualTransformation(),
+        modifier = Modifier.fillMaxWidth(),
+    )
+    pc.message?.let { Text(it, color = MaterialTheme.colorScheme.onSurfaceVariant) }
+    Row {
+        TextButton(onClick = {
+            if (settings.saveOllama(indirizzo, modello, nomeHeader, valoreHeader)) valoreHeader = ""
+        }) { Text("Salva") }
+        TextButton(onClick = {
+            if (settings.testOllama(indirizzo, modello, nomeHeader, valoreHeader)) valoreHeader = ""
+        }, enabled = !pc.testing) { Text("Prova collegamento") }
+    }
+    TextButton(onClick = settings::clearOllamaHeader, enabled = pc.hasHeader) { Text("Cancella il valore") }
 }
 
 @Composable

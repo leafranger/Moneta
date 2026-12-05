@@ -83,7 +83,7 @@ class UserPrefs(private val prefs: SharedPreferences) {
             _changes.value++
         }
 
-    /** Motore della bozza: "phone" (sul telefono, di serie) o "gemini" (prova, manda la foto a Google). */
+    /** Motore della bozza: "phone" (sul telefono, di serie), "gemini" (prova, manda la foto a Google) o "ollama" (PC di casa). */
     var engine: String
         get() = prefs.getString(KEY_ENGINE, ENGINE_PHONE).takeIf { it in ENGINES } ?: ENGINE_PHONE
         set(value) {
@@ -100,10 +100,47 @@ class UserPrefs(private val prefs: SharedPreferences) {
             _changes.value++
         }
 
+    /** Indirizzo di Ollama sul PC di casa, anche con un percorso; vuoto = non configurato. */
+    var ollamaUrl: String
+        get() = prefs.getString(KEY_OLLAMA_URL, "").orEmpty()
+        set(value) {
+            prefs.edit().putString(KEY_OLLAMA_URL, value).apply()
+            _changes.value++
+        }
+
+    /** Nome del modello di Ollama. */
+    var ollamaModel: String
+        get() = prefs.getString(KEY_OLLAMA_MODEL, "").orEmpty()
+        set(value) {
+            prefs.edit().putString(KEY_OLLAMA_MODEL, value).apply()
+            _changes.value++
+        }
+
+    /** Nome dell'header di accesso al PC; il valore è un segreto e sta nel `SecretStore`. Vuoto = nessun header. */
+    var ollamaHeaderName: String
+        get() = prefs.getString(KEY_OLLAMA_HEADER, "").orEmpty()
+        set(value) {
+            prefs.edit().putString(KEY_OLLAMA_HEADER, value).apply()
+            _changes.value++
+        }
+
+    /** Il modello del PC legge le immagini, secondo l'ultima "Prova collegamento". */
+    var ollamaVision: Boolean
+        get() = prefs.getBoolean(KEY_OLLAMA_VISION, false)
+        set(value) {
+            prefs.edit().putBoolean(KEY_OLLAMA_VISION, value).apply()
+            _changes.value++
+        }
+
     companion object {
         const val ENGINE_PHONE = "phone"
         const val ENGINE_GEMINI = "gemini"
-        private val ENGINES = listOf(ENGINE_PHONE, ENGINE_GEMINI)
+        const val ENGINE_OLLAMA = "ollama"
+        private val ENGINES = listOf(ENGINE_PHONE, ENGINE_GEMINI, ENGINE_OLLAMA)
+        private const val KEY_OLLAMA_URL = "ollama_url"
+        private const val KEY_OLLAMA_MODEL = "ollama_model"
+        private const val KEY_OLLAMA_HEADER = "ollama_header_name"
+        private const val KEY_OLLAMA_VISION = "ollama_vision"
         private const val KEY_ENGINE = "draft_engine"
         private const val KEY_GEMINI_WARNING = "gemini_warning_accepted"
         private const val KEY_RELEASES = "update_releases_json"

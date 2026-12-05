@@ -132,9 +132,12 @@ abstract class DraftDao {
     @Query("DELETE FROM drafts WHERE id = :id")
     abstract suspend fun delete(id: String)
 
-    /** La bozza toccata per ultima, se ce n'è una. */
-    @Query("SELECT * FROM drafts ORDER BY updatedAt DESC LIMIT 1")
-    abstract fun latest(): Flow<DraftEntity?>
+    /** Tutte le bozze, dalla toccata per prima all'ultima. */
+    @Query("SELECT * FROM drafts ORDER BY updatedAt, rowid")
+    abstract fun observeAll(): Flow<List<DraftEntity>>
+
+    @Query("SELECT * FROM drafts ORDER BY updatedAt, rowid")
+    abstract suspend fun all(): List<DraftEntity>
 }
 
 /** Righe e foto degli scontrini confermati. */

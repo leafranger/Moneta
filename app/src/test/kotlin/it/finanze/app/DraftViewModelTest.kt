@@ -19,6 +19,8 @@ import it.finanze.app.draft.engine.EnginePerson
 import it.finanze.app.draft.engine.GeminiException
 import it.finanze.app.draft.engine.Named
 import it.finanze.app.draft.engine.OcrLine
+import it.finanze.app.draft.engine.OllamaException
+import it.finanze.app.draft.engine.PcUnreachable
 import it.finanze.app.draft.engine.toDraft
 import it.finanze.app.images.ImageCrypto
 import it.finanze.app.images.ImageStore
@@ -432,6 +434,88 @@ class DraftViewModelTest {
         repo.pending().until { it?.lines?.size == 3 }
         val ripresa = vm(telefono(), cat = rotto).apply { resume("D1") }.until { it.phase == DraftPhase.Ready }
         assertEquals("Analisi non riuscita", ripresa.notice)
+    }
+
+    @Test
+    fun pcIrraggiungibileBozzaInAttesa() = runTest {
+        val pc = FakeEngine("PC di casa") {
+            emit(EngineEvent.Diary("Analisi sul PC di casa"))
+            throw PcUnreachable()
+        }
+        val telefono = telefono()
+        val vm = vm(pc, fallback = telefono)
+
+        vm.start(foto, "con Nicola")
+        val fine = vm.until { it.waiting }
+
+        assertTrue(telefono.photos.isEmpty())
+        assertNull(fine.draft)
+        assertNull(fine.notice)
+        assertEquals("PC di casa non raggiungibile: la bozza aspetta", fine.diary.last().text)
+        val salvata = repo.waitingDrafts().until { it.isNotEmpty() }.single()
+        assertEquals("D1", salvata.draft.id)
+        assertEquals("con Nicola", salvata.phrase)
+        assertEquals(false, salvata.complete)
+        assertEquals(adesso, salvata.startedAt)
+        assertEquals("drafts/D1.jpg", salvata.draft.photoPath)
+        assertArrayEquals(foto, images.read("drafts/D1.jpg"))
+        // In attesa non è "la bozza in sospeso": iniziarne una nuova non chiede di scartarla
+        assertNull(repo.pending().first())
+    }
+
+    @Test
+    fun erroreOllamaPassaAlTelefono() = runTest {
+        val pc = FakeEngine("PC di casa") { throw OllamaException("modello assente") }
+        val vm = vm(pc, fallback = telefono())
+
+        vm.start(foto, "")
+        val fine = vm.until { it.phase == DraftPhase.Ready }
+
+        assertEquals(3, fine.lines.size)
+        assertEquals(false, fine.waiting)
+        assertEquals("PC di casa: modello assente; analisi sul telefono", diario().first())
+        assertTrue(repo.waitingDrafts().first().isEmpty())
+    }
+
+    @Test
+    fun nuovaBozzaNonCancellaQuelleInAttesa() = runTest {
+        var giri = 0
+        val pc = FakeEngine("PC di casa") { if (++giri == 1) throw PcUnreachable() else completo() }
+        var n = 0
+        val vm = vm(pc, fallback = telefono(), ids = { "D${++n}" })
+        vm.start(foto, "prima")
+        vm.until { it.waiting }
+        repo.waitingDrafts().until { it.isNotEmpty() }
+
+        vm.start(byteArrayOf(9), "seconda")
+        vm.until { it.phase == DraftPhase.Ready && it.draft != null }
+
+        assertEquals("D2", repo.pending().until { it?.lines?.size == 3 }!!.id)
+        val attesa = repo.load("D1")!!
+        assertTrue(attesa.waiting)
+        assertEquals("prima", attesa.phrase)
+        assertArrayEquals(foto, images.read("drafts/D1.jpg"))
+    }
+
+    @Test
+    fun analizzaSulTelefonoDaInAttesa() = runTest {
+        val pc = FakeEngine("PC di casa") { throw PcUnreachable() }
+        val telefono = telefono()
+        val vm = vm(pc, fallback = telefono)
+        vm.start(foto, "")
+        vm.until { it.waiting }
+        repo.waitingDrafts().until { it.isNotEmpty() }
+
+        vm.analyzeOnPhone()
+        val fine = vm.until { it.phase == DraftPhase.Ready && it.draft != null }
+
+        assertEquals(1, pc.photos.size)
+        assertArrayEquals(foto, telefono.photos.single())
+        assertEquals(3, fine.lines.size)
+        val salvata = repo.pending().until { it?.lines?.size == 3 }!!
+        assertEquals("D1", salvata.id)
+        assertEquals(false, repo.load("D1")!!.waiting)
+        assertTrue(repo.waitingDrafts().first().isEmpty())
     }
 
     @Test

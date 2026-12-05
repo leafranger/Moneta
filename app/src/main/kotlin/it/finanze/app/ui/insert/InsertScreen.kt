@@ -96,6 +96,9 @@ fun InsertScreen(
     pendingDraft: Draft? = null,
     onResumeDraft: (String) -> Unit = {},
     onDiscardDraft: (String) -> Unit = {},
+    waitingDrafts: Int = 0,
+    onRetryWaiting: () -> Unit = {},
+    onWaitingOnPhone: () -> Unit = {},
     snackbar: SaveSnackbarState = remember { SaveSnackbarState(vm.undoSeconds) },
 ) {
     val ui by vm.ui.collectAsStateWithLifecycle()
@@ -171,6 +174,7 @@ fun InsertScreen(
                 ) {
                     Totali(ui, vm.monthName())
                     pendingDraft?.let { BozzaInSospeso(it, onResume = { onResumeDraft(it.id) }, onDiscard = { onDiscardDraft(it.id) }) }
+                    if (waitingDrafts > 0) InAttesaDelPc(waitingDrafts, onRetryWaiting, onWaitingOnPhone)
                     TypeSelector(ui.kind, vm::selectKind)
                     Box(Modifier.weight(1f).fillMaxWidth()) {
                         when {
@@ -319,6 +323,23 @@ private fun PulsanteIngresso(icon: ImageVector, descrizione: String, onClick: ()
         modifier = Modifier.size(48.dp),
     ) {
         Icon(icon, contentDescription = descrizione)
+    }
+}
+
+/** "N bozze in attesa del PC" con Riprova ora e Analizza sul telefono (la più vecchia). */
+@Composable
+private fun InAttesaDelPc(count: Int, onRetry: () -> Unit, onPhone: () -> Unit) {
+    Surface(color = MaterialTheme.colorScheme.surfaceContainer, shape = MaterialTheme.shapes.large) {
+        Column(Modifier.fillMaxWidth().padding(start = 16.dp, end = 8.dp, top = 10.dp, bottom = 4.dp)) {
+            Text(
+                if (count == 1) "1 bozza in attesa del PC" else "$count bozze in attesa del PC",
+                style = MaterialTheme.typography.bodyMedium,
+            )
+            androidx.compose.foundation.layout.Row(Modifier.align(Alignment.End)) {
+                TextButton(onClick = onPhone) { Text("Analizza sul telefono") }
+                TextButton(onClick = onRetry) { Text("Riprova ora") }
+            }
+        }
     }
 }
 

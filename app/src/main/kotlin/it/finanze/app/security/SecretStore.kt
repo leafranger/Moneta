@@ -28,6 +28,7 @@ class SecretStore(private val dir: File, private val cipher: SecretCipher) {
     private val dbKeyFile = File(dir, "dbkey.bin")
     private val sessionFile = File(dir, "session.bin")
     private val geminiFile = File(dir, "gemini.bin")
+    private val ollamaFile = File(dir, "ollama.bin")
 
     fun hasToken(): Boolean = tokenFile.exists()
 
@@ -55,6 +56,19 @@ class SecretStore(private val dir: File, private val cipher: SecretCipher) {
         geminiFile.delete()
     }
 
+    /** Valore dell'header di accesso al PC di casa (Ollama), cifrato come il token API. */
+    fun saveOllamaHeader(value: String) = write(ollamaFile, value.toByteArray(Charsets.UTF_8))
+
+    fun loadOllamaHeader(): String? = if (ollamaFile.exists()) String(read(ollamaFile), Charsets.UTF_8) else null
+
+    /** Il valore dell'header è salvato. Non usa il Keystore. */
+    fun hasOllamaHeader(): Boolean = ollamaFile.exists()
+
+    /** Cancella il valore dell'header. Non usa il Keystore. */
+    fun clearOllamaHeader() {
+        ollamaFile.delete()
+    }
+
     /** Passphrase del database: 32 byte casuali generati al primo uso e poi sempre gli stessi. */
     fun dbPassphrase(): ByteArray {
         if (dbKeyFile.exists()) return read(dbKeyFile)
@@ -69,6 +83,7 @@ class SecretStore(private val dir: File, private val cipher: SecretCipher) {
         dbKeyFile.delete()
         sessionFile.delete()
         geminiFile.delete()
+        ollamaFile.delete()
     }
 
     private fun write(file: File, plain: ByteArray) {

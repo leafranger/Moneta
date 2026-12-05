@@ -14,6 +14,7 @@ Le note di ogni versione diventano il testo della release su GitHub e compaiono 
 - **Persone in Conti**: le persone con cui dividi le spese hanno la loro sezione in fondo alla scheda Conti, con il saldo: in verde chi ti deve dei soldi, in arancio a chi li devi tu. Non contano nel patrimonio e non compaiono fra i conti di "+ Importo".
 - **Scontrino in Movimenti**: il dettaglio di una transazione nata da uno scontrino mostra le altre transazioni dello stesso scontrino, ognuna con il suo stato.
 - **Modello AI nel menu**: scegli il motore (Telefono o Gemini), scarica il modello solo con il Wi-Fi o importalo da un file, eliminalo e prova quanto è veloce. Per Gemini salvi la tua chiave; la prima volta Moneta ti mostra cosa va a Google e aspetta che tu lo accetti. Con Gemini spento non esce nulla verso Google.
+- **Analisi sul PC di casa**: in Modello AI c'è la scelta "PC di casa". Scrivi l'indirizzo di Ollama (https, oppure http solo verso la rete di casa), il nome del modello e, se serve, un header di accesso; "Prova collegamento" dice se il modello c'è e se legge le foto. Se il PC non risponde, la bozza non si perde: resta in attesa con foto e frase, e Moneta la riprova da sola mentre l'app è aperta e sbloccata. In Inserisci vedi quante bozze aspettano il PC, con "Riprova ora" e "Analizza sul telefono". Se il PC risponde con un errore, l'analisi passa al telefono. Iniziare una nuova bozza non cancella quelle in attesa.
 
 ## [0.3.3] - 2026-12-04
 

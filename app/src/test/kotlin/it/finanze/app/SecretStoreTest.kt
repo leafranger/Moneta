@@ -60,6 +60,22 @@ class SecretStoreTest {
     }
 
     @Test
+    fun headerOllamaCifrato() {
+        val s = store()
+        assertTrue(s.loadOllamaHeader() == null)
+        assertFalse(s.hasOllamaHeader())
+        s.saveOllamaHeader("valore-x")
+        assertEquals("valore-x", s.loadOllamaHeader())
+        assertTrue(s.hasOllamaHeader())
+        assertFalse(String(tmp.root.resolve("ollama.bin").readBytes(), Charsets.ISO_8859_1).contains("valore-x"))
+        s.clearOllamaHeader()
+        assertTrue(s.loadOllamaHeader() == null)
+        s.saveOllamaHeader("valore-y")
+        s.wipe()
+        assertTrue(s.loadOllamaHeader() == null)
+    }
+
+    @Test
     fun passphraseStabile() {
         val s = store()
         val a = s.dbPassphrase()

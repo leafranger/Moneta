@@ -12,10 +12,17 @@ import kotlinx.serialization.json.Json
 
 /**
  * Una bozza in sospeso con quanto serve a riprenderla: la frase dell'utente e se l'analisi era finita.
- * Una bozza a metà si riprende rifacendo l'analisi dall'inizio.
+ * Una bozza a metà si riprende rifacendo l'analisi dall'inizio. [waiting]: aspetta il PC di casa (spec §8.5);
+ * [startedAt] è quando è stata iniziata, in millisecondi, e fa da "adesso" per ogni nuova analisi.
  */
 @Serializable
-data class PendingDraft(val draft: Draft, val phrase: String = "", val complete: Boolean = true)
+data class PendingDraft(
+    val draft: Draft,
+    val phrase: String = "",
+    val complete: Boolean = true,
+    val waiting: Boolean = false,
+    val startedAt: Long? = null,
+)
 
 /**
  * Bozze in sospeso nel database cifrato, in JSON, e la loro foto nell'archivio delle immagini (`drafts/<id>.jpg`).
@@ -26,17 +33,21 @@ class DraftRepository(
     private val images: ImageStore,
     private val clock: () -> Long = System::currentTimeMillis,
 ) {
-    suspend fun save(draft: Draft, phrase: String = "", complete: Boolean = true) {
+    suspend fun save(draft: Draft, phrase: String = "", complete: Boolean = true, waiting: Boolean = false, startedAt: Long? = null) {
         val d = db() ?: return
-        val json = JSON.encodeToString(PendingDraft.serializer(), PendingDraft(draft, phrase, complete))
+        val json = JSON.encodeToString(PendingDraft.serializer(), PendingDraft(draft, phrase, complete, waiting, startedAt))
         d.draftDao().upsert(DraftEntity(draft.id, json, clock()))
     }
 
-    /** La bozza in sospeso più recente; null se non ce n'è o l'app è bloccata. */
-    fun pending(): Flow<Draft?> = flow {
-        val d = db()
-        if (d == null) emit(null) else emitAll(d.draftDao().latest().map { it?.let(::decode)?.draft })
-    }
+    /** La bozza in sospeso più recente fra quelle che non aspettano il PC; null se non ce n'è o l'app è bloccata. */
+    fun pending(): Flow<Draft?> = all().map { list -> list.lastOrNull { !it.waiting }?.draft }
+
+    /** Le bozze in attesa del PC, la più vecchia per prima; vuoto ad app bloccata. */
+    fun waitingDrafts(): Flow<List<PendingDraft>> = all().map(::oldestWaitingFirst)
+
+    /** Come [waitingDrafts], letto una volta. */
+    suspend fun waitingNow(): List<PendingDraft> =
+        oldestWaitingFirst(db()?.draftDao()?.all().orEmpty().mapNotNull(::decode))
 
     suspend fun load(id: String): PendingDraft? = db()?.draftDao()?.byId(id)?.let(::decode)
 
@@ -50,6 +61,14 @@ class DraftRepository(
     fun savePhoto(id: String, bytes: ByteArray): String = photoPath(id).also { images.write(it, bytes) }
 
     fun photo(path: String): ByteArray? = images.read(path)
+
+    private fun all(): Flow<List<PendingDraft>> = flow {
+        val d = db()
+        if (d == null) emit(emptyList()) else emitAll(d.draftDao().observeAll().map { list -> list.mapNotNull(::decode) })
+    }
+
+    private fun oldestWaitingFirst(drafts: List<PendingDraft>) =
+        drafts.filter { it.waiting }.sortedBy { it.startedAt ?: Long.MAX_VALUE }
 
     private fun decode(e: DraftEntity): PendingDraft? = try {
         JSON.decodeFromString(PendingDraft.serializer(), e.json)

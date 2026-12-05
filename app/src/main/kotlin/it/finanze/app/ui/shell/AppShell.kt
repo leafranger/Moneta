@@ -225,6 +225,8 @@ private fun Shell(
     // Bozza in sospeso per la scheda Inserisci: Riprendi o Scarta
     val bozze = remember(db) { container.draftRepository(db) }
     val bozzaSospesa by remember(bozze) { bozze.pending().catch { emit(null) } }.collectAsState(initial = null)
+    // Bozze in attesa del PC di casa: Riprova ora o Analizza sul telefono (la più vecchia)
+    val bozzeInAttesa by remember(bozze) { bozze.waitingDrafts().catch { emit(emptyList()) } }.collectAsState(initial = emptyList())
     val ridotte = LocalReducedMotion.current
 
     val syncState by container.syncState.collectAsState()
@@ -367,6 +369,13 @@ private fun Shell(
                             pendingDraft = bozzaSospesa,
                             onResumeDraft = { overlay = Overlay.Draft(DraftStart(null, "", resumeId = it)) },
                             onDiscardDraft = { id -> stato.viewModelScope.launch { bozze.discard(id) } },
+                            waitingDrafts = bozzeInAttesa.size,
+                            onRetryWaiting = container::retryWaitingDrafts,
+                            onWaitingOnPhone = {
+                                bozzeInAttesa.firstOrNull()?.let {
+                                    overlay = Overlay.Draft(DraftStart(null, "", resumeId = it.draft.id, onPhone = true))
+                                }
+                            },
                             onOpenMenu = apriMenu,
                             offline = syncState == SyncState.Offline,
                             snackbar = conferma,
@@ -453,7 +462,7 @@ private fun Shell(
                     val bozza: DraftViewModel = viewModel(factory = container.draftFactory(db))
                     LaunchedEffect(bozza) {
                         val ripresa = pagina.start.resumeId
-                        if (ripresa != null) bozza.resumeOnce(ripresa) else bozza.startOnce(pagina.start.photo, pagina.start.phrase)
+                        if (ripresa != null) bozza.resumeOnce(ripresa, pagina.start.onPhone) else bozza.startOnce(pagina.start.photo, pagina.start.phrase)
                     }
                     val statoBozza by bozza.ui.collectAsState()
                     var modifica by rememberSaveable { mutableStateOf(false) }
@@ -507,6 +516,9 @@ private fun Shell(
                             },
                             onRole = { riga, scelta -> bozza.setRole(riga, scelta.role, scelta.people, scelta.shares, null) },
                             modifier = Modifier.safeDrawingPadding(),
+                            onRetry = bozza::retry,
+                            onPhone = bozza::analyzeOnPhone,
+                            onClose = { bozza.leave(); overlay = null },
                         )
                     }
                 }

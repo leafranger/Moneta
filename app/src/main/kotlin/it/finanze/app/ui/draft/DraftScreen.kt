@@ -97,7 +97,8 @@ fun draftSaveMessage(draft: Draft, plan: ReceiptPlan): String =
 /**
  * Attesa e riepilogo della bozza. Durante l'attesa: foto con la scansione, anello e diario, righe che entrano una alla
  * volta, e "Annulla" sempre visibile. A bozza pronta: righe con il chip del ruolo, la scheda con la spesa, la barra
- * divisa, le persone, luogo e tag, poi Modifica e Conferma.
+ * divisa, le persone, luogo e tag, poi Modifica e Conferma. Con la bozza in attesa del PC di casa: "Riprova ora"
+ * ([onRetry]), "Analizza sul telefono" ([onPhone]), "Scarta" ([onCancel]); "Chiudi" ([onClose]) la lascia in attesa.
  */
 @Composable
 fun DraftScreen(
@@ -108,6 +109,9 @@ fun DraftScreen(
     onConfirm: () -> Unit,
     onRole: (Int, RoleChoice) -> Unit,
     modifier: Modifier = Modifier,
+    onRetry: () -> Unit = {},
+    onPhone: () -> Unit = {},
+    onClose: () -> Unit = onCancel,
 ) {
     val waiting = ui.phase != DraftPhase.Ready
     val draft = ui.draft
@@ -115,7 +119,14 @@ fun DraftScreen(
     Column(modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 16.dp)) {
         Row(Modifier.fillMaxWidth().height(48.dp), verticalAlignment = Alignment.CenterVertically) {
             Text("Bozza", style = MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f))
-            TextButton(onClick = onCancel) { Text("Annulla") }
+            if (ui.waiting) TextButton(onClick = onClose) { Text("Chiudi") } else TextButton(onClick = onCancel) { Text("Annulla") }
+        }
+        if (ui.waiting) {
+            Text(ui.diary.lastOrNull()?.text.orEmpty(), modifier = Modifier.padding(vertical = 12.dp))
+            Button(onClick = onRetry, modifier = Modifier.fillMaxWidth()) { Text("Riprova ora") }
+            OutlinedButton(onClick = onPhone, modifier = Modifier.fillMaxWidth()) { Text("Analizza sul telefono") }
+            TextButton(onClick = onCancel, modifier = Modifier.fillMaxWidth()) { Text("Scarta") }
+            return@Column
         }
         if (waiting) {
             if (photo != null) {

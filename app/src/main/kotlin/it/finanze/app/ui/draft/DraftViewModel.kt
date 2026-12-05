@@ -8,6 +8,7 @@ import it.finanze.app.draft.Draft
 import it.finanze.app.draft.DraftField
 import it.finanze.app.draft.DraftLine
 import it.finanze.app.draft.DraftRepository
+import it.finanze.app.draft.OpenDrafts
 import it.finanze.app.draft.LineRole
 import it.finanze.app.draft.PersonRef
 import it.finanze.app.draft.ReceiptPlan
@@ -16,6 +17,8 @@ import it.finanze.app.draft.engine.DraftEngine
 import it.finanze.app.draft.engine.EngineEvent
 import it.finanze.app.draft.engine.EngineOffline
 import it.finanze.app.draft.engine.OcrLine
+import it.finanze.app.draft.engine.OllamaException
+import it.finanze.app.draft.engine.PcUnreachable
 import it.finanze.app.draft.engine.toDraft
 import it.finanze.app.draft.planReceipt
 import java.io.IOException
@@ -41,7 +44,7 @@ data class DiaryLine(val text: String, val running: Boolean)
  * Stato della bozza. [diary] tiene gli ultimi 3 passi; [ocrLines] sono le righe lette dalla foto e [lit] gli indici di
  * quelle già capite; [lines] sono le righe capite finora, poi quelle della bozza. [draft] e [plan] ci sono solo a
  * analisi finita ([DraftPhase.Ready]). [notice] è un avviso per l'utente; [catalog] dà i nomi di conti, categorie,
- * persone e tag della bozza.
+ * persone e tag della bozza. [waiting]: il PC di casa non risponde e la bozza è salvata in attesa.
  */
 data class DraftUi(
     val phase: DraftPhase = DraftPhase.Thinking,
@@ -54,12 +57,15 @@ data class DraftUi(
     val draft: Draft? = null,
     val notice: String? = null,
     val catalog: Catalog? = null,
+    val waiting: Boolean = false,
 )
 
 /**
  * Sessione di una bozza: fa girare il motore scelto da [engineFor] e, se fallisce un motore diverso da [fallback]
- * (Gemini senza rete, con un errore o senza chiave), passa al motore del telefono. La bozza si salva a ogni riga
- * capita e a ogni modifica; il risultato finale del motore sostituisce le righe capite strada facendo.
+ * (Gemini senza rete, con un errore o senza chiave; il PC di casa con un errore vero), passa al motore del telefono.
+ * Se il PC di casa non risponde la bozza si salva in attesa, senza passare al telefono: la riprova la coda o l'utente.
+ * La bozza si salva a ogni riga capita e a ogni modifica; il risultato finale del motore sostituisce le righe capite
+ * strada facendo. La bozza aperta sta in [open], così la coda non la tocca.
  * Al blocco la sessione svuota il ViewModel e l'analisi si ferma: [resume] la riprende dall'inizio, o mostra la bozza
  * se era già finita. Nulla si scrive fra le transazioni senza [confirm]. [clock] è in millisecondi.
  */
@@ -71,18 +77,27 @@ class DraftViewModel(
     private val writer: LocalWriter,
     private val clock: () -> Long,
     private val newId: () -> String = { UUID.randomUUID().toString() },
+    private val open: OpenDrafts = OpenDrafts(),
 ) : ViewModel() {
 
     private val state = MutableStateFlow(DraftUi())
     val ui: StateFlow<DraftUi> = state.asStateFlow()
 
-    /** La bozza aperta: id, frase, foto e l'elenco con cui è stata analizzata. */
-    private class Session(val id: String, val phrase: String, val photoPath: String?, val catalog: Catalog)
+    /** La bozza aperta: id, frase, foto, l'elenco con cui è stata analizzata e quando è stata iniziata. */
+    private class Session(val id: String, val phrase: String, val photoPath: String?, val catalog: Catalog, val now: Long)
 
     private var session: Session? = null
 
-    /** Id della bozza di questa sessione, noto da subito (anche prima che la foto sia salvata): serve a scartarla. */
+    /**
+     * Id della bozza di questa sessione, noto da subito (anche prima che la foto sia salvata): serve a scartarla.
+     * Finché è qui la bozza è in [open].
+     */
     private var currentId: String? = null
+        set(value) {
+            field?.let(open::remove)
+            value?.let(open::add)
+            field = value
+        }
     private var analysis: Job? = null
     private var saving: Job? = null
 
@@ -102,16 +117,17 @@ class DraftViewModel(
     }
 
     /** Riprende la bozza in sospeso [id] solo la prima volta per questo ViewModel, come [startOnce]. */
-    fun resumeOnce(id: String) {
+    fun resumeOnce(id: String, onPhone: Boolean = false) {
         if (started) return
         started = true
-        resume(id)
+        resume(id, onPhone)
     }
 
-    /** Scarta la bozza in corso, se c'è, e ne inizia una nuova. */
+    /** Scarta la bozza in corso, se c'è e non aspetta il PC, e ne inizia una nuova. */
     fun start(photo: ByteArray?, phrase: String) {
-        val previous = takeOver()
+        val previous = takeOver(discard = !state.value.waiting)
         val id = newId()
+        val now = clock()
         currentId = id
         analysis = viewModelScope.launch {
             previous()
@@ -126,39 +142,68 @@ class DraftViewModel(
                     null
                 }
             }
-            analyze(id, photo, phrase, path)
+            analyze(id, photo, phrase, path, now)
         }
     }
 
-    fun resume(id: String) {
+    /**
+     * Riprende la bozza [id]: la mostra se era finita, altrimenti rifà l'analisi dall'inizio con il motore scelto o,
+     * con [onPhone], con quello del telefono.
+     */
+    fun resume(id: String, onPhone: Boolean = false) {
         analysis?.cancel()
+        val pendingSave = saving
         currentId = id
         analysis = viewModelScope.launch {
             safely {
+                // La bozza appena messa in attesa potrebbe non essere ancora salvata
+                pendingSave?.join()
                 val pending = repo.load(id) ?: return@safely
                 val d = pending.draft
+                val now = pending.startedAt ?: clock()
                 if (pending.complete) {
-                    session = Session(id, pending.phrase, d.photoPath, catalog())
+                    session = Session(id, pending.phrase, d.photoPath, catalog(), now)
                     show(d, DraftUi(phase = DraftPhase.Ready, percent = 100))
                 } else {
-                    analyze(id, d.photoPath?.let(repo::photo), pending.phrase, d.photoPath)
+                    analyze(id, d.photoPath?.let(repo::photo), pending.phrase, d.photoPath, now, if (onPhone) fallback else null)
                 }
             }
         }
     }
 
+    /** "Riprova ora" sulla bozza in attesa del PC. */
+    fun retry() {
+        currentId?.let { resume(it) }
+    }
+
+    /** "Analizza sul telefono" sulla bozza in attesa del PC. */
+    fun analyzeOnPhone() {
+        currentId?.let { resume(it, onPhone = true) }
+    }
+
     /** Ferma l'analisi e scarta bozza e foto. */
     fun cancel() {
-        val discard = takeOver()
+        val discard = takeOver(discard = true)
         state.value = DraftUi()
         viewModelScope.launch { discard() }
     }
 
+    /** Chiude la pagina lasciando la bozza com'è: una bozza in attesa del PC resta in attesa. */
+    fun leave() {
+        val close = takeOver(discard = false)
+        state.value = DraftUi()
+        viewModelScope.launch { close() }
+    }
+
+    override fun onCleared() {
+        currentId = null
+    }
+
     /**
-     * Stacca la sessione in corso e restituisce come chiuderla: fermare l'analisi, aspettare i salvataggi e scartare
-     * bozza e foto, anche se la foto si stava ancora salvando.
+     * Stacca la sessione in corso e restituisce come chiuderla: fermare l'analisi, aspettare i salvataggi e, con
+     * [discard], scartare bozza e foto, anche se la foto si stava ancora salvando.
      */
-    private fun takeOver(): suspend () -> Unit {
+    private fun takeOver(discard: Boolean): suspend () -> Unit {
         val running = analysis
         val pendingSave = saving
         val id = currentId
@@ -168,7 +213,7 @@ class DraftViewModel(
         return {
             running?.cancelAndJoin()
             pendingSave?.join()
-            if (id != null) repo.discard(id)
+            if (id != null && discard) repo.discard(id)
         }
     }
 
@@ -187,7 +232,7 @@ class DraftViewModel(
         val d = state.value.draft ?: return
         val next = transform(d)
         show(next, state.value)
-        persist(next, s.phrase, complete = true)
+        persist(next, s, complete = true)
     }
 
     /**
@@ -230,17 +275,31 @@ class DraftViewModel(
         }
     }
 
-    private suspend fun analyze(id: String, photo: ByteArray?, phrase: String, photoPath: String?) = safely {
+    /** Analizza con [engine], o con il motore scelto se null; [now] è quando la bozza è stata iniziata. */
+    private suspend fun analyze(
+        id: String,
+        photo: ByteArray?,
+        phrase: String,
+        photoPath: String?,
+        now: Long,
+        engine: DraftEngine? = null,
+    ) = safely {
         val cat = catalog()
-        val s = Session(id, phrase, photoPath, cat)
+        val s = Session(id, phrase, photoPath, cat, now)
         session = s
         state.value = DraftUi(phase = if (photo != null) DraftPhase.Reading else DraftPhase.Thinking)
-        val now = clock()
-        val primary = engineFor()
+        val primary = engine ?: engineFor()
         val failure = runEngine(primary, s, photo, now) ?: return@safely
         Log.w(TAG, "Motore ${primary.name} non riuscito", failure)
         if (primary === fallback) return@safely failed()
-        diary(if (failure is EngineOffline) OFFLINE else NO_GEMINI)
+        if (failure is PcUnreachable) return@safely waitForPc(s)
+        diary(
+            when (failure) {
+                is EngineOffline -> OFFLINE
+                is OllamaException -> "PC di casa: ${failure.message}; analisi sul telefono"
+                else -> "${primary.name} non disponibile: analisi sul telefono"
+            },
+        )
         state.update { it.copy(lines = emptyList(), lit = emptySet(), percent = 0) }
         runEngine(fallback, s, photo, now)?.let {
             Log.w(TAG, "Motore ${fallback.name} non riuscito", it)
@@ -288,18 +347,34 @@ class DraftViewModel(
                     }
                     ui.copy(lines = ui.lines + event.line, lit = if (match == null) ui.lit else ui.lit + match)
                 }
-                persist(partial(s, state.value.lines), s.phrase, complete = false)
+                persist(partial(s, state.value.lines), s, complete = false)
             }
             is EngineEvent.Done -> {
                 val d = event.output.toDraft(s.catalog, s.id, s.photoPath, now)
                 show(d, state.value.copy(phase = DraftPhase.Ready, percent = 100, diary = state.value.diary.map { it.copy(running = false) }))
-                persist(d, s.phrase, complete = true)
+                persist(d, s, complete = true)
             }
         }
     }
 
     private fun diary(text: String) = state.update { ui ->
         ui.copy(diary = (ui.diary.map { it.copy(running = false) } + DiaryLine(text, running = true)).takeLast(MAX_DIARY))
+    }
+
+    /** Il PC non risponde: la bozza, con foto e frase, si salva in attesa e la pagina lo dice. */
+    private fun waitForPc(s: Session) {
+        diary(WAITING)
+        state.update { ui ->
+            ui.copy(
+                phase = DraftPhase.Ready,
+                waiting = true,
+                percent = 0,
+                lines = emptyList(),
+                lit = emptySet(),
+                diary = ui.diary.map { it.copy(running = false) },
+            )
+        }
+        persist(partial(s, emptyList()), s, complete = false, waiting = true)
     }
 
     private fun failed() = state.update { ui ->
@@ -328,11 +403,11 @@ class DraftViewModel(
     )
 
     /** Salva in ordine: ogni salvataggio aspetta il precedente. */
-    private fun persist(d: Draft, phrase: String, complete: Boolean) {
+    private fun persist(d: Draft, s: Session, complete: Boolean, waiting: Boolean = false) {
         val previous = saving
         saving = viewModelScope.launch {
             previous?.join()
-            repo.save(d, phrase, complete)
+            repo.save(d, s.phrase, complete, waiting, startedAt = s.now)
         }
     }
 
@@ -340,7 +415,7 @@ class DraftViewModel(
         const val TAG = "Bozza"
         const val MAX_DIARY = 3
         const val OFFLINE = "Senza rete: analisi sul telefono"
-        const val NO_GEMINI = "Gemini non disponibile: analisi sul telefono"
+        const val WAITING = "PC di casa non raggiungibile: la bozza aspetta"
         const val FAILED = "Analisi non riuscita"
         const val NOT_SAVED = "Non è stato possibile salvare la bozza: riprova"
     }
