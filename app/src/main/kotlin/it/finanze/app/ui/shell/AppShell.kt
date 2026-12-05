@@ -81,6 +81,8 @@ import it.finanze.app.ui.components.SaveSnackbarState
 import it.finanze.app.ui.components.EDGE_ZONE
 import it.finanze.app.ui.components.TxKind
 import it.finanze.app.ui.components.inEdgeZone
+import it.finanze.app.ui.draft.DraftStart
+import it.finanze.app.ui.draft.DraftViewModel
 import it.finanze.app.ui.edit.EditScreen
 import it.finanze.app.ui.images.GalleryScreen
 import it.finanze.app.ui.images.LocalImageStore
@@ -134,6 +136,8 @@ sealed interface Overlay {
     class Gallery(val paths: List<String>, val start: Int) : Overlay
     /** Pagina Aggiornamenti: classe, come Settings, per un controllo nuovo a ogni apertura. */
     class Updates : Overlay
+    /** Bozza AI da [start]: classe, come Edit, per un ViewModel nuovo a ogni apertura. */
+    class Draft(val start: DraftStart) : Overlay
     data object ComingSoon : Overlay
 }
 
@@ -341,7 +345,7 @@ private fun Shell(
                         Tab.INSERT -> InsertScreen(
                             vm = viewModel(factory = InsertViewModel.factory(db, container.writer, container.prefs)),
                             onOpenAmount = { prefill, kind -> overlay = Overlay.Amount(prefill, kind) },
-                            onOpenComingSoon = { overlay = Overlay.ComingSoon },
+                            onOpenDraft = { overlay = Overlay.Draft(it) },
                             onOpenMenu = apriMenu,
                             offline = syncState == SyncState.Offline,
                             snackbar = conferma,
@@ -422,6 +426,17 @@ private fun Shell(
                             onBack = { overlay = null },
                             modifier = Modifier.safeDrawingPadding(),
                         )
+                    }
+                }
+                is Overlay.Draft -> ViewModelScope(stato, ShellState.PAGINA, pagina) {
+                    // Segnaposto: la schermata di attesa e riepilogo arriva con il passo successivo
+                    val bozza: DraftViewModel = viewModel(factory = container.draftFactory(db))
+                    LaunchedEffect(bozza) { bozza.start(pagina.start.photo, pagina.start.phrase) }
+                    Surface(Modifier.fillMaxSize().safeDrawingPadding(), color = MaterialTheme.colorScheme.background) {
+                        Column(Modifier.padding(24.dp)) {
+                            Text("Analisi in corso", style = MaterialTheme.typography.titleMedium)
+                            Button(onClick = { bozza.cancel(); overlay = null }) { Text("Annulla") }
+                        }
                     }
                 }
                 is Overlay.Gallery -> GalleryScreen(pagina.paths, pagina.start, onClose = { overlay = null })

@@ -1,0 +1,170 @@
+package it.finanze.app.ui.draft
+
+import android.Manifest
+import android.content.Context
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.net.Uri
+import android.provider.Settings
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.camera.core.CameraSelector
+import androidx.camera.core.ImageCapture
+import androidx.camera.core.ImageCaptureException
+import androidx.camera.core.ImageProxy
+import androidx.camera.core.Preview
+import androidx.camera.lifecycle.ProcessCameraProvider
+import androidx.camera.view.PreviewView
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawingPadding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material3.Button
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalLifecycleOwner
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.viewinterop.AndroidView
+import androidx.core.content.ContextCompat
+import androidx.compose.runtime.LaunchedEffect
+
+/**
+ * Fotocamera a tutto schermo con una guida per inquadrare lo scontrino; lo scatto esce già compresso
+ * (lato lungo 2048 px, JPEG 85). Senza il permesso mostra un messaggio con il pulsante per le impostazioni.
+ */
+@Composable
+fun CaptureScreen(onPhoto: (ByteArray) -> Unit, onClose: () -> Unit) {
+    val context = LocalContext.current
+    var granted by remember {
+        mutableStateOf(ContextCompat.checkSelfPermission(context, Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED)
+    }
+    var asked by remember { mutableStateOf(false) }
+    val ask = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted = it }
+    LaunchedEffect(Unit) {
+        if (!granted && !asked) {
+            asked = true
+            ask.launch(Manifest.permission.CAMERA)
+        }
+    }
+    Box(Modifier.fillMaxSize().background(Color.Black)) {
+        if (granted) Camera(onPhoto) else NoPermission(context)
+        IconButton(onClick = onClose, Modifier.safeDrawingPadding().padding(8.dp).align(Alignment.TopStart)) {
+            Icon(Icons.Rounded.Close, contentDescription = "Chiudi", tint = Color.White)
+        }
+    }
+}
+
+@Composable
+private fun NoPermission(context: Context) {
+    Column(
+        Modifier.fillMaxSize().padding(32.dp),
+        verticalArrangement = Arrangement.Center,
+        horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
+        Text(
+            "Serve il permesso della fotocamera per fotografare lo scontrino.",
+            color = Color.White,
+            textAlign = TextAlign.Center,
+            style = MaterialTheme.typography.bodyLarge,
+        )
+        TextButton(onClick = {
+            context.startActivity(
+                Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.fromParts("package", context.packageName, null))
+                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+            )
+        }) { Text("Apri le impostazioni") }
+    }
+}
+
+@Composable
+private fun Camera(onPhoto: (ByteArray) -> Unit) {
+    val context = LocalContext.current
+    val lifecycle = LocalLifecycleOwner.current
+    val capture = remember { ImageCapture.Builder().setCaptureMode(ImageCapture.CAPTURE_MODE_MAXIMIZE_QUALITY).build() }
+    var failed by remember { mutableStateOf(false) }
+    val preview = remember { PreviewView(context).apply { scaleType = PreviewView.ScaleType.FIT_CENTER } }
+
+    LaunchedEffect(lifecycle) {
+        val future = ProcessCameraProvider.getInstance(context)
+        future.addListener({
+            try {
+                val provider = future.get()
+                val p = Preview.Builder().build().also { it.setSurfaceProvider(preview.surfaceProvider) }
+                provider.unbindAll()
+                provider.bindToLifecycle(lifecycle, CameraSelector.DEFAULT_BACK_CAMERA, p, capture)
+            } catch (e: Exception) {
+                failed = true
+            }
+        }, ContextCompat.getMainExecutor(context))
+    }
+
+    Box(Modifier.fillMaxSize()) {
+        AndroidView({ preview }, Modifier.fillMaxSize())
+        // Guida: lo scontrino sta in piedi, stretto e lungo
+        Box(
+            Modifier.align(Alignment.Center).fillMaxHeight(0.7f).fillMaxWidth(0.6f)
+                .border(BorderStroke(2.dp, Color.White.copy(alpha = 0.8f)), RoundedCornerShape(12.dp)),
+        )
+        Column(
+            Modifier.align(Alignment.BottomCenter).navigationBarsPadding().padding(bottom = 24.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            Text(
+                if (failed) "La fotocamera non si avvia." else "Inquadra tutto lo scontrino",
+                color = Color.White,
+                style = MaterialTheme.typography.bodyMedium,
+            )
+            Button(
+                onClick = {
+                    capture.takePicture(
+                        ContextCompat.getMainExecutor(context),
+                        object : ImageCapture.OnImageCapturedCallback() {
+                            override fun onCaptureSuccess(image: ImageProxy) {
+                                val bytes = try {
+                                    compressForDraft(image.toBitmap(), image.imageInfo.rotationDegrees)
+                                } finally {
+                                    image.close()
+                                }
+                                onPhoto(bytes)
+                            }
+
+                            override fun onError(exception: ImageCaptureException) {
+                                failed = true
+                            }
+                        },
+                    )
+                },
+                enabled = !failed,
+                shape = CircleShape,
+                modifier = Modifier.size(72.dp),
+            ) {}
+        }
+    }
+}

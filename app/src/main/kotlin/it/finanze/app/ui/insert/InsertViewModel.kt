@@ -59,6 +59,9 @@ data class InsertUi(
     val loaded: Boolean = true,
 )
 
+/** Come si avvia una bozza da Inserisci: scrivendo, fotografando lo scontrino o dettando. */
+enum class InsertInput { PHRASE, PHOTO, VOICE }
+
 sealed interface InsertEvent {
     /** Abituale salvata con un tocco; [entryKey] è la tessera da far lampeggiare. */
     data class Saved(val localId: String, val message: String, val entryKey: String? = null) : InsertEvent
@@ -137,6 +140,14 @@ class InsertViewModel(
 ) : ViewModel() {
 
     private val kind = MutableStateFlow(TxKind.EXPENSE)
+    private val _input = MutableStateFlow<InsertInput?>(null)
+    private val _photo = MutableStateFlow<ByteArray?>(null)
+
+    /** Ingresso aperto ora (fotocamera o foglio della frase), se c'è. Sopravvive alla rotazione. */
+    val input: StateFlow<InsertInput?> = _input
+
+    /** Scatto già compresso, in attesa della frase facoltativa. */
+    val photo: StateFlow<ByteArray?> = _photo
     private val adesso = MutableStateFlow(clock())
     private val ultimoSalvataggio = mutableMapOf<String, Long>()
     private val _events = Channel<InsertEvent>(Channel.BUFFERED)
@@ -204,6 +215,22 @@ class InsertViewModel(
         // Prima dei dati veri non si annuncia né "database vuoto" né "nessuna abituale"
         InsertUi(TxKind.EXPENSE, emptyList(), 0, 0, 0, 0, hasData = true, loaded = false),
     )
+
+    fun open(ingresso: InsertInput) {
+        _photo.value = null
+        _input.value = ingresso
+    }
+
+    /** Lo scatto è fatto: si passa alla frase facoltativa ("Chi ha preso cosa?"). */
+    fun photoTaken(jpeg: ByteArray) {
+        _photo.value = jpeg
+        _input.value = InsertInput.PHRASE
+    }
+
+    fun closeInput() {
+        _input.value = null
+        _photo.value = null
+    }
 
     fun selectKind(k: TxKind) {
         kind.value = k

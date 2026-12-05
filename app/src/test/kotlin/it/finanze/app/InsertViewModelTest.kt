@@ -17,6 +17,7 @@ import it.finanze.app.prefs.UserPrefs
 import it.finanze.app.ui.components.TxKind
 import it.finanze.app.ui.insert.InsertEvent
 import it.finanze.app.ui.insert.InsertUi
+import it.finanze.app.ui.insert.InsertInput
 import it.finanze.app.ui.insert.InsertViewModel
 import it.finanze.app.ui.insert.monthChangeText
 import it.finanze.app.ui.insert.statusText
@@ -31,6 +32,7 @@ import kotlinx.coroutines.test.setMain
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import org.junit.After
+import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -276,5 +278,35 @@ class InsertViewModelTest {
         assertEquals("+25%", monthChangeText(month = 125_00, previous = 100_00))
         assertEquals("0%", monthChangeText(month = 100_00, previous = 100_00))
         assertNull(monthChangeText(month = 100_00, previous = 0))
+    }
+
+    @Test
+    fun ScriviApreLaFraseSenzaFoto() {
+        val vm = vm()
+        assertNull(vm.input.value)
+        vm.open(InsertInput.PHRASE)
+        assertEquals(InsertInput.PHRASE, vm.input.value)
+        assertNull(vm.photo.value)
+    }
+
+    @Test
+    fun VoceApreLaFraseConLaDettatura() {
+        val vm = vm()
+        vm.open(InsertInput.VOICE)
+        assertEquals(InsertInput.VOICE, vm.input.value)
+    }
+
+    @Test
+    fun FotoApreLaFotocameraEDopoLoScattoLaFraseConLaFoto() {
+        val vm = vm()
+        vm.open(InsertInput.PHOTO)
+        assertEquals(InsertInput.PHOTO, vm.input.value)
+        val scatto = byteArrayOf(1, 2, 3)
+        vm.photoTaken(scatto)
+        assertEquals(InsertInput.PHRASE, vm.input.value)
+        assertArrayEquals(scatto, vm.photo.value)
+        vm.closeInput()
+        assertNull(vm.input.value)
+        assertNull(vm.photo.value)
     }
 }

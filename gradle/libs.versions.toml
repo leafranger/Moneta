@@ -26,6 +26,8 @@ androidx-test-runner = "1.6.2"
 mlkit-text = "16.0.1"
 # 0.17 e successive richiedono Kotlin 2.3, quindi KSP2 e Room 2.7, che cambiano i tempi dei flussi di Room (2 test rotti)
 litertlm = "0.16.1"
+# Fotocamera per lo scontrino (CameraX)
+camerax = "1.5.3"
 
 [libraries]
 serialization-json = { module = "org.jetbrains.kotlinx:kotlinx-serialization-json", version.ref = "serialization" }
@@ -64,6 +66,10 @@ androidx-test-core = { module = "androidx.test:core-ktx", version.ref = "android
 androidx-test-ext = { module = "androidx.test.ext:junit-ktx", version.ref = "androidx-test-ext" }
 androidx-test-runner = { module = "androidx.test:runner", version.ref = "androidx-test-runner" }
 mlkit-text = { module = "com.google.mlkit:text-recognition", version.ref = "mlkit-text" }
+camerax-core = { module = "androidx.camera:camera-core", version.ref = "camerax" }
+camerax-camera2 = { module = "androidx.camera:camera-camera2", version.ref = "camerax" }
+camerax-lifecycle = { module = "androidx.camera:camera-lifecycle", version.ref = "camerax" }
+camerax-view = { module = "androidx.camera:camera-view", version.ref = "camerax" }
 litertlm = { module = "com.google.ai.edge.litertlm:litertlm-android", version.ref = "litertlm" }
 
 [plugins]

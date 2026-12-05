@@ -9,6 +9,7 @@ import it.finanze.app.SessionHooks
 import it.finanze.app.ui.components.TxKind
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.runBlocking
+import it.finanze.app.ui.draft.DraftStart
 import it.finanze.app.ui.shell.Overlay
 import it.finanze.app.ui.shell.ShellState
 import org.junit.Assert.assertEquals
@@ -164,5 +165,27 @@ class ShellStateTest {
         hooks.beforeClose()
         // Nessuna azione registrata: la shell chiusa non viene più toccata
         assertTrue(stato.overlay != null)
+    }
+
+    @Test
+    fun draftNonEPuntoSicuro() {
+        val stato = ShellState()
+        assertTrue(stato.atSafePoint)
+        stato.overlay = Overlay.Draft(DraftStart(photo = null, phrase = "Spritz con Nicola"))
+        assertFalse(stato.atSafePoint)
+    }
+
+    @Test
+    fun ilBloccoSvuotaLaBozzaAperta() = runBlocking {
+        val hooks = SessionHooks(Dispatchers.Unconfined)
+        val stato = ShellState(hooks)
+        val chiave = Any()
+        // Il ViewModel della bozza sta nell'archivio della pagina, come ogni altra pagina
+        val store = stato.storeFor(ShellState.PAGINA, chiave)
+        val vm = sonda(store)
+        stato.overlay = Overlay.Draft(DraftStart(null, "Pizza"))
+        hooks.beforeClose()
+        assertTrue(vm.chiuso)
+        assertNull(stato.overlay)
     }
 }

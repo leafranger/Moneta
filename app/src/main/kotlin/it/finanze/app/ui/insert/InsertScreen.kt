@@ -49,7 +49,13 @@ import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.compose.runtime.collectAsState
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 import it.finanze.app.domain.QuickEntry
+import it.finanze.app.ui.draft.CaptureScreen
+import it.finanze.app.ui.draft.DraftStart
+import it.finanze.app.ui.draft.PhraseSheet
 import it.finanze.app.ui.components.AnimatedAmount
 import it.finanze.app.ui.components.EmptyState
 import it.finanze.app.ui.components.MonetaTopBar
@@ -71,14 +77,14 @@ private const val AGGIORNA_OROLOGIO_MS = 30_000L
 /**
  * Schermata iniziale (spec §8.1): totali di oggi e del mese, tipo, abituali a un tocco, "+ Importo".
  * [onOpenAmount] apre il tastierino (precompilato o no) per il tipo scelto; Scrivi, Foto e Voce
- * aprono il foglio "In arrivo" con [onOpenComingSoon]; [offline] lo decide la shell.
+ * aprono la fotocamera o il foglio della frase e poi [onOpenDraft]; [offline] lo decide la shell.
  * [snackbar] è la conferma con "Annulla": la shell la condivide con i salvataggi da "+ Importo".
  */
 @Composable
 fun InsertScreen(
     vm: InsertViewModel,
     onOpenAmount: (QuickEntry?, TxKind) -> Unit,
-    onOpenComingSoon: () -> Unit,
+    onOpenDraft: (DraftStart) -> Unit,
     onOpenMenu: () -> Unit,
     offline: Boolean,
     modifier: Modifier = Modifier,
@@ -102,6 +108,25 @@ fun InsertScreen(
                 is InsertEvent.OpenAmount -> apriImporto(e.prefill, tipo)
             }
         }
+    }
+    val ingresso by vm.input.collectAsState()
+    val scatto by vm.photo.collectAsState()
+    when (ingresso) {
+        InsertInput.PHOTO -> Dialog(
+            onDismissRequest = vm::closeInput,
+            properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false),
+        ) { CaptureScreen(onPhoto = vm::photoTaken, onClose = vm::closeInput) }
+        InsertInput.PHRASE, InsertInput.VOICE -> PhraseSheet(
+            hasPhoto = scatto != null,
+            startVoice = ingresso == InsertInput.VOICE,
+            onAnalyze = { frase ->
+                val start = DraftStart(scatto, frase)
+                vm.closeInput()
+                onOpenDraft(start)
+            },
+            onDismiss = vm::closeInput,
+        )
+        null -> Unit
     }
     LaunchedEffect(vm) {
         while (true) {
@@ -146,7 +171,7 @@ fun InsertScreen(
                     BarraInBasso(
                         onImporto = { onOpenAmount(null, ui.kind) },
                         colori = colori,
-                        onInArrivo = onOpenComingSoon,
+                        onInput = vm::open,
                     )
                 }
             }
@@ -234,7 +259,7 @@ private fun Abituali(
 }
 
 @Composable
-private fun BarraInBasso(onImporto: () -> Unit, colori: KindColors, onInArrivo: () -> Unit) {
+private fun BarraInBasso(onImporto: () -> Unit, colori: KindColors, onInput: (InsertInput) -> Unit) {
     Row(
         Modifier.fillMaxWidth().padding(bottom = 12.dp),
         horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -250,14 +275,14 @@ private fun BarraInBasso(onImporto: () -> Unit, colori: KindColors, onInArrivo: 
             Spacer(Modifier.width(6.dp))
             Text("Importo", style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.SemiBold, fontSize = 15.sp)
         }
-        PulsanteInArrivo(Icons.Rounded.Edit, "Scrivi", onInArrivo)
-        PulsanteInArrivo(Icons.Rounded.PhotoCamera, "Foto", onInArrivo)
-        PulsanteInArrivo(Icons.Rounded.Mic, "Voce", onInArrivo)
+        PulsanteIngresso(Icons.Rounded.Edit, "Scrivi") { onInput(InsertInput.PHRASE) }
+        PulsanteIngresso(Icons.Rounded.PhotoCamera, "Foto") { onInput(InsertInput.PHOTO) }
+        PulsanteIngresso(Icons.Rounded.Mic, "Voce") { onInput(InsertInput.VOICE) }
     }
 }
 
 @Composable
-private fun PulsanteInArrivo(icon: ImageVector, descrizione: String, onClick: () -> Unit) {
+private fun PulsanteIngresso(icon: ImageVector, descrizione: String, onClick: () -> Unit) {
     FilledIconButton(
         onClick = onClick,
         shape = RoundedCornerShape(16.dp),

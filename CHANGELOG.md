@@ -7,6 +7,9 @@ Le note di ogni versione diventano il testo della release su GitHub e compaiono 
 
 ## [Non rilasciato]
 
+### Novità
+- In Inserisci, "Scrivi", "Foto" e "Voce" non dicono più "In arrivo": puoi scrivere o dettare una frase, oppure fotografare uno scontrino, e avviare l'analisi. Per la foto e per la dettatura l'app chiede il permesso della fotocamera e del microfono solo quando li usi.
+
 ## [0.3.3] - 2026-12-04
 
 ### Correzioni

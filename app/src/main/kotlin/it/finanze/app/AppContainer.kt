@@ -36,6 +36,20 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import androidx.lifecycle.ViewModelProvider
+import androidx.lifecycle.viewmodel.initializer
+import androidx.lifecycle.viewmodel.viewModelFactory
+import it.finanze.app.draft.DraftRepository
+import it.finanze.app.draft.engine.DraftEngine
+import it.finanze.app.draft.engine.GeminiEngine
+import it.finanze.app.draft.engine.LiteRtRuntime
+import it.finanze.app.draft.engine.ModelStore
+import it.finanze.app.draft.engine.OnDeviceEngine
+import it.finanze.app.draft.engine.RuleParser
+import it.finanze.app.draft.engine.recognizeText
+import it.finanze.app.draft.loadCatalog
+import it.finanze.app.ui.draft.DraftViewModel
+import okhttp3.HttpUrl.Companion.toHttpUrl
 import java.io.File
 import it.finanze.app.security.tokenFingerprint as fingerprintOf
 
@@ -72,6 +86,45 @@ class AppContainer(private val context: Context, scope: CoroutineScope) {
     val session = SessionHooks()
 
     private var db: FinanzeDatabase? = null
+    /** Modello sul telefono per la bozza (scaricato o importato dall'utente). */
+    val models = ModelStore(File(context.filesDir, "modello"))
+    private var runtime: LiteRtRuntime? = null
+    private var runtimePath: String? = null
+
+    private val onDeviceEngine: DraftEngine = OnDeviceEngine(
+        ocr = ::recognizeText,
+        runtime = {
+            models.installed()?.let { m ->
+                runtime?.takeIf { runtimePath == m.file.path }
+                    ?: LiteRtRuntime(m.file.path, context.cacheDir.path).also {
+                        runtime?.close()
+                        runtime = it
+                        runtimePath = m.file.path
+                    }
+            }
+        },
+        rules = RuleParser(),
+    )
+
+    /** Gemini solo se scelto e dopo l'avviso accettato; altrimenti nessuna richiesta esce verso Google. */
+    private val geminiEngine = GeminiEngine(GeminiEngine.BASE_URL.toHttpUrl(), key = { secrets.loadGeminiKey() })
+
+    /** ViewModel della bozza per il database [db] della sessione; il motore si sceglie a ogni analisi. */
+    fun draftFactory(db: FinanzeDatabase): ViewModelProvider.Factory = viewModelFactory {
+        initializer {
+            DraftViewModel(
+                engineFor = {
+                    if (prefs.engine == UserPrefs.ENGINE_GEMINI && prefs.geminiWarningAccepted) geminiEngine else onDeviceEngine
+                },
+                fallback = onDeviceEngine,
+                catalog = { loadCatalog(db) },
+                repo = DraftRepository(db = { db }, images = images),
+                writer = writer,
+                clock = { System.currentTimeMillis() },
+            )
+        }
+    }
+
     val writer = LocalWriter(db = ::database, clock = { System.currentTimeMillis() / 1000 })
     private var token: String? = null
     private var runner: SyncRunner? = null
