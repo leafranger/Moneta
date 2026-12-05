@@ -180,8 +180,8 @@ class OllamaEngine(
         /** Al primo uso Ollama carica il modello in memoria: lettura e chiamata hanno tempi lunghi. */
         fun defaultClient(): OkHttpClient = OkHttpClient.Builder()
             .connectTimeout(15, TimeUnit.SECONDS)
-            .readTimeout(180, TimeUnit.SECONDS)
-            .callTimeout(240, TimeUnit.SECONDS)
+            .readTimeout(300, TimeUnit.SECONDS)
+            .callTimeout(330, TimeUnit.SECONDS)
             .build()
 
         /** "PC di casa" scelto senza indirizzo o modello: fallisce subito e la bozza passa al telefono. */

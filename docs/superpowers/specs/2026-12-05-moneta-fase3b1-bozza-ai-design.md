@@ -281,7 +281,7 @@ dall'utente dietro lo stesso reverse proxy di ezBookkeeping.
   Il banner dice "N bozze in attesa del PC" quando ce n'è almeno una.
 - **Errori veri del PC** (401/403 header rifiutato, 404 modello assente, altro 4xx/5xx, risposta illeggibile): niente coda,
   si passa al motore del telefono come per Gemini, con il diario "PC di casa: <motivo breve>; analisi sul telefono".
-- **Tempi.** Connessione 15 s, lettura 180 s, chiamata 240 s: al primo uso Ollama carica il modello.
+- **Tempi.** Connessione 15 s, lettura 300 s, chiamata 330 s: al primo uso Ollama carica il modello, e un modello multimodale da 7B ci mette oltre un minuto.
 - Con il motore "PC di casa" nessuna richiesta va a Google; con "telefono" nessuna va al PC.
 
 ## 9. La bozza non si perde
