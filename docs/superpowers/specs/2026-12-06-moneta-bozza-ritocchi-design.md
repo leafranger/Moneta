@@ -48,8 +48,7 @@ PC con Whisper): servizio in più, non funziona fuori casa oggi.
     `RigaScelta` in `TransactionForm.kt`): per ogni riga testo, importo (tastierino `KeypadSheet` come in Modifica
     transazione) e chip del ruolo (`RoleChipMenu`, con quote, "Pagato da" e "Nuova persona" come oggi); "Aggiungi riga";
     eliminazione di una riga;
-  - `TransactionForm` con le righe `CATEGORY`, `PLACE`, `ACCOUNT`, `WHEN`, `TAGS` (+ `TIME_ZONE` se attivo in
-    Impostazioni). Niente `ITEM` (al suo posto ci sono le righe), `NOTE`, `HIDE_AMOUNT`, `PICTURES`.
+  - `TransactionForm` con le righe `CATEGORY`, `PLACE`, `ACCOUNT`, `WHEN`, `TAGS`. Niente `TIME_ZONE` (la bozza non ha un fuso: alla conferma vale quello del telefono), niente `ITEM` (al suo posto ci sono le righe), `NOTE`, `HIDE_AMOUNT`, `PICTURES`.
 - Categoria e negozio aprono `CategoryPickerSheet` e `RicercaNegozi` come in `ui/edit/EditScreen.kt`; un negozio nuovo
   scritto lì diventa `Draft.place` con `placeTagId = null` (come un negozio nuovo proposto dal motore).
 - Un **adattatore** puro, testabile: `Draft` + `Catalog` + scelte → `AmountUi`/`AmountChoices`, e `FormActions` che
