@@ -1,0 +1,54 @@
+# Changelog
+
+Le novità di Moneta, versione per versione, scritte per chi usa l'app.
+Formato: [Keep a Changelog](https://keepachangelog.com/it/1.1.0/); versioni [semver](https://semver.org/lang/it/)
+(sotto la 1.0: l'ultimo numero sale durante una fase, quello di mezzo a fine fase).
+Le note di ogni versione diventano il testo della release su GitHub e compaiono nella pagina Aggiornamenti dell'app.
+
+## [Non rilasciato]
+
+## [0.3.3] - 2026-12-04
+
+### Correzioni
+- Dopo "Accedi senza login" (o dopo "Esci") la schermata di accesso non ricompare più girando il telefono.
+- Dopo il blocco, la schermata di accesso riparte pulita dal nome utente e dalla password.
+- Il campo dell'accesso si chiama "Nome utente o email". Se il server non è raggiungibile, "Accedi senza login" è ben in vista.
+- Nel modulo di modifica, sotto le miniature delle foto compare il motivo per cui una foto non si vede (accedi, si scarica a casa, oltre i giorni di conservazione).
+- Foto con un indirizzo non riconosciuto non fanno più chiudere l'app.
+- "Esci" non può più essere annullato da un rinnovo dell'accesso in corso, e un accesso rifiutato per un vecchio codice non chiude più quello nuovo.
+- Il download delle foto non segue più i reindirizzamenti e scarta le risposte che non sono immagini.
+
+## [0.3.2] - 2026-12-04
+
+### Novità
+- **Avviso di aggiornamento**: all'apertura Moneta controlla se c'è una versione nuova e lo dice con un avviso in basso; "Aggiorna" porta dritto alla pagina Aggiornamenti.
+- **Pagina Aggiornamenti più pulita**: la versione installata in grande, lo stato solo quando c'è qualcosa da fare, ultimo controllo e scadenza dell'accesso in una riga.
+- **Novità per versione** in riquadri che si aprono con un tocco, dalla più recente (già aperta); si vedono le ultime 11 versioni.
+
+## [0.3.1] - 2026-12-04
+
+### Correzioni
+- Aggiornamenti: se l'accesso a GitHub è già scaduto, la pagina lo dice e spiega come rimediare.
+- Aggiornamenti: l'etichetta "nuova" nel menu compare solo dove l'aggiornamento si può installare.
+
+### Da sapere
+- È la prima versione arrivata dall'app: se la stai leggendo dopo averla installata dalla pagina Aggiornamenti, il sistema funziona.
+
+## [0.3.0] - 2026-12-04
+
+### Novità
+- **Aggiornamenti dall'app**: nuova voce "Aggiornamenti" nel menu laterale, con la versione installata, il controllo delle versioni nuove, il download e l'installazione con un tocco, e le novità di ogni versione (visibili anche offline).
+- **Accesso all'account web** con nome utente e password, anche con il codice 2FA; si può entrare anche senza.
+- **Foto delle transazioni**: miniature vere e galleria a schermo intero con zoom, anche senza rete.
+- **Icone personalizzate delle categorie**, uguali a quelle della web UI.
+- **Impostazioni**: account web, quanti giorni tenere le foto, spazio occupato e "Libera spazio"; nel menu laterale il nome del profilo.
+- Modifica ed eliminazione delle transazioni già sincronizzate, con i conflitti da risolvere a mano scegliendo la versione da tenere.
+- Invio al server delle spese salvate sul telefono e dei negozi nuovi, senza doppioni, e download delle novità.
+- Inserimento rapido con le spese abituali, categorie a due livelli con icone, sblocco con impronta o PIN e dati cifrati sul telefono.
+
+### Correzioni
+- Lo zoom delle foto funziona sulle pagine sfogliate e la memoria delle immagini si svuota al blocco.
+- Lo spazio delle foto si aggiorna subito dopo la cancellazione.
+
+### Da sapere
+- Questa è la prima versione firmata con la chiave delle release: chi ha installato Moneta via adb deve disinstallarla una volta (con la coda di invio vuota) e installare questa. Dalla prossima, gli aggiornamenti arrivano dall'app.

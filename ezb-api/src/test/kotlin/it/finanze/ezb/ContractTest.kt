@@ -38,6 +38,11 @@ class ContractTest {
     }
 
     @Test
+    fun profiloConTokenApi() = runBlocking {
+        assertTrue(client().profile().username.isNotBlank())
+    }
+
+    @Test
     fun letturaCompleta() = runBlocking {
         val c = client()
         val nomiConti = c.accounts().flatMap { listOf(it) + it.subAccounts }.map { it.name }

@@ -5,9 +5,18 @@ import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
 import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
+import it.finanze.app.AppContainer
 import it.finanze.app.data.local.AccountEntity
 import it.finanze.app.data.local.CategoryEntity
 import it.finanze.app.data.local.FinanzeDatabase
+import it.finanze.app.data.local.ImageKind
+import it.finanze.app.images.ImageStore
+import it.finanze.app.session.SessionStatus
+import java.time.format.DateTimeFormatter
+import java.util.Locale
+import kotlinx.coroutines.flow.flatMapLatest
+import kotlinx.coroutines.flow.flow
+import kotlin.math.roundToLong
 import it.finanze.app.data.local.MetaKeys
 import it.finanze.app.data.local.OutboxOp
 import it.finanze.app.data.local.OutboxStatus
@@ -28,6 +37,7 @@ import it.finanze.app.ui.transactions.Riferimenti as TxRiferimenti
 import it.finanze.app.ui.transactions.buildTxRow
 import java.time.Instant
 import java.time.ZoneId
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.catch
@@ -58,12 +68,43 @@ data class SettingsUi(
     val pendingPlaces: Int = 0,
     /** Ultimo errore di invio, "spesa: motivo"; null se l'ultimo giro è andato bene. */
     val lastPushError: String? = null,
+    /** Sessione web: serve a foto e icone personalizzate. */
+    val session: SessionStatus = SessionStatus.None,
+    /** Giorni di foto tenuti sul telefono (0 = sempre). */
+    val photoDays: Int = 60,
+    /** Spazio occupato dalle foto salvate. */
+    val photoBytes: Long = 0,
 )
+
+private val FormatoScadenza = DateTimeFormatter.ofPattern("d MMM", Locale.ITALIAN)
+
+/** Riga di stato dell'account web: "Accesso come Mirko · scade il 3 gen", "Non hai fatto l'accesso" o "Accesso scaduto". */
+fun accountLine(status: SessionStatus, zone: ZoneId): String = when (status) {
+    is SessionStatus.Valid -> {
+        val nome = status.nickname.ifBlank { status.username }
+        val scade = FormatoScadenza.format(Instant.ofEpochSecond(status.expiresAt).atZone(zone)).replace(".", "")
+        "Accesso come $nome · scade il $scade"
+    }
+    SessionStatus.None -> "Non hai fatto l'accesso"
+    SessionStatus.Expired -> "Accesso scaduto"
+}
+
+/** Spazio leggibile in MB (1 MB = 1.048.576 byte): una cifra decimale sotto i 10 MB, interi sopra. */
+fun formatBytes(bytes: Long): String {
+    val mb = bytes / 1_048_576.0
+    return when {
+        bytes == 0L -> "0 MB"
+        mb < 9.95 -> String.format(Locale.ITALIAN, "%.1f MB", mb)
+        else -> "${mb.roundToLong()} MB"
+    }
+}
 
 /** Una transazione ferma in coda: [reason] è il motivo dell'errore, "Conflitto" per i conflitti. */
 data class SyncProblem(val localId: String, val title: String, val reason: String, val conflict: Boolean)
 
 private data class Preferenze(val lock: Int, val undo: Int, val ridotte: Boolean, val fuso: Boolean)
+
+private data class Account(val session: SessionStatus, val photoDays: Int, val photoBytes: Long)
 
 private data class Riferimenti(
     val categories: List<CategoryEntity>,
@@ -91,6 +132,10 @@ private fun csv(s: String?) = s.orEmpty().split(',').filter { it.isNotEmpty() }
 class SettingsViewModel(
     private val db: FinanzeDatabase,
     private val prefs: UserPrefs,
+    private val images: ImageStore,
+    sessionStatus: StateFlow<SessionStatus>,
+    private val uscita: suspend () -> Unit,
+    private val requestImages: () -> Unit,
     private val clock: () -> Long = { System.currentTimeMillis() },
     private val zone: ZoneId = ZoneId.of("Europe/Rome"),
 ) : ViewModel() {
@@ -130,7 +175,14 @@ class SettingsViewModel(
         db.outboxDao().observeStopped(),
     ) { s, ferme -> s.copy(ferme = ferme) }
 
-    val ui: StateFlow<SettingsUi> = combine(preferenze, riferimenti, scelte, storico, sync) { p, rif, (fissate, senzaTocco, predefinito), stor, s ->
+    private val account = combine(
+        sessionStatus,
+        prefs.changes.map { prefs.photoRetentionDays },
+        images.version.flatMapLatest { flow { emit(db.cachedImageDao().totalBytes(ImageKind.PICTURE)) } },
+        ::Account,
+    )
+
+    val ui: StateFlow<SettingsUi> = combine(preferenze, riferimenti, scelte, storico, combine(sync, account, ::Pair)) { p, rif, (fissate, senzaTocco, predefinito), stor, (s, acc) ->
         val adesso = clock() / 1000
         val gruppo = Places.groupId(rif.groups)
         val luoghi = rif.tags.filter { it.groupId == gruppo }.map { it.id }.toSet()
@@ -163,13 +215,16 @@ class SettingsViewModel(
             problemList = elencoProblemi(s.ferme, rif),
             pendingPlaces = s.pendingPlaces,
             lastPushError = s.lastPushError,
+            session = acc.session,
+            photoDays = acc.photoDays,
+            photoBytes = acc.photoBytes,
         )
     }.catch {
         // Database chiuso dal blocco: resta l'ultimo stato, la pagina se ne sta andando
     }.stateIn(
         viewModelScope,
         SharingStarted.Eagerly,
-        SettingsUi(prefs.lockTimeoutSeconds, prefs.undoSeconds, prefs.reducedMotion, prefs.showTimeZone),
+        SettingsUi(prefs.lockTimeoutSeconds, prefs.undoSeconds, prefs.reducedMotion, prefs.showTimeZone, session = sessionStatus.value, photoDays = prefs.photoRetentionDays),
     )
 
     private fun elencoProblemi(ferme: List<StoppedRow>, rif: Riferimenti): List<SyncProblem> {
@@ -211,6 +266,35 @@ class SettingsViewModel(
     fun setDirectSave(key: String, enabled: Boolean) =
         aggiornaElenco(MetaKeys.NO_DIRECT_SAVE) { if (enabled) it - key else (it - key) + key }
 
+    /** Cambia la durata delle foto e fa partire un giro di immagini (il nuovo limite vale subito). */
+    fun setRetention(days: Int) {
+        prefs.photoRetentionDays = days
+        requestImages()
+    }
+
+    /** Cancella le foto salvate (file e indice); le icone restano. Si riscaricano alla prossima sincronizzazione. */
+    fun clearPictures() {
+        viewModelScope.launch {
+            // Prima le righe dell'indice, poi i file: il cambio di versione dell'archivio rilegge lo spazio a righe già tolte
+            db.cachedImageDao().deleteKind(ImageKind.PICTURE)
+            images.deleteAll(ImageKind.PICTURE)
+        }
+    }
+
+    /** Esce dall'account web (le foto salvate restano) e poi chiama [onLoggedOut]. */
+    fun logout(onLoggedOut: () -> Unit) {
+        viewModelScope.launch {
+            try {
+                uscita()
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                // L'uscita sul server non riuscita non deve lasciare l'utente nelle Impostazioni
+            }
+            onLoggedOut()
+        }
+    }
+
     fun setDefaultAccount(id: String) {
         viewModelScope.launch { meta.put(MetaKeys.DEFAULT_ACCOUNT, id) }
     }
@@ -223,8 +307,13 @@ class SettingsViewModel(
 
     companion object {
         /** Fabbrica per la shell, da passare a viewModel(factory = ...). */
-        fun factory(db: FinanzeDatabase, prefs: UserPrefs): ViewModelProvider.Factory = viewModelFactory {
-            initializer { SettingsViewModel(db, prefs) }
+        fun factory(db: FinanzeDatabase, container: AppContainer): ViewModelProvider.Factory = viewModelFactory {
+            initializer {
+                SettingsViewModel(
+                    db, container.prefs, container.images, container.sessions.status,
+                    uscita = container.sessions::logout, requestImages = container::requestImages,
+                )
+            }
         }
     }
 }

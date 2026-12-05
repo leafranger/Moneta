@@ -3,7 +3,9 @@ package it.finanze.app
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import it.finanze.app.data.local.AccountEntity
+import it.finanze.app.data.local.CachedImageEntity
 import it.finanze.app.data.local.FinanzeDatabase
+import it.finanze.app.data.local.ImageKind
 import it.finanze.app.data.local.LocalChange
 import it.finanze.app.data.local.LocalWriter
 import it.finanze.app.data.local.OutboxEntity
@@ -53,6 +55,47 @@ class DaosTest {
             sourceAccountId = "1", destinationAccountId = null, sourceAmount = 100, destinationAmount = null,
             hideAmount = false, tagIds = "", comment = comment, syncStatus = status, baseHash = null, localUpdatedAt = 0,
         )
+
+    @Test
+    fun fotoNellaFinestra() = runBlocking {
+        val ora = 1_796_047_500L
+        val giorno = 86_400L
+        val dao = db.transactionDao()
+        fun conFoto(id: String, giorni: Int, vararg foto: String) = tx("L$id", id, time = ora - giorni * giorno).copy(
+            pictures = Json.encodeToString(
+                kotlinx.serialization.builtins.ListSerializer(PictureDto.serializer()),
+                foto.map { PictureDto(it, "http://server/pictures/$it.jpg") },
+            ),
+        )
+        dao.insertLocal(conFoto("1", 10, "a", "b"))
+        dao.insertLocal(conFoto("2", 100, "c"))
+        dao.insertLocal(tx("L3", "3", time = ora - 5 * giorno))
+        // Non ancora sul server: nessuna foto da scaricare
+        dao.insertLocal(conFoto("4", 1, "d").copy(localId = "L4", remoteId = null))
+
+        val dentro = dao.picturesInWindow(ora - 60 * giorno)
+        assertEquals(listOf("pictures/a.jpg", "pictures/b.jpg"), dentro.map { it.path })
+        assertEquals(listOf("1", "1"), dentro.map { it.transactionRemoteId })
+        assertEquals(ora - 10 * giorno, dentro.first().transactionTime)
+        assertEquals(3, dao.picturesInWindow(null).size)
+    }
+
+    @Test
+    fun indiceDelleImmagini() = runBlocking {
+        val dao = db.cachedImageDao()
+        dao.upsert(CachedImageEntity("pictures/a.jpg", ImageKind.PICTURE, "1", 10, 100, 1))
+        dao.upsert(CachedImageEntity("pictures/b.jpg", ImageKind.PICTURE, "2", 20, 50, 2))
+        dao.upsert(CachedImageEntity("icons/i.png", ImageKind.ICON, null, null, 7, 3))
+        dao.upsert(CachedImageEntity("pictures/a.jpg", ImageKind.PICTURE, "1", 10, 120, 4))
+        assertEquals(170L, dao.totalBytes(ImageKind.PICTURE))
+        assertEquals(7L, dao.totalBytes(ImageKind.ICON))
+        assertEquals(0L, dao.totalBytes("altro"))
+        assertEquals(setOf("pictures/a.jpg", "pictures/b.jpg", "icons/i.png"), dao.observePaths().first().toSet())
+        dao.delete("pictures/b.jpg")
+        assertEquals(listOf("pictures/a.jpg"), dao.all(ImageKind.PICTURE).map { it.path })
+        dao.deleteKind(ImageKind.PICTURE)
+        assertEquals(listOf("icons/i.png"), dao.observePaths().first())
+    }
 
     @Test
     fun replaceAllSostituisce() = runBlocking {

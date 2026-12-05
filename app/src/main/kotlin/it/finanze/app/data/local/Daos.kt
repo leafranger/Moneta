@@ -8,6 +8,8 @@ import androidx.room.Query
 import androidx.room.Transaction
 import androidx.room.Update
 import it.finanze.app.data.remote.contentHash
+import it.finanze.app.data.remote.picturesList
+import it.finanze.ezb.SignedUrls
 import it.finanze.app.data.remote.toServerDto
 import it.finanze.app.data.remote.toSnapshot
 import it.finanze.app.sync.matches
@@ -44,6 +46,27 @@ abstract class CategoryDao {
 
     @Query("SELECT * FROM categories ORDER BY type, displayOrder")
     abstract fun observeAll(): Flow<List<CategoryEntity>>
+}
+
+@Dao
+abstract class CachedImageDao {
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    abstract suspend fun upsert(e: CachedImageEntity)
+
+    @Query("DELETE FROM cached_images WHERE path = :path")
+    abstract suspend fun delete(path: String)
+
+    @Query("SELECT * FROM cached_images WHERE kind = :kind")
+    abstract suspend fun all(kind: String): List<CachedImageEntity>
+
+    @Query("SELECT path FROM cached_images")
+    abstract fun observePaths(): Flow<List<String>>
+
+    @Query("SELECT COALESCE(SUM(bytes), 0) FROM cached_images WHERE kind = :kind")
+    abstract suspend fun totalBytes(kind: String): Long
+
+    @Query("DELETE FROM cached_images WHERE kind = :kind")
+    abstract suspend fun deleteKind(kind: String)
 }
 
 @Dao
@@ -137,6 +160,20 @@ abstract class TransactionDao {
 
     @Query("SELECT COUNT(*) FROM transactions")
     abstract suspend fun count(): Int
+
+    @Query("SELECT * FROM transactions WHERE remoteId IS NOT NULL AND pictures != '[]' AND (:fromTime IS NULL OR time >= :fromTime) ORDER BY time DESC")
+    protected abstract suspend fun withPicturesSince(fromTime: Long?): List<TransactionEntity>
+
+    /**
+     * Le foto delle transazioni già sul server con data da [fromTime] in poi (null = sempre), come percorsi
+     * senza token. Le foto con un indirizzo che non si riconosce si saltano.
+     */
+    open suspend fun picturesInWindow(fromTime: Long?): List<PictureRef> =
+        withPicturesSince(fromTime).flatMap { tx ->
+            tx.picturesList().mapNotNull { p ->
+                SignedUrls.path(p.originalUrl)?.let { PictureRef(it, requireNotNull(tx.remoteId), tx.time) }
+            }
+        }
 
     @Query("SELECT remoteId FROM transactions WHERE syncStatus = 'synced' AND remoteId IS NOT NULL AND time BETWEEN :from AND :to")
     abstract suspend fun syncedRemoteIdsBetween(from: Long, to: Long): List<String>
@@ -258,6 +295,9 @@ abstract class TransactionDao {
         }
     }
 }
+
+/** Una foto da tenere sul telefono: percorso relativo senza token e transazione a cui appartiene. */
+data class PictureRef(val path: String, val transactionRemoteId: String, val transactionTime: Long)
 
 /** Una transazione ferma in coda: [tx], lo stato della sua riga di coda ([OutboxStatus]) e il motivo, se c'è. */
 data class StoppedRow(

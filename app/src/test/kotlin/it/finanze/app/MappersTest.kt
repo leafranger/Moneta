@@ -30,6 +30,13 @@ class MappersTest {
     private fun conto(id: String, balance: String = "0", figli: List<AccountDto> = emptyList()) =
         AccountDto(id = id, name = "c$id", category = 1, type = 1, currency = "EUR", balance = balance, subAccounts = figli)
 
+    @Test
+    fun iconType() {
+        val e = CategoryDto(id = "1", name = "x", type = 2, iconType = 1, icon = "123456789012").toEntity()
+        assertEquals(1, e.iconType)
+        assertEquals(0, CategoryDto(id = "1", name = "x", type = 2).toEntity().iconType)
+    }
+
     private fun tx(tagIds: List<String> = listOf("2", "1"), comment: String = "caffè") = TransactionDto(
         id = "9", type = TxType.EXPENSE, categoryId = "11", time = 1796047500, utcOffset = 60,
         sourceAccountId = "21", sourceAmount = 120, tagIds = tagIds, comment = comment,

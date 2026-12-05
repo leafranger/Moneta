@@ -26,12 +26,23 @@ class SecretStore(private val dir: File, private val cipher: SecretCipher) {
 
     private val tokenFile = File(dir, "token.bin")
     private val dbKeyFile = File(dir, "dbkey.bin")
+    private val sessionFile = File(dir, "session.bin")
 
     fun hasToken(): Boolean = tokenFile.exists()
 
     fun saveToken(token: String) = write(tokenFile, token.toByteArray(Charsets.UTF_8))
 
     fun loadToken(): String? = if (tokenFile.exists()) String(read(tokenFile), Charsets.UTF_8) else null
+
+    /** Sessione (JSON con il token di sessione), cifrata come il token API. Può lanciare SecretError.NeedsUnlock. */
+    fun saveSession(json: String) = write(sessionFile, json.toByteArray(Charsets.UTF_8))
+
+    fun loadSession(): String? = if (sessionFile.exists()) String(read(sessionFile), Charsets.UTF_8) else null
+
+    /** Cancella la sessione. Non usa il Keystore: funziona anche a chiave scaduta. */
+    fun clearSession() {
+        sessionFile.delete()
+    }
 
     /** Passphrase del database: 32 byte casuali generati al primo uso e poi sempre gli stessi. */
     fun dbPassphrase(): ByteArray {
@@ -41,10 +52,11 @@ class SecretStore(private val dir: File, private val cipher: SecretCipher) {
         return fresh
     }
 
-    /** Cancella token e passphrase. Il database cifrato con la vecchia passphrase diventa inutilizzabile. */
+    /** Cancella token, sessione e passphrase. Il database cifrato con la vecchia passphrase diventa inutilizzabile. */
     fun wipe() {
         tokenFile.delete()
         dbKeyFile.delete()
+        sessionFile.delete()
     }
 
     private fun write(file: File, plain: ByteArray) {

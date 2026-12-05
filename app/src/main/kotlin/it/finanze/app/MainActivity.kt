@@ -34,9 +34,13 @@ import it.finanze.app.ui.lock.KeyInvalidatedScreen
 import it.finanze.app.ui.lock.LockScreen
 import it.finanze.app.ui.lock.NoSecureLockScreen
 import it.finanze.app.ui.lock.lockReason
+import it.finanze.app.session.LoginGate
+import it.finanze.app.ui.login.LoginScreen
+import it.finanze.app.ui.login.LoginViewModel
 import it.finanze.app.ui.setup.SetupScreen
 import it.finanze.app.ui.setup.SetupViewModel
 import it.finanze.app.ui.shell.AppShell
+import it.finanze.app.ui.shell.ShellState
 import it.finanze.app.ui.theme.MonetaTheme
 import kotlinx.coroutines.launch
 
@@ -119,7 +123,16 @@ class MainActivity : FragmentActivity() {
             }
             !container.hasToken() || replacingToken.value -> Safe { Setup() }
             // La shell gestisce da sé le barre di sistema (barra di navigazione fino al bordo)
-            else -> Home(db)
+            else -> {
+                val sessione by container.sessions.status.collectAsState()
+                val saltato by container.loginSkip.epoch.collectAsState()
+                val shell: ShellState = viewModel { ShellState(container.session) }
+                if (LoginGate.mustShow(sessione, saltato, lockEpoch, shell.atSafePoint)) {
+                    Safe { Login(lockEpoch) }
+                } else {
+                    Home(db)
+                }
+            }
         }
     }
 
@@ -147,6 +160,13 @@ class MainActivity : FragmentActivity() {
     }
 
     @Composable
+    private fun Login(lockEpoch: Int) {
+        // Un ViewModel per blocco: dopo uno sblocco la schermata riparte dal passo delle credenziali
+        val vm = viewModel(key = "login-$lockEpoch") { LoginViewModel(container.sessions) { container.requestImages() } }
+        LoginScreen(vm, onSkip = { container.loginSkip.skip(lockEpoch) })
+    }
+
+    @Composable
     private fun Home(db: FinanzeDatabase) {
         LaunchedEffect(Unit) {
             SyncWorker.schedule(this@MainActivity)
@@ -157,6 +177,8 @@ class MainActivity : FragmentActivity() {
             db = db,
             onReplaceToken = { replacingToken.value = true },
             onWipe = ::reset,
+            onLogin = { container.loginSkip.clear() },
+            onLoggedOut = { container.loginSkip.skip(container.lock.lockEpoch.value) },
         )
     }
 

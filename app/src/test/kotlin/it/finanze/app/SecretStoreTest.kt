@@ -66,6 +66,23 @@ class SecretStoreTest {
     }
 
     @Test
+    fun sessioneCifrataEWipe() {
+        val s = store()
+        s.saveSession("{\"token\":\"sess-x\"}")
+        assertEquals("{\"token\":\"sess-x\"}", s.loadSession())
+        assertFalse(String(tmp.root.resolve("session.bin").readBytes(), Charsets.ISO_8859_1).contains("sess-x"))
+        s.wipe()
+        assertTrue(s.loadSession() == null)
+    }
+
+    @Test
+    fun clearSessionNonUsaIlKeystore() {
+        store().saveSession("x")
+        store(FailingCipher(UserNotAuthenticatedException())).clearSession()
+        assertFalse(tmp.root.resolve("session.bin").exists())
+    }
+
+    @Test
     fun chiaveInvalidataTradotta() {
         val s = store(FailingCipher(KeyPermanentlyInvalidatedException("x")))
         assertThrows(SecretError.KeyInvalidated::class.java) { s.saveToken("t") }

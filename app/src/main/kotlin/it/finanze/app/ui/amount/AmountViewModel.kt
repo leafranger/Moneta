@@ -18,6 +18,7 @@ import it.finanze.app.data.local.TagGroupEntity
 import it.finanze.app.data.local.TransactionEdit
 import it.finanze.app.data.local.TransactionEntity
 import it.finanze.app.data.remote.picturesList
+import it.finanze.ezb.SignedUrls
 import it.finanze.app.domain.AmountInput
 import it.finanze.app.domain.CategoryNode
 import it.finanze.app.domain.IconKey
@@ -97,6 +98,8 @@ data class AmountUi(
     val tagLimitReached: Boolean,
     val notFound: Boolean = false,
     val pictureCount: Int = 0,
+    /** Percorsi delle foto già sul server (vuoto in creazione o se un indirizzo non si riconosce). */
+    val picturePaths: List<String> = emptyList(),
     val showShop: Boolean = false,
     val shopId: String? = null,
     val shopName: String? = null,
@@ -186,6 +189,7 @@ private data class Scelte(
     val fuso: Int? = null,
     val fusoAuto: Boolean = false,
     val foto: Int = 0,
+    val fotoPercorsi: List<String> = emptyList(),
 )
 
 /** Dati letti una volta all'apertura. [storico] sono gli ultimi 90 giorni, dal più recente. */
@@ -408,6 +412,7 @@ private class Dati(
             fuso = r.utcOffset,
             fusoAuto = r.utcOffset == offsetMinuti(FUSO_PREDEFINITO, r.time),
             foto = r.picturesList().size,
+            fotoPercorsi = r.picturesList().mapNotNull { SignedUrls.path(it.originalUrl) },
         )
     }
 }
@@ -562,6 +567,7 @@ class AmountViewModel(
             dirty = caricate.let { it != null && it.copy(limiteTag = false) != s.copy(limiteTag = false) },
             tagLimitReached = s.limiteTag,
             pictureCount = s.foto,
+            picturePaths = s.fotoPercorsi,
             showShop = editing && caricate?.luogo != null,
             shopId = negozio,
             shopName = negozio?.let { if (it == NEW_PLACE_ID) s.nuovoNome else d?.chip(TxKind.EXPENSE, it)?.name },

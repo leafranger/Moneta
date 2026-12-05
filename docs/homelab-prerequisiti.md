@@ -73,7 +73,7 @@ Letto sul sorgente v2.2.0 per la fase 2b.2 (dettagli nel KDoc di `PictureInfoDto
 
 - Foto nelle risposte: `pictures` = lista di `{pictureId (stringa), originalUrl}`. `with_pictures=true` è accettato da `transactions/get.json` e da `transactions/list/all.json`.
 - `originalUrl` = `<RootUrl>pictures/<id>.<estensione>`; `?token=` (token di sola foto) è aggiunto solo per i token di tipo normale, **non per i token API**.
-- La rotta `/pictures/:fileName` legge il token solo dalla query e **rifiuta i token API**: con un token API le foto non si scaricano, restano visibili solo come presenti.
+- La rotta `/pictures/:fileName` legge il token solo dalla query e **rifiuta i token API**. Dalla fase 3a Moneta scarica foto e icone personalizzate con una **sessione** (login con nome e password, anche 2FA) tenuta accanto al token API: il token `.p` (foto) o `.i` (icone) arriva dentro `originalUrl` delle risposte con la sessione e vale 1 ora. Sincronizzazione e download dei dati restano sul token API. Dettagli: design `2026-12-04-moneta-fase3a-sessione-immagini-design.md` §3.
 - `transactions/modify.json`: `pictureIds` omesso toglie le foto, `geoLocation` omessa azzera la posizione; vanno sempre rimandati.
 - Con `EnableTransactionPictures` spento il server non restituisce foto: una modifica dal telefono manda allora una lista di foto vuota. Non si perde nulla: con le foto spente sul server non possono esistere foto collegate alle transazioni.
 - Codici d'errore: transazione inesistente 205001, nulla da aggiornare 200004.

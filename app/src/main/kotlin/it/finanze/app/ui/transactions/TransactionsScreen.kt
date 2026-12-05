@@ -100,6 +100,9 @@ fun TransactionsScreen(
     onEdit: (localId: String) -> Unit,
     onResolve: (localId: String) -> Unit,
     modifier: Modifier = Modifier,
+    onOpenGallery: (paths: List<String>, start: Int) -> Unit = { _, _ -> },
+    /** La galleria è aperta sopra: il foglio del dettaglio (una finestra a parte) resta nascosto e torna alla chiusura. */
+    galleryOpen: Boolean = false,
     openLocalId: String? = null,
     onOpened: () -> Unit = {},
 ) {
@@ -186,7 +189,7 @@ fun TransactionsScreen(
         SnackbarHost(messaggi, Modifier.align(Alignment.BottomCenter))
     }
 
-    selectedId?.let { id ->
+    selectedId?.takeUnless { galleryOpen }?.let { id ->
         val detail by remember(id) { vm.detail(id) }.collectAsState()
         // Se la transazione sparisce (eliminata, annullata) il foglio si chiude da solo
         detail?.let { d ->
@@ -199,6 +202,7 @@ fun TransactionsScreen(
                 onRevert = { vm.revert(id); selectedId = null },
                 onSendAnyway = { vm.sendAnyway(id); selectedId = null },
                 onResolve = { onResolve(id); selectedId = null },
+                onOpenGallery = onOpenGallery,
             )
         }
     }
@@ -330,6 +334,7 @@ private fun DetailSheet(
     onRevert: () -> Unit,
     onSendAnyway: () -> Unit,
     onResolve: () -> Unit,
+    onOpenGallery: (paths: List<String>, start: Int) -> Unit,
 ) {
     val cs = MaterialTheme.colorScheme
     val row = d.row
@@ -378,7 +383,7 @@ private fun DetailSheet(
             }
             d.note?.let { InfoRow(Icons.AutoMirrored.Rounded.Notes, "Nota") { Text(it) } }
             if (d.pictures.isNotEmpty()) {
-                InfoRow(Icons.Rounded.Image, "Foto") { PictureThumbs(d.pictures.size) }
+                InfoRow(Icons.Rounded.Image, "Foto") { PictureThumbs(d.pictures, d.retentionDays) { onOpenGallery(d.pictures.map { p -> p.path }, it) } }
             }
 
             // Azioni dello stato: riprovare, annullare, inviare comunque, risolvere

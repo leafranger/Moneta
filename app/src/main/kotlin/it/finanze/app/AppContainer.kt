@@ -6,11 +6,21 @@ import android.os.SystemClock
 import androidx.work.WorkManager
 import it.finanze.app.data.local.FinanzeDatabase
 import it.finanze.app.data.local.LocalWriter
+import it.finanze.app.data.local.MetaKeys
 import it.finanze.app.data.remote.EzbRemoteSource
+import it.finanze.app.images.EzbImageRemote
+import it.finanze.app.images.ImageCrypto
+import it.finanze.app.images.ImageStore
+import it.finanze.app.images.ImageSync
+import it.finanze.app.ui.images.ImageMemory
 import it.finanze.app.prefs.UserPrefs
 import it.finanze.app.security.AppLock
 import it.finanze.app.security.KeystoreCipher
 import it.finanze.app.security.SecretStore
+import it.finanze.app.session.EzbSessionApi
+import it.finanze.app.session.LoginSkip
+import it.finanze.app.session.SessionManager
+import it.finanze.app.session.SessionStatus
 import it.finanze.app.sync.PullSync
 import it.finanze.app.sync.PushSync
 import it.finanze.app.sync.SyncJobs
@@ -25,12 +35,13 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import java.io.File
 import it.finanze.app.security.tokenFingerprint as fingerprintOf
 
 /**
- * Dipendenze dell'app, costruite a mano. Database e token esistono solo dopo lo sblocco:
- * al blocco si svuotano i ViewModel della sessione, si fermano le sync in corso, poi si chiude il
- * database e il token esce dalla memoria.
+ * Dipendenze dell'app, costruite a mano. Database, token e chiave delle immagini esistono solo dopo lo
+ * sblocco: al blocco si svuotano i ViewModel della sessione, si fermano sync e giri di immagini in corso,
+ * poi si chiudono archivio delle immagini e database e il token esce dalla memoria.
  */
 class AppContainer(private val context: Context, scope: CoroutineScope) {
 
@@ -44,6 +55,18 @@ class AppContainer(private val context: Context, scope: CoroutineScope) {
     val secrets = SecretStore(context.noBackupFilesDir, cipher)
     private val syncJobs = SyncJobs(scope)
 
+    /**
+     * Sessione (nome e password) per foto e icone personalizzate. L'account atteso è quello del profilo
+     * letto dal pull; senza, quello della sessione già salvata; senza nemmeno quella, nessun controllo.
+     */
+    val sessions: SessionManager = SessionManager(secrets, EzbSessionApi(), { System.currentTimeMillis() / 1000 }) {
+        database()?.metadataDao()?.get(MetaKeys.PROFILE_USERNAME)
+            ?: (sessions.status.value as? SessionStatus.Valid)?.username
+    }
+
+    /** "Accedi senza login" o "Esci" scelti per il blocco in corso: sopravvive alla ricreazione dell'Activity. */
+    val loginSkip = LoginSkip()
+
     /** Chi tiene il database aperto (la shell con i suoi ViewModel) si registra qui per il blocco. */
     val session = SessionHooks()
 
@@ -51,6 +74,21 @@ class AppContainer(private val context: Context, scope: CoroutineScope) {
     val writer = LocalWriter(db = ::database, clock = { System.currentTimeMillis() / 1000 })
     private var token: String? = null
     private var runner: SyncRunner? = null
+
+    private val imagesDir = File(context.noBackupFilesDir, "immagini")
+
+    /** Foto e icone personalizzate salvate, cifrate: leggibili solo da sbloccato. */
+    val images = ImageStore(imagesDir)
+
+    /** Giro delle immagini con la sessione; `fetchOne` scarica una foto aperta a mano. */
+    val imageSync = ImageSync(
+        db = ::database,
+        store = images,
+        remote = EzbImageRemote(),
+        sessions = sessions,
+        clock = { System.currentTimeMillis() / 1000 },
+        retentionDays = { prefs.photoRetentionDays },
+    )
 
     /**
      * Lucchetto e stato di tutti i runner, per tutta la vita del processo: un runner nuovo (dopo un
@@ -73,7 +111,11 @@ class AppContainer(private val context: Context, scope: CoroutineScope) {
     fun onUnlocked() {
         if (db == null) db = FinanzeDatabase.create(context, secrets.dbPassphrase())
         if (token == null) token = secrets.loadToken()
+        images.open(ImageCrypto(ImageCrypto.keyFrom(secrets.dbPassphrase())))
+        sessions.onUnlocked()
         syncJobs.resume()
+        // Fuori dal syncGate: il rinnovo della sessione non fa aspettare né è fatto aspettare dalla sync
+        syncJobs.launch { sessions.refresh() }
         lock.unlocked()
     }
 
@@ -84,9 +126,12 @@ class AppContainer(private val context: Context, scope: CoroutineScope) {
     suspend fun lockAndClose() {
         session.beforeClose()
         syncJobs.stopAndJoin()
+        images.close()
+        ImageMemory.clear()
         synchronized(this) {
             runner = null
             token = null
+            sessions.onLocked()
             db?.close()
             db = null
         }
@@ -136,14 +181,32 @@ class AppContainer(private val context: Context, scope: CoroutineScope) {
     /** Avvia un giro di sync se l'app è sbloccata: invio della coda, download se i dati sono vecchi (o se [force]). */
     fun requestSync(force: Boolean = false) {
         if (lock.locked.value) return
-        syncJobs.launch { syncRunner()?.run(force) }
+        syncJobs.launch {
+            val esito = syncRunner()?.run(force)
+            if (esito is SyncState.Done) {
+                sessions.refresh()
+                requestImages()
+            }
+        }
     }
 
-    /** Cancella tutto ciò che è sul telefono: database, token, chiave, lavori pianificati. */
+    /**
+     * Avvia un giro di immagini (dopo una sync riuscita o un login) se l'app è sbloccata. Fuori dal
+     * syncGate: non aspetta la sync e non ne cambia l'esito. Il blocco lo ferma come le sync.
+     */
+    fun requestImages() {
+        if (lock.locked.value) return
+        syncJobs.launch { imageSync.run() }
+    }
+
+    /** Cancella tutto ciò che è sul telefono: database, immagini, token, chiave, lavori pianificati. */
     suspend fun resetAll() {
         lock.lock()
         lockAndClose()
         context.deleteDatabase(FinanzeDatabase.FILE_NAME)
+        imagesDir.deleteRecursively()
+        sessions.clearLocal()
+        loginSkip.clear()
         secrets.wipe()
         cipher.deleteKey()
         WorkManager.getInstance(context).cancelUniqueWork(SyncWorker.NAME)

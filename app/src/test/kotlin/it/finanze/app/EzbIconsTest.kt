@@ -78,4 +78,13 @@ class EzbIconsTest {
         // "000000" è il predefinito di ezBookkeeping: colore non scelto
         assertNull(EzbIcons.color("000000"))
     }
+
+    @Test
+    fun personalizzata() {
+        val g = EzbIcons.category("123456789012", 1)
+        assertEquals("123456789012", g.customIconId)
+        assertEquals(EzbIcons.FALLBACK.codepoint, g.codepoint)
+        assertNull(EzbIcons.category("561", 0).customIconId)
+        assertEquals("icons/42.png", EzbIcons.customIconPath("42"))
+    }
 }

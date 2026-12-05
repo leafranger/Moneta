@@ -65,6 +65,7 @@ import androidx.lifecycle.viewModelScope
 import androidx.lifecycle.viewmodel.compose.LocalViewModelStoreOwner
 import androidx.lifecycle.viewmodel.compose.viewModel
 import it.finanze.app.AppContainer
+import it.finanze.app.BuildConfig
 import it.finanze.app.data.local.FinanzeDatabase
 import it.finanze.app.data.local.SyncStatus
 import it.finanze.app.domain.QuickEntry
@@ -81,15 +82,32 @@ import it.finanze.app.ui.components.EDGE_ZONE
 import it.finanze.app.ui.components.TxKind
 import it.finanze.app.ui.components.inEdgeZone
 import it.finanze.app.ui.edit.EditScreen
+import it.finanze.app.ui.images.GalleryScreen
+import it.finanze.app.ui.images.LocalImageStore
+import it.finanze.app.ui.images.LocalPhotoRetentionDays
+import it.finanze.app.ui.images.LocalSessionStatus
 import it.finanze.app.ui.insert.InsertScreen
 import it.finanze.app.ui.insert.InsertViewModel
 import it.finanze.app.ui.insert.statusText
+import it.finanze.app.data.local.MetaKeys
+import it.finanze.app.session.SessionStatus
 import it.finanze.app.ui.settings.SettingsScreen
 import it.finanze.app.ui.settings.SettingsViewModel
 import it.finanze.app.ui.theme.LocalReducedMotion
 import it.finanze.app.ui.theme.MonetaMotion
 import it.finanze.app.ui.transactions.TransactionsScreen
 import it.finanze.app.ui.transactions.TransactionsViewModel
+import it.finanze.app.ui.updates.UpdatesScreen
+import it.finanze.app.update.PackageApkInstaller
+import it.finanze.app.update.UpdateViewModel
+import it.finanze.app.update.hasInstallableUpdate
+import it.finanze.app.update.cachedUpdate
+import it.finanze.app.update.shouldAutoCheck
+import it.finanze.app.update.toastFor
+import it.finanze.app.update.UpdateChecker
+import it.finanze.app.ui.updates.UpdateToast
+import androidx.compose.foundation.layout.navigationBarsPadding
+import it.finanze.app.update.installedVersion
 import kotlin.math.abs
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.catch
@@ -112,6 +130,10 @@ sealed interface Overlay {
     class Edit(val localId: String) : Overlay
     /** Risoluzione del conflitto della transazione [localId]: classe, come Edit, per un ViewModel nuovo a ogni apertura. */
     class Conflict(val localId: String) : Overlay
+    /** Foto a schermo intero, dalla [start]-esima di [paths]; classe, come Edit, per uno stato di zoom nuovo a ogni apertura. */
+    class Gallery(val paths: List<String>, val start: Int) : Overlay
+    /** Pagina Aggiornamenti: classe, come Settings, per un controllo nuovo a ogni apertura. */
+    class Updates : Overlay
     data object ComingSoon : Overlay
 }
 
@@ -120,11 +142,27 @@ sealed interface Overlay {
  * Si apre sempre su Inserisci. Back chiude la pagina aperta, poi torna a Inserisci, poi esce.
  */
 @Composable
-fun AppShell(container: AppContainer, db: FinanzeDatabase, onReplaceToken: () -> Unit, onWipe: () -> Unit) {
+fun AppShell(
+    container: AppContainer,
+    db: FinanzeDatabase,
+    onReplaceToken: () -> Unit,
+    onWipe: () -> Unit,
+    onLogin: () -> Unit,
+    onLoggedOut: () -> Unit,
+) {
     // Nell'archivio dell'activity: sopravvive ai cambi di configurazione
     val stato: ShellState = viewModel { ShellState(container.session) }
     // I ViewModel tengono il database, che cambia a ogni sblocco: un archivio per sessione
-    ViewModelScope(stato, ShellState.SESSIONE, db) { Shell(container, db, stato, onReplaceToken, onWipe) }
+    val sessione by container.sessions.status.collectAsState()
+    val versionePrefs by container.prefs.changes.collectAsState()
+    val giorniFoto = remember(versionePrefs) { container.prefs.photoRetentionDays }
+    CompositionLocalProvider(
+        LocalImageStore provides container.images,
+        LocalSessionStatus provides sessione,
+        LocalPhotoRetentionDays provides giorniFoto,
+    ) {
+        ViewModelScope(stato, ShellState.SESSIONE, db) { Shell(container, db, stato, onReplaceToken, onWipe, onLogin, onLoggedOut) }
+    }
 }
 
 /**
@@ -159,6 +197,8 @@ private fun Shell(
     stato: ShellState,
     onReplaceToken: () -> Unit,
     onWipe: () -> Unit,
+    onLogin: () -> Unit,
+    onLoggedOut: () -> Unit,
 ) {
     var tab by rememberSaveable { mutableStateOf(Tab.INSERT) }
     var overlay by stato::overlay
@@ -167,6 +207,8 @@ private fun Shell(
     val ridotte = LocalReducedMotion.current
 
     val syncState by container.syncState.collectAsState()
+    val sessione by container.sessions.status.collectAsState()
+    val nicknameProfilo by remember(db) { db.metadataDao().observe(MetaKeys.PROFILE_NICKNAME) }.collectAsState(initial = null)
     val errori by remember(db) {
         db.transactionDao().observeCountIn(ERROR_STATUSES).catch { emit(0) }
     }.collectAsState(initial = 0)
@@ -187,6 +229,27 @@ private fun Shell(
     val secondiAnnulla = remember(versionePrefs) { container.prefs.undoSeconds }
     val mostraFuso = remember(versionePrefs) { container.prefs.showTimeZone }
     val conferma = remember(secondiAnnulla) { stato.snackbar(secondiAnnulla) }
+    // Pallino "nuova" nel menu: dall'ultima risposta di GitHub salvata, senza rete
+    val aggiornamento = remember(versionePrefs) { hasInstallableUpdate(container.prefs, installedVersion(), BuildConfig.UPDATES_INSTALLABLE) }
+    // All'apertura: controllo in background (al massimo ogni ora), poi l'avviso una volta per versione
+    LaunchedEffect(Unit) {
+        val adesso = System.currentTimeMillis() / 1000
+        if (BuildConfig.UPDATES_INSTALLABLE && shouldAutoCheck(adesso, container.prefs.lastUpdateCheck)) {
+            UpdateChecker.buildSource()?.let { UpdateChecker(it, container.prefs) { System.currentTimeMillis() / 1000 }.refresh() }
+        }
+    }
+    val disponibile = remember(versionePrefs) {
+        if (BuildConfig.UPDATES_INSTALLABLE) cachedUpdate(container.prefs, installedVersion())?.version else null
+    }
+    val paginaAggiornamenti = overlay is Overlay.Updates
+    LaunchedEffect(disponibile, paginaAggiornamenti) {
+        if (paginaAggiornamenti) stato.updateToast = null
+        val v = toastFor(disponibile, stato.updateToastShown, paginaAggiornamenti) ?: return@LaunchedEffect
+        stato.updateToastShown = v
+        stato.updateToast = v
+        delay(8_000)
+        stato.updateToast = null
+    }
 
     // Finita la finestra di "Annulla" senza annullare, la spesa può partire: la push tiene ferme le righe più giovani.
     // Se si annulla (o arriva un'altra conferma) l'effetto riparte con un'altra chiave e questo invio non c'è.
@@ -213,6 +276,7 @@ private fun Shell(
             gesturesEnabled = drawerState.isOpen,
             drawerContent = {
                 DrawerMenu(
+                    nome = profileName(nicknameProfilo?.takeIf { it.isNotBlank() } ?: (sessione as? SessionStatus.Valid)?.nickname),
                     statoConnessione = statusText(syncState == SyncState.Offline, inCoda) ?: "online",
                     pending = inCoda,
                     onItem = { voce ->
@@ -220,6 +284,7 @@ private fun Shell(
                         when (voce) {
                             MenuItem.SETTINGS -> overlay = Overlay.Settings()
                             MenuItem.SYNC -> overlay = Overlay.Settings(scrollToSync = true)
+                            MenuItem.UPDATES -> overlay = Overlay.Updates()
                             else -> Unit
                         }
                     },
@@ -227,6 +292,7 @@ private fun Shell(
                         scope.launch { drawerState.close() }
                         container.lock.lock()
                     },
+                    updateAvailable = aggiornamento,
                 )
             },
         ) {
@@ -285,11 +351,16 @@ private fun Shell(
                                 factory = TransactionsViewModel.factory(
                                     db, container.writer, onQueued = container::requestSync,
                                     onReverted = { container.requestSync(force = true) },
+                                    session = container.sessions.status,
+                                    retentionDays = { container.prefs.photoRetentionDays },
+                                    fetchPicture = container.imageSync::fetchOne,
                                 ),
                             ),
                             onOpenMenu = apriMenu,
                             onEdit = { overlay = Overlay.Edit(it) },
                             onResolve = { overlay = Overlay.Conflict(it) },
+                            onOpenGallery = { paths, start -> overlay = Overlay.Gallery(paths, start) },
+                            galleryOpen = overlay is Overlay.Gallery,
                             openLocalId = apriDettaglio,
                             onOpened = { apriDettaglio = null },
                         )
@@ -353,17 +424,28 @@ private fun Shell(
                         )
                     }
                 }
+                is Overlay.Gallery -> GalleryScreen(pagina.paths, pagina.start, onClose = { overlay = null })
+                is Overlay.Updates -> ViewModelScope(stato, ShellState.PAGINA, pagina) {
+                    val context = LocalContext.current.applicationContext
+                    UpdatesScreen(
+                        vm = viewModel(factory = UpdateViewModel.factory(container, context.cacheDir, PackageApkInstaller(context))),
+                        onBack = { overlay = null },
+                        modifier = Modifier.safeDrawingPadding(),
+                    )
+                }
                 is Overlay.Settings -> Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
                     // Ogni apertura ricalcola la finestra delle abituali e l'ora dei suggerimenti
                     ViewModelScope(stato, ShellState.PAGINA, pagina) {
                         SettingsScreen(
-                            vm = viewModel(factory = SettingsViewModel.factory(db, container.prefs)),
+                            vm = viewModel(factory = SettingsViewModel.factory(db, container)),
                             syncState = syncState,
                             tokenFingerprint = container.tokenFingerprint(),
                             onBack = { overlay = null },
                             onSyncNow = { container.requestSync(force = true) },
                             onReplaceToken = { overlay = null; onReplaceToken() },
                             onWipe = onWipe,
+                            onLogin = onLogin,
+                            onLoggedOut = onLoggedOut,
                             modifier = Modifier.safeDrawingPadding(),
                             scrollToSync = pagina.scrollToSync,
                             onOpenProblem = { problema ->
@@ -380,6 +462,20 @@ private fun Shell(
                 }
                 else -> Unit
             }
+        }
+
+        if (overlay == null) {
+            UpdateToast(
+                version = stato.updateToast,
+                onUpdate = {
+                    stato.updateToast = null
+                    overlay = Overlay.Updates()
+                },
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .navigationBarsPadding()
+                    .padding(start = 16.dp, end = 16.dp, bottom = 92.dp),
+            )
         }
 
         if (overlay == Overlay.ComingSoon) InArrivo(onDismiss = { overlay = null })

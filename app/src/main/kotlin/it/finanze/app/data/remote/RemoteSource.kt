@@ -11,6 +11,7 @@ import it.finanze.ezb.dto.TemplateType
 import it.finanze.ezb.dto.TransactionCreateDto
 import it.finanze.ezb.dto.TransactionDto
 import it.finanze.ezb.dto.TransactionModifyDto
+import it.finanze.ezb.dto.UserInfoDto
 
 /** Quello che la sync legge dal server. Nei test si sostituisce con un server finto. */
 interface RemoteSource {
@@ -24,6 +25,9 @@ interface RemoteSource {
 
     /** Una transazione con le sue foto; null se il server non la trova più. */
     suspend fun transaction(id: String): TransactionDto?
+
+    /** Profilo dell'utente del token; null se la sorgente non lo dà. */
+    suspend fun profile(): UserInfoDto? = null
 }
 
 /** Quello che l'invio scrive sul server. Nei test si sostituisce con un server finto. */
@@ -47,6 +51,7 @@ class EzbRemoteSource(private val client: EzbClient) : RemoteSource, RemoteWrite
     } catch (e: EzbException.Api) {
         if (e.isNotFound) null else throw e
     }
+    override suspend fun profile(): UserInfoDto = client.profile()
     override suspend fun addTransaction(req: TransactionCreateDto) = client.addTransaction(req)
     override suspend fun addTag(name: String, groupId: String) = client.addTag(name, groupId)
     override suspend fun modifyTransaction(req: TransactionModifyDto) = client.modifyTransaction(req)

@@ -50,7 +50,47 @@ class UserPrefs(private val prefs: SharedPreferences) {
             _changes.value++
         }
 
+    /** Giorni di foto tenuti sul telefono; uno dei [PHOTO_DAYS_OPTIONS], 0 = sempre. */
+    var photoRetentionDays: Int
+        get() = prefs.getInt(KEY_PHOTO_DAYS, DEFAULT_PHOTO_DAYS).takeIf { it in PHOTO_DAYS_OPTIONS } ?: DEFAULT_PHOTO_DAYS
+        set(value) {
+            require(value in PHOTO_DAYS_OPTIONS) { "Giorni di foto non validi: $value" }
+            prefs.edit().putInt(KEY_PHOTO_DAYS, value).apply()
+            _changes.value++
+        }
+
+    /** Ultima risposta di GitHub con le release (JSON), per il changelog anche offline. */
+    var releasesCache: String?
+        get() = prefs.getString(KEY_RELEASES, null)
+        set(value) {
+            prefs.edit().putString(KEY_RELEASES, value).apply()
+            _changes.value++
+        }
+
+    /** Ultimo controllo degli aggiornamenti riuscito, in secondi epoch; 0 = mai. */
+    var lastUpdateCheck: Long
+        get() = prefs.getLong(KEY_LAST_CHECK, 0)
+        set(value) {
+            prefs.edit().putLong(KEY_LAST_CHECK, value).apply()
+            _changes.value++
+        }
+
+    /** Scadenza del token di GitHub dentro l'app (yyyy-MM-dd), letta dalle risposte di GitHub. */
+    var githubTokenExpiry: String?
+        get() = prefs.getString(KEY_TOKEN_EXPIRY, null)
+        set(value) {
+            prefs.edit().putString(KEY_TOKEN_EXPIRY, value).apply()
+            _changes.value++
+        }
+
     companion object {
+        private const val KEY_RELEASES = "update_releases_json"
+        private const val KEY_LAST_CHECK = "update_last_check"
+        private const val KEY_TOKEN_EXPIRY = "update_token_expiry"
+        /** Giorni di conservazione delle foto; 0 = sempre. */
+        val PHOTO_DAYS_OPTIONS = listOf(30, 60, 90, 180, 0)
+        private const val DEFAULT_PHOTO_DAYS = 60
+        private const val KEY_PHOTO_DAYS = "photo_retention_days"
         /** Massimo 300 s: vincolo della chiave Keystore (AUTH_VALIDITY_SECONDS = 300, spec §8.9). */
         val LOCK_OPTIONS = listOf(30, 60, 120, 300)
 
