@@ -40,7 +40,7 @@ import java.io.File
  * `-e backend` (gpu predefinito): con gpu si prova la GPU e, se non carica il modello, il processore.
  *
  * Ogni riga va su logcat (`adb logcat -s ModelBench`) e in coda a `files/bench-results.txt`; la risposta grezza del
- * modello di ogni prova va in `files/bench-raw/<caso>-<phrase|receipt>.txt`. Senza casi o senza modello il test si salta.
+ * modello di ogni prova va in `files/bench-raw/<caso>-<phrase|receipt>-<GPU|CPU>.txt`. Senza casi o senza modello il test si salta.
  */
 @RunWith(AndroidJUnit4::class)
 class ModelBenchTest {
@@ -52,15 +52,15 @@ class ModelBenchTest {
 
     @Test
     fun banco() = runBlocking {
-        log("--- Banco ${java.util.Date()}")
+        val preferred = if (args.getString("backend").equals("cpu", ignoreCase = true)) LlmBackend.CPU else LlmBackend.GPU
+        val requested = args.getString("model")
+        log("--- Banco ${java.util.Date()}, backend $preferred, modello ${requested ?: "installato"}")
         val cases = loadBenchCases(File(files, "bench"))
         assumeTrue("Nessun caso in ${File(files, "bench")}", cases.isNotEmpty())
         val store = ModelStore(ModelStore.appDir(context))
-        val requested = args.getString("model")
         val model = if (requested != null) modelFile(store, File(files, requested)) else store.installed() ?: importFrom(store, files)
         assumeTrue("Nessun modello installato né da importare in $files", model != null)
         log("Modello ${requested ?: model!!.file.name}: ${model!!.sizeBytes / 1_048_576} MB, sha256 ${model.sha256}")
-        val preferred = if (args.getString("backend").equals("cpu", ignoreCase = true)) LlmBackend.CPU else LlmBackend.GPU
 
         val catalog = benchCatalog(cases)
         LiteRtRuntime(model.file.path, context.cacheDir.path, preferred).use { real ->
@@ -77,8 +77,8 @@ class ModelBenchTest {
 
             var correct = 0
             for (case in cases) {
-                val phrase = if (case.phrase.isBlank()) null else run(engine, case, null, catalog, runtime, "phrase")
-                val receipt = case.photo?.let { run(engine, case, it.readBytes(), catalog, runtime, "receipt") }
+                val phrase = if (case.phrase.isBlank()) null else run(engine, case, null, catalog, runtime, "phrase-$used")
+                val receipt = case.photo?.let { run(engine, case, it.readBytes(), catalog, runtime, "receipt-$used") }
                 val result = receipt ?: phrase ?: continue
                 val problems = checkCase(case.expected, result.draft)
                 if (problems.isEmpty()) correct++
@@ -105,9 +105,13 @@ class ModelBenchTest {
         val now = System.currentTimeMillis()
         runtime.reset()
         val start = System.nanoTime()
-        val events = engine.run(photo, case.phrase, now, catalog).toList()
+        // La risposta grezza si salva anche se la prova si interrompe: serve proprio a capire perché
+        val events = try {
+            engine.run(photo, case.phrase, now, catalog).toList()
+        } finally {
+            File(raw, "${case.name}-$kind.txt").writeText(runtime.text())
+        }
         val elapsed = ms(start)
-        File(raw, "${case.name}-$kind.txt").writeText(runtime.text())
         val done = events.last() as EngineEvent.Done
         val fallback = events.any { it is EngineEvent.Diary && it.text.startsWith("Modello non disponibile") }
         return Run(elapsed, runtime.tokensPerSecond(), fallback, done.output.toDraft(catalog, case.name, null, now))

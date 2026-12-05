@@ -27,18 +27,26 @@ enum class LlmBackend { GPU, CPU }
 
 /**
  * Prova i backend nell'ordine e restituisce il primo che si carica, con il suo nome. Se nessuno si carica rilancia
- * l'ultimo errore, con i precedenti allegati.
+ * l'ultimo errore, con i precedenti allegati. Cancellazione e memoria esaurita passano subito.
  */
 internal fun <E> loadFirst(order: List<LlmBackend>, load: (LlmBackend) -> E): Pair<E, LlmBackend> {
-    val errors = mutableListOf<Exception>()
+    require(order.isNotEmpty()) { "Nessun backend da provare" }
+    val errors = mutableListOf<Throwable>()
     for (backend in order) {
         try {
             return load(backend) to backend
-        } catch (e: Exception) {
+        } catch (e: Throwable) {
+            // Anche gli Error: una libreria nativa che manca (UnsatisfiedLinkError) non deve impedire il ripiego
+            rethrowIfFatal(e)
             errors += e
         }
     }
     throw errors.last().apply { errors.dropLast(1).forEach { addSuppressed(it) } }
+}
+
+/** Errori da non trattenere: la cancellazione delle coroutine e la memoria esaurita. */
+private fun rethrowIfFatal(t: Throwable) {
+    if (t is CancellationException || t is OutOfMemoryError) throw t
 }
 
 /**
@@ -73,9 +81,10 @@ class LiteRtRuntime(
                         .also { e ->
                             try {
                                 e.initialize()
-                            } catch (t: Exception) {
-                                e.close()
-                                Log.w(TAG, "Modello non caricato su $b: ${t.message}")
+                            } catch (t: Throwable) {
+                                rethrowIfFatal(t)
+                                runCatching { e.close() }
+                                Log.w(TAG, "Modello non caricato su $b", t)
                                 throw t
                             }
                         }

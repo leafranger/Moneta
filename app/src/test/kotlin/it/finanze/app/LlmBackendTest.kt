@@ -24,6 +24,17 @@ class LlmBackendTest {
     }
 
     @Test
+    fun libreriaNativaMancanteSullaGpuPassaAlProcessore() {
+        val result = loadFirst(both) { if (it == LlmBackend.GPU) throw UnsatisfiedLinkError("libOpenCL.so") else "motore" }
+        assertEquals("motore" to LlmBackend.CPU, result)
+    }
+
+    @Test(expected = IllegalArgumentException::class)
+    fun ordineVuotoRifiutato() {
+        loadFirst(emptyList()) { "motore" }
+    }
+
+    @Test
     fun nessunoSiCaricaErroreConEntrambi() {
         try {
             loadFirst(both) { error("niente $it") }
