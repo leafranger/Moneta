@@ -135,6 +135,41 @@ class DictationTest {
     }
 
     @Test
+    fun nuovaPressioneMentreArrivaIlRisultatoNonLoPerde() {
+        val d = dettatura()
+        d.press()
+        telefono.emit(SpeechEvent.Ready)
+        d.release()
+        d.press()
+        // Si aspetta il risultato della frase prima: nessun ascolto nuovo sopra quello che si sta chiudendo
+        assertEquals(1, telefono.starts)
+        telefono.emit(SpeechEvent.Final("a"))
+        assertEquals("a", d.ui.value.text)
+        assertEquals(2, telefono.starts)
+        assertEquals(0, serie.starts)
+        assertFalse(d.ui.value.askOnline)
+        // Annullare questa pressione non toglie la frase di prima
+        telefono.emit(SpeechEvent.Ready)
+        telefono.emit(SpeechEvent.Partial("b"))
+        d.cancel()
+        assertEquals("a", d.ui.value.text)
+    }
+
+    @Test
+    fun erroreDelClientDopoLoStopConDitoGiuRiparteSenzaRipiego() {
+        val d = dettatura()
+        d.press()
+        telefono.emit(SpeechEvent.Ready)
+        d.release()
+        d.press()
+        telefono.emit(SpeechEvent.Error(5))
+        assertEquals(2, telefono.starts)
+        assertEquals(0, serie.starts)
+        assertFalse(d.ui.value.askOnline)
+        assertNull(d.ui.value.message)
+    }
+
+    @Test
     fun senzaRiconoscimentoSulTelefonoChiedeIlConsenso() {
         val d = dettatura(conTelefono = false)
         d.press()

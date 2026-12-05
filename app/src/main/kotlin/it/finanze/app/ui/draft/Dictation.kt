@@ -77,6 +77,8 @@ class Dictation(
     private var pendingMessage: String? = null
     /** Il dito si è alzato col dialogo del consenso aperto: se l'utente accetta, l'ascolto parte bloccato. */
     private var resumeAfterConsent = false
+    /** Nuova pressione mentre arriva il risultato della precedente: il testo di partenza si prende quando arriva. */
+    private var textAtPressPending = false
 
     private val holding get() = pressed || state.value.locked
 
@@ -86,8 +88,14 @@ class Dictation(
         pressed = true
         pendingMessage = null
         resumeAfterConsent = false
-        textAtPress = state.value.text
         state.update { it.copy(message = null, locked = false) }
+        if (active && stopping) {
+            // L'ascolto di prima si sta chiudendo: il suo Final/Error riapre l'ascolto, visto che il dito è giù
+            textAtPressPending = true
+            state.update { it.copy(listening = true) }
+            return
+        }
+        textAtPress = state.value.text
         if (useStandard && !onlineAccepted) {
             state.update { it.copy(askOnline = true) }
         } else {
@@ -124,6 +132,7 @@ class Dictation(
         endSession()
         pendingMessage = null
         resumeAfterConsent = false
+        textAtPressPending = false
         state.update { it.copy(text = textAtPress, partial = "", listening = false, locked = false, askOnline = false, message = null) }
     }
 
@@ -163,7 +172,10 @@ class Dictation(
             state.update { it.copy(listening = false, askOnline = false) }
             return
         }
-        if (!ready) {
+        if (stopping) {
+            // Già fermato: si aspetta il risultato
+            state.update { it.copy(listening = false) }
+        } else if (!ready) {
             // Tocco brevissimo: il microfono non è ancora aperto, non c'è nulla da aspettare
             engine?.cancel()
             endSession()
@@ -194,6 +206,12 @@ class Dictation(
         e.start { event -> if (mine == session) onEvent(event) }
     }
 
+    private fun takePendingTextAtPress() {
+        if (!textAtPressPending) return
+        textAtPressPending = false
+        textAtPress = state.value.text
+    }
+
     private fun endSession() {
         session++
         active = false
@@ -215,6 +233,7 @@ class Dictation(
                     val text = if (said.isEmpty()) it.text else if (it.text.isBlank()) said else "${it.text} $said"
                     it.copy(text = text, partial = "")
                 }
+                takePendingTextAtPress()
                 if (holding) listen() else state.update { it.copy(listening = false) }
             }
             is SpeechEvent.Error -> onError(event.code)
@@ -224,9 +243,12 @@ class Dictation(
     private fun onError(code: Int) {
         val afterStop = stopping
         endSession()
+        takePendingTextAtPress()
         state.update { it.copy(partial = "") }
         when {
             code in NOTHING_HEARD && holding -> listen()
+            // Chiuso dal nostro stop mentre il dito è tornato giù: si riapre, non è un guasto
+            code == SpeechRecognizer.ERROR_CLIENT && afterStop && holding -> listen()
             code in LANGUAGE_MISSING && !useStandard && standard != null && !afterStop -> {
                 useStandard = true
                 if (!onlineAccepted) {
