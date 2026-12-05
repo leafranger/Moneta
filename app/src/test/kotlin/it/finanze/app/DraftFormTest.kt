@@ -5,6 +5,9 @@ import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import it.finanze.app.data.local.AccountEntity
 import it.finanze.app.data.local.FinanzeDatabase
+import it.finanze.app.data.local.TagEntity
+import it.finanze.app.data.local.TagGroupEntity
+import it.finanze.app.data.local.TransactionEntity
 import it.finanze.app.domain.CategoryNode
 import it.finanze.app.domain.PERSON_ACCOUNT_CATEGORY
 import it.finanze.app.draft.Draft
@@ -96,6 +99,13 @@ class DraftFormTest {
         assertTrue(draftFormUi(conNegozio.draft, scelte).tagLimitReached)
     }
 
+    @Test fun usiDelNegozioDagliElenchi() {
+        val conUsi = scelte.copy(placeUses = mapOf("31" to 7))
+        assertEquals(7, draftFormUi(receiptDraft().copy(placeTagId = "31"), conUsi).placeUses)
+        // Un negozio nuovo, senza tag, non è mai stato usato
+        assertEquals(0, draftFormUi(receiptDraft().withNewPlace("Nuovo bar"), conUsi).placeUses)
+    }
+
     @Test fun negozioSceltoEToltoConUnSecondoTocco() {
         val d = receiptDraft().copy(place = null, placeTagId = null, uncertain = setOf(DraftField.PLACE)).withPlace("31", "Bar Centrale")
         assertEquals("Bar Centrale", d.place)
@@ -133,6 +143,27 @@ class DraftFormTest {
             )
             val conti = amountChoicesFlow(db, TxKind.EXPENSE).first().accounts
             assertEquals(listOf("c1"), conti.map { it.id })
+        } finally {
+            db.close()
+        }
+    }
+
+    @Test fun usiDeiNegoziNegliUltimi90Giorni() = runBlocking {
+        val db = FinanzeDatabase.create(ApplicationProvider.getApplicationContext<Context>(), passphrase = null)
+        try {
+            db.tagDao().replaceAll(
+                tags = listOf(TagEntity("bar", "Bar Centrale", "g1", false, 0), TagEntity("conad", "Conad", "g1", false, 1)),
+                groups = listOf(TagGroupEntity("g1", "Luogo", 0)),
+            )
+            fun tx(id: String, giorniFa: Int, tag: String) = TransactionEntity(
+                localId = id, remoteId = null, type = TxKind.EXPENSE.code, categoryId = "caffe", time = ADESSO - giorniFa * 86_400L,
+                utcOffset = 60, sourceAccountId = "c1", destinationAccountId = null, sourceAmount = 100, destinationAmount = null,
+                hideAmount = false, tagIds = tag, comment = "", syncStatus = "pending", baseHash = null, localUpdatedAt = 0,
+            )
+            listOf(tx("b1", 1, "bar"), tx("b2", 2, "bar"), tx("b3", 120, "bar"), tx("c1", 3, "conad"))
+                .forEach { db.transactionDao().insertLocal(it) }
+            val usi = amountChoicesFlow(db, TxKind.EXPENSE, roma, clock = { ADESSO }).first().placeUses
+            assertEquals(mapOf("bar" to 2, "conad" to 1), usi)
         } finally {
             db.close()
         }

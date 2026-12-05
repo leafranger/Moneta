@@ -114,7 +114,8 @@ data class TagSection(val groupId: String, val name: String, val tags: List<Opti
  * Elenchi per i Dettagli, per il selettore di categoria (albero e recenti del tipo scelto) e per
  * la ricerca fra i negozi. [placeGroupId] è il gruppo Luogo (null se manca: allora non si possono
  * creare negozi nuovi). [tagSections] sono i tag da scegliere, per gruppo (Luogo escluso: è il negozio);
- * [destinationCurrencyDiffers] è vero per un trasferimento tra conti di valuta diversa.
+ * [destinationCurrencyDiffers] è vero per un trasferimento tra conti di valuta diversa. [placeUses] sono le volte che
+ * ogni negozio (per id del tag) è stato usato negli ultimi 90 giorni; un negozio assente non è stato usato.
  */
 data class AmountChoices(
     val accounts: List<Option> = emptyList(),
@@ -124,6 +125,7 @@ data class AmountChoices(
     val placeGroupId: String? = null,
     val tagSections: List<TagSection> = emptyList(),
     val destinationCurrencyDiffers: Boolean = false,
+    val placeUses: Map<String, Int> = emptyMap(),
 )
 
 /** Testo della conferma dopo il salvataggio: l'articolo, se c'è, altrimenti la categoria ("Caffè · 2,50 €"). */
@@ -228,8 +230,10 @@ internal class Dati(
     private val idTagSezioni: Set<String> = sezioniTag.flatMap { s -> s.tags.map { it.id } }.toSet()
 
     /** Elenchi del modulo per il tipo [kind]: conti usabili, albero e recenti, negozi, gruppo Luogo, sezioni dei tag. */
-    fun choices(kind: TxKind): AmountChoices =
-        AmountChoices(contiUsabili, albero(kind), recenti(kind), luoghi(), gruppoLuogo, sezioniTag)
+    fun choices(kind: TxKind): AmountChoices = AmountChoices(
+        contiUsabili, albero(kind), recenti(kind), luoghi(), gruppoLuogo, sezioniTag,
+        placeUses = idLuoghi.associateWith(::usiLuogo).filterValues { it > 0 },
+    )
 
     /** Trasferimento tra conti di valuta diversa: serve l'importo di arrivo. */
     fun valuteDiverse(s: Scelte): Boolean {

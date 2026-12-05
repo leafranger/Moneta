@@ -33,7 +33,7 @@ fun draftFormUi(draft: Draft, choices: AmountChoices): AmountUi {
         places = emptyList(),
         selectedPlaceId = draft.placeTagId,
         placeName = draft.place,
-        placeUses = 0,
+        placeUses = draft.placeTagId?.let { choices.placeUses[it] } ?: 0,
         item = "",
         itemSuggestions = emptyList(),
         note = "",
