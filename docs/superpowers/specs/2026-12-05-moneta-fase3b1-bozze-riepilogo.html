@@ -1,0 +1,64 @@
+<!DOCTYPE html><html lang="it"><head><meta charset="utf-8"><link href="https://fonts.googleapis.com/css2?family=Sora:wght@400;600;700&display=swap" rel="stylesheet"><style>
+:root{--night:#0F0D14;--surf:#1A1722;--surf2:#24202F;--line:#2E2A3A;--vio:#7C4DFF;--vio2:#A98BFF;--lime:#C6F432;--ora:#F0905E;--txt:#ECE9F5;--mut:#9B96AD}
+*{box-sizing:border-box}body{margin:0;background:#08070B;color:var(--txt);font-family:Sora,system-ui,sans-serif;padding:28px}
+h1{font-size:22px;margin:0 0 6px}p.sub{color:var(--mut);margin:0 0 6px;font-size:14px;max-width:1100px;line-height:1.5}
+.phrase{display:inline-block;background:var(--surf);border:1px solid var(--line);border-radius:10px;padding:8px 12px;font-size:13px;color:var(--txt);margin:10px 0 22px}
+.row3{display:flex;gap:34px;flex-wrap:wrap}
+.col{display:flex;flex-direction:column;align-items:center;gap:12px;cursor:pointer}
+.col.sel .phone{outline:3px solid var(--lime);outline-offset:6px}
+.cap{width:300px}.cap b{font-size:15px}.cap p{color:var(--mut);font-size:12.5px;line-height:1.45;margin:4px 0 0}
+.phone{width:300px;height:620px;background:var(--night);border-radius:34px;border:1px solid #2a2635;position:relative;overflow:hidden;box-shadow:0 20px 60px #0008}
+.top{height:44px;display:flex;align-items:center;justify-content:space-between;padding:0 18px;font-size:11px;color:var(--mut)}
+.receipt{position:absolute;left:22px;right:22px;top:58px;height:330px;background:linear-gradient(#f4f1ea,#e9e4d8);border-radius:6px;color:#2b2b2b;font-family:"Courier New",monospace;font-size:12.5px;padding:16px 16px;transform:rotate(-1.2deg);transition:all .7s cubic-bezier(.2,.8,.2,1)}
+.receipt .l{display:flex;justify-content:space-between;padding:3px 4px;border-radius:3px;position:relative;transition:background .3s}
+.receipt .l.hit{background:#7C4DFF33;box-shadow:inset 0 0 0 1.5px #7C4DFF}
+.receipt .c{text-align:center;font-weight:bold;margin-bottom:8px}
+.scan{position:absolute;left:0;right:0;height:3px;background:var(--lime);box-shadow:0 0 18px 4px #C6F43299;top:0;opacity:0}
+.steps{position:absolute;left:16px;right:16px;bottom:16px;display:flex;gap:6px}
+.st{flex:1;height:5px;border-radius:3px;background:var(--surf2);overflow:hidden}.st i{display:block;height:100%;width:0;background:var(--vio2);transition:width .4s}
+.st.done i{background:var(--lime)}
+.stlab{position:absolute;left:16px;right:16px;bottom:28px;font-size:12px;color:var(--mut);display:flex;justify-content:space-between}
+.stlab b{color:var(--txt);font-weight:600}
+.sheet{position:absolute;left:0;right:0;bottom:0;height:0;background:var(--surf);border-radius:22px 22px 0 0;transition:height .7s cubic-bezier(.2,.8,.2,1);padding:14px 16px;overflow:hidden}
+.item{display:flex;align-items:center;gap:8px;font-size:13px;padding:7px 0;border-bottom:1px solid var(--line);opacity:0;transform:translateY(10px);transition:all .4s}
+.item.on{opacity:1;transform:none}.item .n{flex:1}.item .a{font-variant-numeric:tabular-nums}
+.chip{font-size:10.5px;padding:3px 8px;border-radius:20px;font-weight:600;transform:scale(0);transition:transform .35s cubic-bezier(.3,1.6,.5,1)}
+.chip.on{transform:scale(1)}.chip.mia{background:#C6F43222;color:var(--lime)}.chip.di{background:#7C4DFF33;color:var(--vio2)}.chip.ign{background:#ffffff12;color:var(--mut)}
+.item.ignr .n,.item.ignr .a{text-decoration:line-through;color:var(--mut)}
+.sum{margin-top:10px;font-size:12.5px;line-height:1.7;opacity:0;transition:opacity .5s}.sum.on{opacity:1}.sum .g{color:var(--lime)}.sum .o{color:var(--ora)}
+.btn{margin-top:10px;background:var(--vio);color:#fff;text-align:center;border-radius:14px;padding:11px;font-weight:600;font-size:14px;opacity:0;transition:opacity .4s}.btn.on{opacity:1}
+.mini{position:absolute;top:56px;left:18px;width:58px;height:78px;background:linear-gradient(#f4f1ea,#e2dccd);border-radius:5px;overflow:hidden}
+.mini::after{content:"";position:absolute;left:0;right:0;height:2px;background:var(--lime);top:0;animation:mscan 1.4s linear infinite;box-shadow:0 0 8px var(--lime)}
+@keyframes mscan{to{top:100%}}
+.paper{position:absolute;left:90px;right:18px;top:56px;bottom:150px;background:var(--surf);border-radius:14px;padding:12px;font-size:12.5px;overflow:hidden}
+.paper .hd{font-weight:700;font-size:14px;margin-bottom:4px;min-height:18px}.paper .meta{color:var(--mut);font-size:11px;margin-bottom:8px;min-height:14px}
+.caret::after{content:"▍";color:var(--lime);animation:bl .8s steps(1) infinite}@keyframes bl{50%{opacity:0}}
+.log{position:absolute;left:16px;right:16px;top:150px;font-size:12px;line-height:1.55}
+.logl{display:flex;gap:8px;opacity:0;transform:translateX(-8px);transition:all .35s;padding:3px 0}.logl.on{opacity:1;transform:none}
+.dot{width:16px;height:16px;border-radius:50%;flex:none;margin-top:1px;display:flex;align-items:center;justify-content:center;font-size:10px}
+.dot.run{border:2px solid var(--vio2);border-top-color:transparent;animation:sp .8s linear infinite}.dot.ok{background:var(--lime);color:#111}
+@keyframes sp{to{transform:rotate(360deg)}}
+.ring{position:absolute;top:58px;left:50%;transform:translateX(-50%);width:84px;height:84px}
+.ring svg{transform:rotate(-90deg)}.ring .pc{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;font-weight:700;font-size:18px}
+.draft{position:absolute;left:16px;right:16px;bottom:16px;background:var(--surf);border-radius:16px;padding:12px 14px;font-size:12.5px}
+.fld{display:flex;justify-content:space-between;padding:4px 0;border-bottom:1px solid var(--line)}.fld span:first-child{color:var(--mut)}
+.fld .v{transition:color .3s}.fld .v.q{color:var(--ora)}.fld .v.ok{color:var(--txt)}
+.replay{margin-top:18px;color:var(--mut);font-size:12px}
+</style></head><body>
+<h1>Riepilogo finale v4</h1><p class="sub">In testa la tua spesa (quanto esce da te), poi la barra divisa: tocca una parte per sapere di chi è. Sotto, i debiti e crediti come etichette, poi luogo, categoria e tag. In fondo Modifica e Conferma.</p>
+<div class="row3"><div class="col"><div class="phone"><div class="top"><span>Bozza</span><span>9:41</span></div>
+ <div style="position:absolute;left:16px;right:16px;top:46px;display:flex;gap:10px;align-items:center;font-size:12px;color:#9B96AD"><span class="dot ok">✓</span>Pronto · 100%</div>
+ <div class="sheet" style="height:540px;padding:14px 16px"><div style="font-size:11px;color:#9B96AD;margin-bottom:2px">RIGHE · 4</div><div class="item on ignr"><span class="n">Caffè</span><span class="chip on ign">Luca</span><span class="a">1,20 €</span></div><div class="item on"><span class="n">Spritz</span><span class="chip on di">di Nicola</span><span class="a">5,00 €</span></div><div class="item on"><span class="n">Panino crudo</span><span class="chip on mia">Mia</span><span class="a">4,50 €</span></div><div class="item on"><span class="n">Acqua naturale</span><span class="chip on mia">Mia</span><span class="a">1,00 €</span></div><div style="background:#1A1722;border-radius:18px;padding:14px;margin-top:10px;position:relative">
+ <div style="font-size:10.5px;color:#9B96AD;letter-spacing:.04em">LA TUA SPESA</div>
+ <div style="display:flex;align-items:baseline;gap:8px"><div style="font-weight:700;font-size:30px;line-height:1.15">10,50 €</div><div style="font-size:12px;color:#9B96AD">da Contanti</div></div>
+ <div id="bar" style="display:flex;height:14px;border-radius:7px;overflow:hidden;gap:2px;margin:10px 0 4px;cursor:pointer">
+  <div data-t="Tu · Panino, Acqua · 5,50 €" style="flex:550;background:#C6F432"></div>
+  <div data-t="Nicola · Spritz · 5,00 €" style="flex:500;background:#A98BFF"></div>
+  <div data-t="Luca · Caffè · 1,20 €" style="flex:120;background:#4a4558"></div></div>
+ <div id="tip" style="font-size:11.5px;color:#9B96AD;min-height:17px">Tocca la barra per vedere di chi è ogni parte</div>
+ <div style="display:flex;gap:6px;flex-wrap:wrap;margin-top:6px"><div style="font-size:13px;display:flex;gap:6px;align-items:baseline"><b style="font-weight:600">Nicola</b><span style="color:#9B96AD">→</span><span style="color:#C6F432">Credito 5,00 €</span></div></div>
+ <div style="height:1px;background:#2E2A3A;margin:12px 0"></div>
+ <div style="display:flex;gap:10px;align-items:center"><div style="width:40px;height:40px;border-radius:12px;background:#7C4DFF33;color:#A98BFF;display:flex;align-items:center;justify-content:center;font-size:20px;flex:none">☕</div><div style="flex:1;min-width:0"><div style="font-weight:700;font-size:14px">Bar Centrale</div><div style="font-size:11.5px;color:#9B96AD">Bar e caffè · oggi 9:38</div></div></div>
+ <div style="display:flex;gap:6px;flex-wrap:wrap;margin-top:10px"><span style="font-size:11px;padding:3px 9px;border-radius:20px;background:#24202F;color:#ECE9F5">👥 Nicola</span><span style="font-size:11px;padding:3px 9px;border-radius:20px;background:#24202F;color:#ECE9F5">👥 Luca</span><span style="font-size:11px;padding:3px 9px;border-radius:20px;background:#24202F;color:#ECE9F5">🏷 Sfizi</span></div></div>
+ <div style="display:flex;gap:8px;margin-top:10px"><div style="flex:1;border:1px solid #7C4DFF;color:#A98BFF;text-align:center;border-radius:14px;padding:11px;font-weight:600;font-size:14px">Modifica</div><div class="btn on" style="flex:2;margin-top:0">Conferma</div></div></div></div><div class="cap"><b>v3</b><p>"Modifica" apre la bozza completa (righe, ruoli, conto, categoria, tag, data) per correggere ciò che l'AI ha sbagliato. Prova a toccare le tre parti della barra.</p></div></div></div>
+<script>const b=document.getElementById('bar'),t=document.getElementById('tip');[...b.children].forEach(s=>s.onclick=()=>{[...b.children].forEach(x=>x.style.opacity=.35);s.style.opacity=1;t.style.color='#ECE9F5';t.textContent=s.dataset.t})</script></body></html>
