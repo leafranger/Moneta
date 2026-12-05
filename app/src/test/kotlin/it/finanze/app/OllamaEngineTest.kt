@@ -204,19 +204,17 @@ class OllamaEngineTest {
     @Test
     fun indirizziAmmessi() {
         assertNotNull(ollamaUrl("https://dominio.it/ollama"))
-        assertNotNull(ollamaUrl("http://192.168.1.20:11434"))
-        assertNotNull(ollamaUrl("http://10.0.0.5:11434"))
-        assertNotNull(ollamaUrl("http://172.20.1.1"))
-        assertNotNull(ollamaUrl("http://pc-di-casa.local:11434"))
+        assertNotNull(ollamaUrl("https://192.168.1.20:11434"))
+        // Android blocca http in chiaro: solo https, anche in rete di casa
         assertNull(ollamaUrl("http://dominio.it/ollama"))
-        assertNull(ollamaUrl("http://172.32.0.1"))
-        assertNull(ollamaUrl("http://8.8.8.8"))
+        assertNull(ollamaUrl("http://192.168.1.20:11434"))
+        assertNull(ollamaUrl("http://pc-di-casa.local:11434"))
         assertNull(ollamaUrl("ftp://dominio.it"))
         assertNull(ollamaUrl("dominio.it"))
         assertNull(ollamaUrlProblem(" https://dominio.it/ollama "))
         assertEquals("Manca l'indirizzo", ollamaUrlProblem(" "))
         assertEquals("Indirizzo non valido", ollamaUrlProblem("dominio.it"))
-        assertEquals("Serve https:// o un indirizzo di casa", ollamaUrlProblem("http://dominio.it"))
+        assertEquals("Serve un indirizzo https://", ollamaUrlProblem("http://192.168.1.20"))
     }
 
     @Test

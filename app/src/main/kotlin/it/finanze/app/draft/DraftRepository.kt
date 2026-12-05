@@ -40,7 +40,10 @@ class DraftRepository(
     }
 
     /** La bozza in sospeso più recente fra quelle che non aspettano il PC; null se non ce n'è o l'app è bloccata. */
-    fun pending(): Flow<Draft?> = all().map { list -> list.lastOrNull { !it.waiting }?.draft }
+    fun pending(): Flow<Draft?> = pendingDrafts().map { it.firstOrNull() }
+
+    /** Tutte le bozze in sospeso che non aspettano il PC, dalla più recente; vuoto ad app bloccata. */
+    fun pendingDrafts(): Flow<List<Draft>> = all().map { list -> list.filterNot { it.waiting }.map { it.draft }.asReversed() }
 
     /** Le bozze in attesa del PC, la più vecchia per prima; vuoto ad app bloccata. */
     fun waitingDrafts(): Flow<List<PendingDraft>> = all().map(::oldestWaitingFirst)

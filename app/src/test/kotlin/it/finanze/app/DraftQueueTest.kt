@@ -19,6 +19,7 @@ import it.finanze.app.draft.engine.PcUnreachable
 import it.finanze.app.images.ImageCrypto
 import it.finanze.app.images.ImageStore
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.runBlocking
 import org.junit.After
@@ -172,6 +173,22 @@ class DraftQueueTest {
 
         assertEquals("acqua", engine.runs.single().first)
         assertTrue(repo.load("D1")!!.waiting)
+    }
+
+    @Test
+    fun tutteLeBozzeInSospesoRestanoRaggiungibili() = runBlocking {
+        // Una bozza già in sospeso, poi due bozze in attesa che la coda completa
+        adesso = 500
+        repo.save(vuota("D0"), "vecchia", complete = true, startedAt = 50)
+        dueInAttesa()
+
+        queue(riuscito()).retryAll()
+
+        val inSospeso = repo.pendingDrafts().first()
+        assertEquals(setOf("D0", "D1", "D2"), inSospeso.map { it.id }.toSet())
+        assertEquals(3, inSospeso.size)
+        // La più recente per prima: è quella della scheda in Inserisci
+        assertEquals(inSospeso.first().id, repo.pending().first()!!.id)
     }
 
     @Test

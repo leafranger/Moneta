@@ -29,7 +29,6 @@ import okhttp3.RequestBody.Companion.toRequestBody
 import okhttp3.Response
 import okio.ByteString.Companion.toByteString
 import java.io.IOException
-import java.net.UnknownServiceException
 import java.util.concurrent.TimeUnit
 import kotlin.coroutines.resume
 import kotlin.coroutines.resumeWithException
@@ -44,27 +43,17 @@ class OllamaException(message: String) : Exception(message)
 data class ProbeResult(val modelFound: Boolean, val vision: Boolean)
 
 /**
- * L'indirizzo del PC di casa se ammesso: `https://` verso qualunque host, `http://` solo verso la rete di casa
- * (10/8, 172.16/12, 192.168/16, `.local`). Null se non è un indirizzo o non è ammesso.
+ * L'indirizzo del PC di casa se ammesso: solo `https://`, perché Android blocca http in chiaro. Null se non è un
+ * indirizzo o non è https.
  */
-fun ollamaUrl(text: String): HttpUrl? {
-    val url = text.trim().toHttpUrlOrNull() ?: return null
-    return url.takeIf { it.isHttps || isHomeHost(it.host) }
-}
+fun ollamaUrl(text: String): HttpUrl? = text.trim().toHttpUrlOrNull()?.takeIf { it.isHttps }
 
 /** Cosa non va nell'indirizzo scritto dall'utente, in breve; null se va bene. */
 fun ollamaUrlProblem(text: String): String? = when {
     text.isBlank() -> "Manca l'indirizzo"
     text.trim().toHttpUrlOrNull() == null -> "Indirizzo non valido"
-    ollamaUrl(text) == null -> "Serve https:// o un indirizzo di casa"
+    ollamaUrl(text) == null -> "Serve un indirizzo https://"
     else -> null
-}
-
-private fun isHomeHost(host: String): Boolean {
-    if (host.endsWith(".local")) return true
-    val parts = host.split('.').map { it.toIntOrNull() ?: return false }
-    if (parts.size != 4 || parts.any { it !in 0..255 }) return false
-    return parts[0] == 10 || (parts[0] == 172 && parts[1] in 16..31) || (parts[0] == 192 && parts[1] == 168)
 }
 
 /**
@@ -152,9 +141,6 @@ class OllamaEngine(
         }
         val answer = try {
             client.newCall(builder.build()).await().use { it.code to it.body?.string().orEmpty() }
-        } catch (_: UnknownServiceException) {
-            // Android rifiuta http in chiaro: non è il PC spento, riprovare non serve
-            throw OllamaException("http non permesso dal telefono")
         } catch (e: IOException) {
             throw PcUnreachable(e)
         }

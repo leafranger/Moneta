@@ -224,7 +224,7 @@ private fun Shell(
     var apriDettaglio by rememberSaveable { mutableStateOf<String?>(null) }
     // Bozza in sospeso per la scheda Inserisci: Riprendi o Scarta
     val bozze = remember(db) { container.draftRepository(db) }
-    val bozzaSospesa by remember(bozze) { bozze.pending().catch { emit(null) } }.collectAsState(initial = null)
+    val bozzeSospese by remember(bozze) { bozze.pendingDrafts().catch { emit(emptyList()) } }.collectAsState(initial = emptyList())
     // Bozze in attesa del PC di casa: Riprova ora o Analizza sul telefono (la più vecchia)
     val bozzeInAttesa by remember(bozze) { bozze.waitingDrafts().catch { emit(emptyList()) } }.collectAsState(initial = emptyList())
     val ridotte = LocalReducedMotion.current
@@ -366,7 +366,7 @@ private fun Shell(
                             vm = viewModel(factory = InsertViewModel.factory(db, container.writer, container.prefs)),
                             onOpenAmount = { prefill, kind -> overlay = Overlay.Amount(prefill, kind) },
                             onOpenDraft = { overlay = Overlay.Draft(it) },
-                            pendingDraft = bozzaSospesa,
+                            pendingDrafts = bozzeSospese,
                             onResumeDraft = { overlay = Overlay.Draft(DraftStart(null, "", resumeId = it)) },
                             onDiscardDraft = { id -> stato.viewModelScope.launch { bozze.discard(id) } },
                             waitingDrafts = bozzeInAttesa.size,

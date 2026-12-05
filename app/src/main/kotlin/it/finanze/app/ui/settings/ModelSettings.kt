@@ -29,6 +29,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -230,7 +231,8 @@ private fun PcDiCasa(settings: SettingsViewModel, pc: OllamaUi) {
     var indirizzo by rememberSaveable { mutableStateOf(pc.url) }
     var modello by rememberSaveable { mutableStateOf(pc.model) }
     var nomeHeader by rememberSaveable { mutableStateOf(pc.headerName) }
-    var valoreHeader by rememberSaveable { mutableStateOf("") }
+    // remember, non rememberSaveable: il valore è un segreto e non deve finire nello stato salvato
+    var valoreHeader by remember { mutableStateOf("") }
     Titolo("PC di casa")
     OutlinedTextField(
         indirizzo, { indirizzo = it },

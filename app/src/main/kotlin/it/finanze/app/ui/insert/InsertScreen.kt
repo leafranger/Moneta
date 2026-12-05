@@ -93,7 +93,7 @@ fun InsertScreen(
     onOpenMenu: () -> Unit,
     offline: Boolean,
     modifier: Modifier = Modifier,
-    pendingDraft: Draft? = null,
+    pendingDrafts: List<Draft> = emptyList(),
     onResumeDraft: (String) -> Unit = {},
     onDiscardDraft: (String) -> Unit = {},
     waitingDrafts: Int = 0,
@@ -119,6 +119,27 @@ fun InsertScreen(
                 is InsertEvent.OpenAmount -> apriImporto(e.prefill, tipo)
             }
         }
+    }
+    // La scheda mostra la più recente; le altre si aprono dall'elenco
+    val pendingDraft = pendingDrafts.firstOrNull()
+    var elencoBozze by remember { mutableStateOf(false) }
+    if (elencoBozze && pendingDrafts.size > 1) {
+        AlertDialog(
+            onDismissRequest = { elencoBozze = false },
+            title = { Text("Bozze in sospeso") },
+            text = {
+                Column {
+                    pendingDrafts.forEach { d ->
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Text(d.place?.takeIf { it.isNotBlank() } ?: "Bozza", maxLines = 1, modifier = Modifier.weight(1f))
+                            TextButton(onClick = { onDiscardDraft(d.id) }) { Text("Scarta") }
+                            TextButton(onClick = { elencoBozze = false; onResumeDraft(d.id) }) { Text("Riprendi") }
+                        }
+                    }
+                }
+            },
+            confirmButton = { TextButton(onClick = { elencoBozze = false }) { Text("Chiudi") } },
+        )
     }
     var nuovaBozza by remember { mutableStateOf<DraftStart?>(null) }
     nuovaBozza?.let { start ->
@@ -174,6 +195,7 @@ fun InsertScreen(
                 ) {
                     Totali(ui, vm.monthName())
                     pendingDraft?.let { BozzaInSospeso(it, onResume = { onResumeDraft(it.id) }, onDiscard = { onDiscardDraft(it.id) }) }
+                    if (pendingDrafts.size > 1) AltreBozze(pendingDrafts.size) { elencoBozze = true }
                     if (waitingDrafts > 0) InAttesaDelPc(waitingDrafts, onRetryWaiting, onWaitingOnPhone)
                     TypeSelector(ui.kind, vm::selectKind)
                     Box(Modifier.weight(1f).fillMaxWidth()) {
@@ -323,6 +345,20 @@ private fun PulsanteIngresso(icon: ImageVector, descrizione: String, onClick: ()
         modifier = Modifier.size(48.dp),
     ) {
         Icon(icon, contentDescription = descrizione)
+    }
+}
+
+/** "N bozze in sospeso" con Vedi, che apre l'elenco di tutte. */
+@Composable
+private fun AltreBozze(count: Int, onOpen: () -> Unit) {
+    Surface(color = MaterialTheme.colorScheme.surfaceContainer, shape = MaterialTheme.shapes.large) {
+        Row(
+            Modifier.fillMaxWidth().padding(start = 16.dp, end = 8.dp, top = 4.dp, bottom = 4.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text("$count bozze in sospeso", style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f))
+            TextButton(onClick = onOpen) { Text("Vedi") }
+        }
     }
 }
 
