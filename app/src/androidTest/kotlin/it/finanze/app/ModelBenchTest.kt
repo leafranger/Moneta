@@ -11,6 +11,7 @@ import it.finanze.app.draft.bench.checkCase
 import it.finanze.app.draft.bench.loadBenchCases
 import it.finanze.app.draft.engine.Catalog
 import it.finanze.app.draft.engine.EngineEvent
+import it.finanze.app.draft.engine.GenerationTimeout
 import it.finanze.app.draft.engine.LiteRtRuntime
 import it.finanze.app.draft.engine.LlmBackend
 import it.finanze.app.draft.engine.LlmRuntime
@@ -21,6 +22,8 @@ import it.finanze.app.draft.engine.RuleParser
 import it.finanze.app.draft.engine.recognizeText
 import it.finanze.app.draft.engine.toDraft
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.flow.onCompletion
 import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.flow.toList
 import kotlinx.coroutines.runBlocking
@@ -37,6 +40,7 @@ import java.io.File
  * I casi stanno in `/sdcard/Android/data/it.finanze.app.debug/files/bench/` (formato in `BenchCases.kt`).
  * Il modello: con `-e model` quel file di `files/`, importato se non è già quello installato; senza, quello installato
  * o il primo `.litertlm` di `files/`. Ogni modello da importare ha accanto un `<file>.sha256` con il suo hash.
+ * `-e timeout <secondi>` (90 predefinito): oltre, la prova si interrompe e il risultato è TIMEOUT.
  * `-e backend` (gpu predefinito): con gpu si prova la GPU e, se non carica il modello, il processore.
  *
  * Ogni riga va su logcat (`adb logcat -s ModelBench`) e in coda a `files/bench-results.txt`; la risposta grezza del
@@ -54,7 +58,8 @@ class ModelBenchTest {
     fun banco() = runBlocking {
         val preferred = if (args.getString("backend").equals("cpu", ignoreCase = true)) LlmBackend.CPU else LlmBackend.GPU
         val requested = args.getString("model")
-        log("--- Banco ${java.util.Date()}, backend $preferred, modello ${requested ?: "installato"}")
+        val timeoutMs = (args.getString("timeout")?.toLongOrNull() ?: 90) * 1000
+        log("--- Banco ${java.util.Date()}, backend $preferred, modello ${requested ?: "installato"}, tempo limite ${timeoutMs / 1000} s")
         val cases = loadBenchCases(File(files, "bench"))
         assumeTrue("Nessun caso in ${File(files, "bench")}", cases.isNotEmpty())
         val store = ModelStore(ModelStore.appDir(context))
@@ -63,10 +68,10 @@ class ModelBenchTest {
         log("Modello ${requested ?: model!!.file.name}: ${model!!.sizeBytes / 1_048_576} MB, sha256 ${model.sha256}")
 
         val catalog = benchCatalog(cases)
-        LiteRtRuntime(model.file.path, context.cacheDir.path, preferred).use { real ->
+        // Il runtime ha un suo limite poco più lungo: interrompe il motore nativo anche se il motore della bozza non lo fa
+        LiteRtRuntime(model.file.path, context.cacheDir.path, preferred, generationTimeoutMs = timeoutMs + 5_000).use { real ->
             val runtime = CountingRuntime(real)
-            // Niente limite di tempo: il banco misura anche i modelli lenti
-            val engine = OnDeviceEngine({ recognizeText(it) }, { runtime }, RuleParser(), timeoutMs = Long.MAX_VALUE)
+            val engine = OnDeviceEngine({ recognizeText(it) }, { runtime }, RuleParser(), timeoutMs = timeoutMs)
             var start = System.nanoTime()
             val used = real.load()
             log("Backend chiesto $preferred, usato $used, caricamento ${ms(start)} ms")
@@ -77,12 +82,11 @@ class ModelBenchTest {
 
             var correct = 0
             for (case in cases) {
-                val phrase = if (case.phrase.isBlank()) null else run(engine, case, null, catalog, runtime, "phrase-$used")
-                val receipt = case.photo?.let { run(engine, case, it.readBytes(), catalog, runtime, "receipt-$used") }
+                val phrase = if (case.phrase.isBlank()) null else run(engine, case, null, catalog, runtime, real, "phrase-$used")
+                val receipt = case.photo?.let { run(engine, case, it.readBytes(), catalog, runtime, real, "receipt-$used") }
                 val result = receipt ?: phrase ?: continue
                 val problems = checkCase(case.expected, result.draft)
                 if (problems.isEmpty()) correct++
-                log("${case.name}: prompt ${runtime.promptChars} caratteri, ${real.lastTokenCount ?: "?"} token tra prompt e risposta")
                 log(
                     "${case.name}: frase ${phrase?.let { "${it.ms} ms" } ?: "-"}, scontrino ${receipt?.let { "${it.ms} ms" } ?: "-"}, " +
                         "${result.tokensPerSecond} token/s, ${if (result.fallback) "PARSER" else "modello"}, " +
@@ -101,8 +105,10 @@ class ModelBenchTest {
         photo: ByteArray?,
         catalog: Catalog,
         runtime: CountingRuntime,
+        real: LiteRtRuntime,
         kind: String,
     ): Run {
+        log("inizio ${case.name} $kind")
         val now = System.currentTimeMillis()
         runtime.reset()
         val start = System.nanoTime()
@@ -113,6 +119,13 @@ class ModelBenchTest {
             File(raw, "${case.name}-$kind.txt").writeText(runtime.text())
         }
         val elapsed = ms(start)
+        // Il conteggio dei token arriva quando la conversazione è chiusa; se non si chiude, il motore nativo è bloccato
+        val idle = real.awaitIdle()
+        log(
+            "${case.name} $kind: ${elapsed} ms, esito ${runtime.outcome}, prompt ${runtime.promptChars} caratteri, " +
+                "${real.lastTokenCount ?: "?"} token tra prompt e risposta${if (idle) "" else ", conversazione non ancora chiusa"}",
+        )
+        if (runtime.outcome == "TIMEOUT") log("TIMEOUT ${case.name} $kind dopo ${elapsed} ms")
         val done = events.last() as EngineEvent.Done
         val fallback = events.any { it is EngineEvent.Diary && it.text.startsWith("Modello non disponibile") }
         return Run(elapsed, runtime.tokensPerSecond(), fallback, done.output.toDraft(catalog, case.name, null, now))
@@ -143,11 +156,16 @@ class ModelBenchTest {
         private var chunks = 0
         var promptChars = 0
             private set
+
+        /** Come è finita l'ultima risposta: finita, TIMEOUT, errore, o nessuna se il modello non è partito. */
+        var outcome = "nessuna"
+            private set
         private val received = StringBuilder()
         private var first = 0L
         private var last = 0L
 
         fun reset() {
+            outcome = "nessuna"
             chunks = 0
             received.clear()
             first = 0L
@@ -164,6 +182,12 @@ class ModelBenchTest {
             last = System.nanoTime()
             received.append(it)
             if (chunks++ == 0) first = last
+        }.onCompletion { cause ->
+            outcome = when (cause) {
+                null -> "finita"
+                is GenerationTimeout, is CancellationException -> "TIMEOUT"
+                else -> "errore ${cause.message}"
+            }
         }
     }
 
