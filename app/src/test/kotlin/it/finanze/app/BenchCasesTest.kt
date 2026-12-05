@@ -39,6 +39,28 @@ class BenchCasesTest {
     }
 
     @Test
+    fun righeIgnorateNonContanoNeAttesoNeBozza() {
+        val withExtra = draft(
+            DraftLine("Panino", 300, LineRole.MINE),
+            DraftLine("Spritz", 500, LineRole.OF_PERSON),
+            DraftLine("Coperto", 250, LineRole.IGNORED),
+        )
+        assertTrue(checkCase(expected, withExtra).isEmpty())
+
+        val expectedWithIgnored = ExpectedCase(expected.lines + ExpectedLine(900, "IGNORED"))
+        val withoutIgnored = draft(DraftLine("Panino", 300, LineRole.MINE), DraftLine("Spritz", 500, LineRole.OF_PERSON))
+        assertTrue(checkCase(expectedWithIgnored, withoutIgnored).isEmpty())
+    }
+
+    @Test
+    fun importoSbagliatoDiUnaRigaMiaSegnalato() {
+        val result = checkCase(expected, draft(DraftLine("Panino", 350, LineRole.MINE), DraftLine("Spritz", 500, LineRole.OF_PERSON)))
+        assertEquals(1, result.size)
+        assertTrue(result[0].contains("MINE 300"))
+        assertTrue(result[0].contains("MINE 350"))
+    }
+
+    @Test
     fun casiDallaCartella() {
         val dir = tmp.newFolder("bench")
         dir.resolve("sc1.json").writeText("""{"lines":[{"amountCents":300,"role":"MINE"},{"amountCents":500,"role":"OF_PERSON","people":["Nicola"]}]}""")

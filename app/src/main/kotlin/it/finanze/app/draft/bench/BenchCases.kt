@@ -1,6 +1,7 @@
 package it.finanze.app.draft.bench
 
 import it.finanze.app.draft.Draft
+import it.finanze.app.draft.LineRole
 import it.finanze.app.draft.engine.Catalog
 import it.finanze.app.draft.engine.Named
 import kotlinx.serialization.Serializable
@@ -46,10 +47,13 @@ fun benchCatalog(cases: List<BenchCase>): Catalog = Catalog(
     defaultAccountId = "a1",
 )
 
-/** Le differenze tra atteso e bozza, confrontando solo ruoli e importi e senza badare all'ordine. Vuota se è corretta. */
+/**
+ * Le differenze tra atteso e bozza, confrontando solo ruoli e importi delle righe che toccano i soldi dell'utente:
+ * le righe `IGNORED` non contano, né nell'atteso né nella bozza. Senza badare all'ordine. Vuota se è corretta.
+ */
 fun checkCase(expected: ExpectedCase, actual: Draft): List<String> {
-    val want = expected.lines.map { "${it.role} ${it.amountCents}" }.sorted()
-    val got = actual.lines.map { "${it.role.name} ${it.amountCents}" }.sorted()
+    val want = expected.lines.filter { it.role != LineRole.IGNORED.name }.map { "${it.role} ${it.amountCents}" }.sorted()
+    val got = actual.lines.filter { it.role != LineRole.IGNORED }.map { "${it.role.name} ${it.amountCents}" }.sorted()
     if (want == got) return emptyList()
     val missing = want.toMutableList().apply { got.forEach { remove(it) } }
     val extra = got.toMutableList().apply { want.forEach { remove(it) } }
