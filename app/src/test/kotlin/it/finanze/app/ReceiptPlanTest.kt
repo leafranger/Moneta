@@ -1,5 +1,6 @@
 package it.finanze.app
 
+import it.finanze.app.draft.BarSegment
 import it.finanze.app.draft.Draft
 import it.finanze.app.draft.DraftLine
 import it.finanze.app.draft.Kind
@@ -139,5 +140,99 @@ class ReceiptPlanTest {
         val plan = planReceipt(draft(listOf(line("Birra", 400, LineRole.OF_PERSON, marco))), me)
         assertEquals(listOf("Marco"), plan.newPeople)
         assertEquals(PersonOrAccount.NewPerson("Marco"), plan.txs[0].toAccount)
+    }
+
+    @Test
+    fun pesiDiversi() {
+        val plan = planReceipt(draft(listOf(line("Cena", 1000, LineRole.SPLIT, nicola, shares = listOf(3, 1)))), me)
+        assertEquals(750L, plan.myTotalCents)
+        assertEquals(250L, plan.txs.first { it.kind == Kind.TRANSFER }.amountCents)
+    }
+
+    @Test
+    fun pesiNonValidiDiventanoUguali() {
+        for (shares in listOf(listOf(1), listOf(1, -1), listOf(0, 0))) {
+            val plan = planReceipt(draft(listOf(line("Cena", 3000, LineRole.SPLIT, nicola, shares = shares))), me)
+            assertEquals(shares.toString(), 1500L, plan.myTotalCents)
+            assertEquals(shares.toString(), 1500L, plan.txs.first { it.kind == Kind.TRANSFER }.amountCents)
+        }
+    }
+
+    @Test
+    fun divisaPagataDaNicolaConLuca() {
+        val plan = planReceipt(
+            draft(listOf(line("Cena", 3000, LineRole.SPLIT, nicola, luca, paidBy = nicola, shares = listOf(1, 1, 1)))), me,
+        )
+        assertEquals(1, plan.txs.size)
+        assertEquals(Kind.EXPENSE, plan.txs[0].kind)
+        assertEquals(1000L, plan.txs[0].amountCents)
+        assertEquals(PersonOrAccount.Account("acc-nicola"), plan.txs[0].fromAccount)
+        assertEquals(listOf(PersonBalance("Nicola", -1000)), plan.people)
+        assertEquals(0L, plan.outOfPocketCents)
+        assertTrue(plan.segments.contains(BarSegment("Luca", listOf("Cena"), 1000, true)))
+        assertTrue(plan.segments.none { it.who == "Luca" && !it.ignored })
+    }
+
+    @Test
+    fun rigaDiUnaPersonaPagataDaUnAltra() {
+        val plan = planReceipt(draft(listOf(line("Birra", 400, LineRole.OF_PERSON, luca, paidBy = nicola))), me)
+        assertTrue(plan.txs.isEmpty())
+        assertTrue(plan.people.isEmpty())
+        assertEquals(listOf(BarSegment("Luca", listOf("Birra"), 400, true)), plan.segments)
+    }
+
+    @Test
+    fun pagataDaPersona() {
+        val plan = planReceipt(draft(listOf(line("Caffè", 120, LineRole.PAID_BY_PERSON, nicola))), me)
+        assertEquals(1, plan.txs.size)
+        assertEquals(PersonOrAccount.Account("acc-nicola"), plan.txs[0].fromAccount)
+        assertEquals(listOf(PersonBalance("Nicola", -120)), plan.people)
+    }
+
+    @Test
+    fun creditoEDebitoSiCompensano() {
+        val plan = planReceipt(
+            draft(listOf(
+                line("Caffè", 120, LineRole.MINE, paidBy = nicola),
+                line("Spritz", 500, LineRole.OF_PERSON, nicola),
+            )), me,
+        )
+        assertEquals(2, plan.txs.size)
+        assertEquals(listOf(PersonBalance("Nicola", 380)), plan.people)
+    }
+
+    @Test
+    fun rigaIncertaConImportoContaEPiuSegnalata() {
+        val plan = planReceipt(
+            draft(listOf(DraftLine("Panino", 450, LineRole.MINE, uncertain = true))), me,
+        )
+        assertEquals(450L, plan.myTotalCents)
+        assertEquals(listOf(0), plan.uncertainLines)
+    }
+
+    @Test
+    fun rigaDiPiuPersoneUnCentesimoAlLaPrima() {
+        val plan = planReceipt(draft(listOf(line("Birre", 501, LineRole.OF_PERSON, nicola, luca))), me)
+        assertEquals(0L, plan.myTotalCents)
+        assertEquals(listOf(251L, 250L), plan.txs.map { it.amountCents })
+        assertEquals(listOf(PersonBalance("Nicola", 251), PersonBalance("Luca", 250)), plan.people)
+    }
+
+    @Test
+    fun numeroDiRigheNascosteEsatto() {
+        val righe = (1..40).map { line("Articolo numero $it", 100, LineRole.MINE) }
+        val comment = planReceipt(draft(righe), me).txs[0].comment
+        val n = Regex("\\+(\\d+) righe$").find(comment)!!.groupValues[1].toInt()
+        val mostrate = comment.lines().size - 1
+        assertEquals(40, mostrate + n)
+    }
+
+    @Test
+    fun rigaTroppoLungaSiTroncaSenzaPerdereIlTesto() {
+        val lunga = "x".repeat(400)
+        val comment = planReceipt(draft(listOf(line(lunga, 100, LineRole.MINE))), me).txs[0].comment
+        assertTrue(comment.length <= 255)
+        assertTrue(comment, comment.startsWith("xxxxxxxx"))
+        assertTrue(comment, comment.endsWith("…"))
     }
 }

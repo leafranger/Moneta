@@ -59,11 +59,13 @@ fun receiptComment(lines: List<DraftLine>, offered: List<DraftLine>): String {
             .map { (who, ls) -> "offerto da $who: ${ls.joinToString(", ") { it.text }}" }
     val full = rows.joinToString("\n")
     if (full.length <= MAX_COMMENT) return full
-    for (keep in rows.size - 1 downTo 0) {
+    for (keep in rows.size - 1 downTo 1) {
         val text = (rows.take(keep) + "… +${rows.size - keep} righe").joinToString("\n")
         if (text.length <= MAX_COMMENT) return text
     }
-    return "… +${rows.size} righe"
+    // nemmeno la prima riga entra con il suo avviso: si accorcia il testo, senza perderlo
+    val suffix = if (rows.size > 1) "\n… +${rows.size - 1} righe" else ""
+    return rows[0].take(MAX_COMMENT - suffix.length - 1) + "…" + suffix
 }
 
 private fun PersonRef?.key(): String = when {
@@ -134,7 +136,9 @@ fun planReceipt(d: Draft, userAccountId: String): ReceiptPlan {
         val payer = line.paidBy ?: if (line.role == LineRole.PAID_BY_PERSON) line.people.firstOrNull() else null
         for ((party, cents) in parts(line, amount)) {
             if (cents == 0L) continue
-            segment(party?.name ?: "Tu", false, line.text, cents)
+            // in una riga pagata da un'altra persona, la parte di un terzo non è denaro dell'utente
+            val third = party != null && payer != null && party.key() != payer.key()
+            segment(party?.name ?: "Tu", third, line.text, cents)
             if (party == null) {
                 myTotal += cents
                 val e = expenses.getOrPut(payer.key()) { Triple(payer, mutableListOf(), LongArray(1)) }
