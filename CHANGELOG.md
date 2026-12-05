@@ -9,9 +9,11 @@ Le note di ogni versione diventano il testo della release su GitHub e compaiono 
 
 ### Novità
 - **Foto dalla galleria**: in Foto, "Galleria" ti fa scegliere uno scontrino già fotografato.
+- **Dettatura come nei messaggi**: tieni premuto il microfono per parlare e lascia per fermare; scorri in su per bloccarlo e tocca Stop quando hai finito, scorri a sinistra per annullare.
 
 ### Correzioni
 - "Modifica" nella bozza non va più a capo.
+- La dettatura non si ferma più subito con "La dettatura non è riuscita" sui telefoni senza l'italiano offline.
 
 ## [0.3.4] - 2026-12-05
 
