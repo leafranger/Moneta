@@ -51,7 +51,8 @@ private const val MAX_COMMENT = 255
 
 /**
  * Descrizione della transazione, al massimo 255 caratteri: una riga per voce, poi "offerto da X: …".
- * Se non ci sta, si taglia dopo l'ultima riga intera che entra, con "… +N righe".
+ * Se non ci sta, si taglia dopo l'ultima riga intera che entra, con "… +N righe"; se nemmeno la prima riga entra,
+ * si accorcia il suo testo con "…" (seguito da "… +N righe" se ce ne sono altre).
  */
 fun receiptComment(lines: List<DraftLine>, offered: List<DraftLine>): String {
     val rows = lines.map { l -> l.amountCents?.let { "${l.text} ${formatCents(it)}" } ?: l.text } +
