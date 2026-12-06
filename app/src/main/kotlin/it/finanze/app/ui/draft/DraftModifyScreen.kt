@@ -64,7 +64,8 @@ private fun testoImporto(cents: Long?): String = when {
 
 /**
  * Modifica della bozza (spec ritocchi §1): barra "Modifica bozza" con "Fatto" ([onDone]), poi il modulo dell'app con in
- * cima il gruppo "Righe" (testo, importo dal tastierino, ruolo, chi ha pagato, quote; aggiungi ed elimina) e sotto
+ * cima il gruppo "Righe" (testo, importo dal tastierino, ruolo, chi ha pagato, quote; aggiungi ed elimina; il totale
+ * dello scontrino, da correggere o togliere quando non torna con le righe) e sotto
  * categoria, negozio, conto, data e tag. Categoria e negozio aprono gli stessi selettori della modifica di una
  * transazione. Ogni cambio passa da [onEdit], che salva la bozza e rifà il riepilogo.
  */
@@ -83,6 +84,8 @@ fun DraftModifyScreen(
     // Riga di cui si sta correggendo l'importo, e il testo digitato nel tastierino
     var tastierino by rememberSaveable { mutableStateOf<Int?>(null) }
     var importo by rememberSaveable { mutableStateOf("") }
+    // Tastierino aperto sul totale dello scontrino (usa anche lui [importo])
+    var tastierinoTotale by rememberSaveable { mutableStateOf(false) }
     val people = (ui.catalog?.people.orEmpty().map { PersonRef(it.id, it.name) } + draft.lines.flatMap { it.people + listOfNotNull(it.paidBy) })
         .distinctBy { it.accountId ?: "nuova:" + it.name }
     val azioni = draftFormActions(onEdit, onOpenCategory = { selettore = true }, onOpenPlace = { ricerca = true }, zone = zone)
@@ -119,6 +122,14 @@ fun DraftModifyScreen(
                         Spacer(Modifier.width(6.dp))
                         Text("Aggiungi riga")
                     }
+                    TotaleScontrino(
+                        cents = draft.receiptTotalCents,
+                        onOpen = {
+                            importo = testoImporto(draft.receiptTotalCents)
+                            tastierinoTotale = true
+                        },
+                        onRemove = { onEdit { it.withReceiptTotal(null) } },
+                    )
                 }
             },
         )
@@ -135,6 +146,20 @@ fun DraftModifyScreen(
                 tastierino = null
                 val scritto = AmountInput(importo)
                 onEdit { d -> d.lines.getOrNull(i)?.let { d.withLine(i, it.text, scritto.cents.takeUnless { scritto.isZero }) } ?: d }
+            },
+        )
+    }
+
+    if (tastierinoTotale) {
+        KeypadSheet(
+            titolo = "Totale scontrino",
+            input = AmountInput(importo),
+            onKey = { importo = AmountInput(importo).press(it).text },
+            onBackspace = { importo = AmountInput(importo).backspace().text },
+            onDismiss = {
+                tastierinoTotale = false
+                val scritto = AmountInput(importo)
+                onEdit { it.withReceiptTotal(scritto.cents.takeUnless { scritto.isZero }) }
             },
         )
     }
@@ -218,6 +243,18 @@ private fun RigaBozza(line: DraftLine, people: List<PersonRef>, onEdit: ((Draft,
                     }
                 }
             }
+        }
+    }
+}
+
+/** Il totale dello scontrino: un tocco lo corregge dal tastierino (vuoto = nessuno), "Togli" lo toglie. */
+@Composable
+private fun TotaleScontrino(cents: Long?, onOpen: () -> Unit, onRemove: () -> Unit) {
+    Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
+        Text("Totale scontrino", style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f))
+        if (cents != null) TextButton(onClick = onRemove) { Text("Togli") }
+        TextButton(onClick = onOpen) {
+            Text(cents?.let { formatCents(it) } ?: "Nessuno", fontWeight = FontWeight.SemiBold)
         }
     }
 }

@@ -1,5 +1,6 @@
 package it.finanze.app
 
+import it.finanze.app.draft.DraftField
 import it.finanze.app.draft.DraftLine
 import it.finanze.app.draft.LineRole
 import it.finanze.app.draft.PersonBalance
@@ -11,6 +12,7 @@ import it.finanze.app.ui.draft.parseEuroCents
 import it.finanze.app.ui.draft.removeLine
 import it.finanze.app.ui.draft.withLine
 import it.finanze.app.ui.draft.withPaidBy
+import it.finanze.app.ui.draft.withReceiptTotal
 import it.finanze.app.ui.draft.withShares
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -67,6 +69,22 @@ class DraftEditTest {
         val d = base.withPaidBy(0, nicola)
         assertEquals(nicola, d.lines[0].paidBy)
         assertNull(d.withPaidBy(0, null).lines[0].paidBy)
+    }
+
+    @Test fun totaleCorrettoTogliLAvviso() {
+        // Il motore ha capito 12 €, le righe fanno 10,50 €: avviso finché non si corregge il totale
+        val sbagliato = base.copy(receiptTotalCents = 1200, uncertain = setOf(DraftField.TOTAL, DraftField.PLACE))
+        assertEquals(150L, planReceipt(sbagliato, "2").mismatchCents)
+        val d = sbagliato.withReceiptTotal(1050)
+        assertEquals(1050L, d.receiptTotalCents)
+        assertEquals(setOf(DraftField.PLACE), d.uncertain)
+        assertNull(planReceipt(d, "2").mismatchCents)
+    }
+
+    @Test fun totaleTolto() {
+        val d = base.copy(receiptTotalCents = 1200).withReceiptTotal(null)
+        assertNull(d.receiptTotalCents)
+        assertNull(planReceipt(d, "2").mismatchCents)
     }
 
     @Test fun aggiuntaEdEliminazioneDiRighe() {
