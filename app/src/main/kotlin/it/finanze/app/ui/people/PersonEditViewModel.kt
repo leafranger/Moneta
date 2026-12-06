@@ -124,7 +124,14 @@ class PersonEditViewModel(
         stato.update { it.copy(name = nome, checkingName = true, error = null) }
         controlloNome?.cancel()
         controlloNome = viewModelScope.launch {
-            val preso = nome.isNotBlank() && writer.isNameTaken(nome, exceptId = personId)
+            val preso = try {
+                nome.isNotBlank() && writer.isNameTaken(nome, exceptId = personId)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: IllegalStateException) {
+                // Database chiuso dal blocco: il salvataggio ricontrolla il nome
+                false
+            }
             stato.update { if (it.name == nome) it.copy(nameTaken = preso, checkingName = false) else it }
         }
     }
@@ -183,10 +190,17 @@ class PersonEditViewModel(
         stato.update { it.copy(saving = true, error = null) }
         viewModelScope.launch {
             val dati = PersonData(u.name, u.icon, u.iconType, u.color)
-            val esito = if (personId == null) {
-                writer.createPerson(dati, initialShownCents = u.shownBalance, pendingIconPath = u.stagedIcon)
-            } else {
-                writer.updatePerson(personId, dati, pendingIconPath = u.stagedIcon)
+            val esito = try {
+                if (personId == null) {
+                    writer.createPerson(dati, initialShownCents = u.shownBalance, pendingIconPath = u.stagedIcon)
+                } else {
+                    writer.updatePerson(personId, dati, pendingIconPath = u.stagedIcon)
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: IllegalStateException) {
+                // Database chiuso dal blocco
+                PersonResult.Failed
             }
             stato.update {
                 when (esito) {

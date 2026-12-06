@@ -1542,6 +1542,20 @@ class PushSyncTest {
     }
 
     @Test
+    fun pullConModificaDellaPersonaFallitaTieneIlServer() = runBlocking {
+        albertoSulServer()
+        writer().updatePerson("70", PersonData("Alberto Rossi", color = "3366FF"))
+        val riga = db.outboxDao().byEntity("70")!!
+        db.outboxDao().update(riga.copy(status = OutboxStatus.FAILED, lastError = "rifiutata"))
+
+        assertEquals(SyncState.Done(now), PullSync(db, server, clock = { now }).pull())
+
+        // La modifica fallita non parte più da sola: il telefono mostra quello che c'è sul server
+        assertEquals(server.accounts.single { it.id == "70" }.name, db.accountDao().byId("70")!!.name)
+        assertEquals(server.accounts.single { it.id == "70" }.color, db.accountDao().byId("70")!!.color)
+    }
+
+    @Test
     fun ordineDellaCoda() = runBlocking {
         db.seedReceipt()
         albertoSulServer()

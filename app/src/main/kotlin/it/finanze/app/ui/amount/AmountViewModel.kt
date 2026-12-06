@@ -660,7 +660,8 @@ class AmountViewModel(
     /**
      * Cambia tipo: importo, data, articolo, nota e tag scelti restano; chip, categoria e conti ripartono
      * dai suggerimenti. In modifica restano anche conti e negozio, e la categoria solo se è del tipo
-     * nuovo; un trasferimento chiede poi il conto di arrivo.
+     * nuovo; un trasferimento chiede poi il conto di arrivo. Fuori dalle uscite la persona del chip Debito si toglie, e
+     * con lei il suo conto, che torna quello predefinito.
      */
     fun selectKind(k: TxKind) {
         val d = dati.value
@@ -668,9 +669,11 @@ class AmountViewModel(
             if (s.kind == k) return@update s
             if (editing) {
                 val categoria = s.categoryId?.takeIf { d?.categoria(it, k) != null }
+                val togliPersona = k != TxKind.EXPENSE && s.debtPersonId != null && s.accountId == s.debtPersonId
                 return@update s.copy(
                     kind = k, categoryId = categoria, categoriaScelta = categoria != null, limiteTag = false,
                     debtPersonId = s.debtPersonId.takeIf { k == TxKind.EXPENSE },
+                    accountId = if (togliPersona) d?.contoPredefinito() else s.accountId,
                 )
             }
             val nuovo = Scelte(
@@ -720,14 +723,20 @@ class AmountViewModel(
     fun addDebtPerson(name: String) {
         val d = dati.value ?: return
         viewModelScope.launch {
-            val esito = writer.createPerson(PersonData(name.trim()))
-            val id = when (esito) {
-                is PersonResult.Saved -> esito.id.also { nuova ->
-                    db.accountDao().byId(nuova)?.let { p -> nuovePersone.update { it + p } }
+            val id = try {
+                when (val esito = writer.createPerson(PersonData(name.trim()))) {
+                    is PersonResult.Saved -> esito.id.also { nuova ->
+                        db.accountDao().byId(nuova)?.let { p -> nuovePersone.update { it + p } }
+                    }
+                    PersonResult.NameTaken -> d.persone(nuovePersone.value).first
+                        .firstOrNull { foldText(it.name) == foldText(name.trim()) }?.id
+                    PersonResult.Failed -> null
                 }
-                PersonResult.NameTaken -> d.persone(nuovePersone.value).first
-                    .firstOrNull { foldText(it.name) == foldText(name.trim()) }?.id
-                PersonResult.Failed -> null
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: IllegalStateException) {
+                // Database chiuso dal blocco
+                null
             }
             if (id != null) selectDebtPerson(id)
         }

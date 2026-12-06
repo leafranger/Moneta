@@ -186,6 +186,21 @@ class AmountViewModelTest {
     }
 
     @Test
+    fun modificaDaUscitaAEntrataTogliePersonaEConto() = runTest {
+        seminaPersone()
+        storico(tx("m1", 3, 18, "conad", importo = 250, cat = "spesa", conto = "p1"))
+        val vm = vm(editLocalId = "m1")
+        vm.attendi { it.debtPersonName == "Alberto" }
+
+        vm.selectKind(TxKind.INCOME)
+
+        val ui = vm.attendi { it.kind == TxKind.INCOME }
+        assertNull(ui.debtPersonName)
+        // Un'entrata non va sul conto della persona: torna il conto predefinito
+        assertEquals("c1", ui.accountId)
+    }
+
+    @Test
     fun modificaSpesaDellaPersonaImpostaIlChip() = runTest {
         seminaPersone()
         storico(tx("m1", 3, 18, "conad", importo = 250, cat = "spesa", conto = "p1"))
