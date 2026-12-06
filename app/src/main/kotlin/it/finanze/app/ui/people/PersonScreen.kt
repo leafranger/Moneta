@@ -69,6 +69,8 @@ private val GIORNO_MESE_ANNO = DateTimeFormatter.ofPattern("dd/MM/yy")
 /**
  * Pagina della persona (spec 3b.2 §5.2): icona, saldo con le parole, i pulsanti Debito, Credito e Segna debito, poi lo
  * storico. La matita ([onEditPerson]) apre la modifica; un movimento dello storico apre il dettaglio di Movimenti.
+ * [onEditPerson] e [onMarkDebt] ricevono l'id attuale della persona: quello del server, se l'invio l'ha creata mentre
+ * la pagina era aperta.
  * [onSaved] riceve un Debito o un Credito appena salvato, per la conferma con "Annulla" ([snackbar]).
  */
 @Composable
@@ -76,8 +78,8 @@ fun PersonScreen(
     vm: PersonViewModel,
     snackbar: SaveSnackbarState,
     onBack: () -> Unit,
-    onEditPerson: () -> Unit,
-    onMarkDebt: () -> Unit,
+    onEditPerson: (personId: String) -> Unit,
+    onMarkDebt: (personId: String) -> Unit,
     onSaved: (localId: String, message: String) -> Unit,
     onEdit: (localId: String) -> Unit,
     onResolve: (localId: String) -> Unit,
@@ -110,7 +112,7 @@ fun PersonScreen(
         Column(Modifier.fillMaxSize()) {
             MonetaTopBar(persona?.name.orEmpty(), TopBarNav.BACK, onBack) {
                 if (persona != null) {
-                    IconButton(onClick = onEditPerson) { Icon(Icons.Rounded.Edit, contentDescription = "Modifica la persona") }
+                    IconButton(onClick = { onEditPerson(persona.id) }) { Icon(Icons.Rounded.Edit, contentDescription = "Modifica la persona") }
                 }
             }
             when {
@@ -124,7 +126,7 @@ fun PersonScreen(
                         Row(Modifier.fillMaxWidth().padding(vertical = 12.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             Azione("Debito", Modifier.weight(1f)) { vm.openMove(PersonMove.DEBITO) }
                             Azione("Credito", Modifier.weight(1f)) { vm.openMove(PersonMove.CREDITO) }
-                            Azione("Segna debito", Modifier.weight(1f), onClick = onMarkDebt)
+                            Azione("Segna debito", Modifier.weight(1f)) { onMarkDebt(persona.id) }
                         }
                     }
                     item(key = "titolo") {

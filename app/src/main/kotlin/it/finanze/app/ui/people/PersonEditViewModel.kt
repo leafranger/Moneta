@@ -10,6 +10,7 @@ import it.finanze.app.data.local.ImageKind
 import it.finanze.app.data.local.LocalWriter
 import it.finanze.app.data.local.PersonData
 import it.finanze.app.data.local.PersonResult
+import it.finanze.app.data.local.currentAccountId
 import it.finanze.app.domain.AmountInput
 import it.finanze.app.domain.EzbIcons
 import it.finanze.app.domain.balanceWords
@@ -92,7 +93,8 @@ class PersonEditViewModel(
         viewModelScope.launch {
             try {
                 val icone = customIconIds(db)
-                val persona = personId?.let { db.accountDao().byId(it) }
+                // Con l'id locale di una persona che l'invio ha già creato: quello del server
+                val persona = personId?.let { db.accountDao().byId(currentAccountId(db, it)) }
                 stato.update { u ->
                     when {
                         personId == null -> u.copy(customIcons = icone)

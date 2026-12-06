@@ -719,6 +719,8 @@ class PushSync(
             db.outboxDao().update(icon.copy(entityId = remote.id))
         }
         db.accountDao().delete(account.id)
+        // Chi ha ancora in mano l'id locale (la pagina della persona aperta) trova quello nuovo
+        db.metadataDao().put(MetaKeys.accountLink(account.id), remote.id)
         for (tx in db.transactionDao().withAccount(account.id)) {
             db.transactionDao().save(
                 tx.copy(

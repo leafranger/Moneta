@@ -12,6 +12,9 @@ import it.finanze.app.data.local.LocalWriter
 import it.finanze.app.data.local.MetaKeys
 import it.finanze.app.data.local.PersonMove
 import it.finanze.app.data.local.TransactionEntity
+import it.finanze.app.data.local.currentAccountId
+import it.finanze.app.data.local.observeAccountId
+import it.finanze.app.domain.categoryTypeFor
 import it.finanze.app.data.local.observeAccountsWithPending
 import it.finanze.app.domain.AmountInput
 import it.finanze.app.domain.Items
@@ -36,12 +39,14 @@ import it.finanze.ezb.dto.TxType
 import java.time.Instant
 import java.time.ZoneId
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
@@ -134,6 +139,7 @@ data class SavedMove(val localId: String, val message: String)
  * dettaglio di un movimento come in Movimenti ([onQueued] chiede un invio, [onReverted] un download subito).
  * [clock] in secondi epoch; le date sono nel fuso [zone].
  */
+@OptIn(ExperimentalCoroutinesApi::class)
 class PersonViewModel(
     private val db: FinanzeDatabase,
     private val writer: LocalWriter,
@@ -160,15 +166,21 @@ class PersonViewModel(
         db.tagDao().observeGroups(),
     ) { cats, accs, tags, groups -> Riferimenti(DetailRefs(cats, accs, tags, groups)) }
 
-    private val movimenti = db.transactionDao().observeVisibleWithAccount(personId)
+    /**
+     * L'id della persona con i suoi movimenti: una persona creata sul telefono, quando l'invio la porta sul server,
+     * prende l'id del server e la pagina la segue.
+     */
+    private val movimenti = observeAccountId(db, personId).flatMapLatest { id ->
+        db.transactionDao().observeVisibleWithAccount(id).map { id to it }
+    }
 
-    val ui: StateFlow<PersonUi> = combine(observeAccountsWithPending(db), movimenti, riferimenti, session) { conti, txs, rif, sessione ->
-        val persona = conti.firstOrNull { it.id == personId }
+    val ui: StateFlow<PersonUi> = combine(observeAccountsWithPending(db), movimenti, riferimenti, session) { conti, (id, txs), rif, sessione ->
+        val persona = conti.firstOrNull { it.id == id }
         val iconaInAttesa = persona != null && persona.iconType == 1 && pendingIconPathOf(persona.icon) != null
         PersonUi(
             loaded = true,
             person = persona,
-            history = personHistory(personId, txs, rif.conti, rif.categorie),
+            history = personHistory(id, txs, rif.conti, rif.categorie),
             iconWaitsForSession = iconaInAttesa && sessione !is SessionStatus.Valid,
         )
     }.catch {
@@ -187,7 +199,7 @@ class PersonViewModel(
      * mostra lo tiene con remember(localId): ogni chiamata apre un nuovo flusso.
      */
     fun detail(localId: String): StateFlow<TxDetail?> =
-        combine(movimenti, riferimenti, code, immagini) { txs, rif, coda, img ->
+        combine(movimenti, riferimenti, code, immagini) { (_, txs), rif, coda, img ->
             txs.firstOrNull { it.localId == localId }?.let { t ->
                 // Le altre transazioni dello scontrino non toccano per forza la persona: si leggono dal gruppo
                 val scontrino = t.groupId?.let { db.transactionDao().inGroup(it).sortedWith(ORDINE_SCONTRINO) }.orEmpty()
@@ -256,14 +268,29 @@ class PersonViewModel(
         viewModelScope.launch {
             val quando = m.time ?: clock()
             val offset = zone.rules.getOffset(Instant.ofEpochSecond(quando)).totalSeconds / 60
+            // L'id locale va bene anche se nel frattempo l'invio ha creato la persona: il LocalWriter lo segue
             val localId = writer.savePersonMove(personId, m.move, conto, m.input.cents, quando, offset, m.note)
             if (localId == null) {
-                mossa.value = m.copy(error = NON_SALVATO)
+                mossa.value = m.copy(error = perchéNonSalvato())
                 return@launch
             }
             mossa.value = null
             salvata.value = SavedMove(localId, "${moveName(m.move)} · ${formatCents(m.input.cents)}")
         }
+    }
+
+    /** Il motivo di un Debito o Credito non salvato: la persona sparita, nessuna categoria di trasferimento, o altro. */
+    private suspend fun perchéNonSalvato(): String = try {
+        when {
+            db.accountDao().byId(currentAccountId(db, personId)) == null -> PERSONA_SPARITA
+            db.categoryDao().firstSubcategory(categoryTypeFor(TxType.TRANSFER.code)) == null -> SENZA_CATEGORIA
+            else -> NON_SALVATO
+        }
+    } catch (e: CancellationException) {
+        throw e
+    } catch (_: IllegalStateException) {
+        // Database chiuso dal blocco
+        NON_SALVATO
     }
 
     companion object {
@@ -283,7 +310,9 @@ class PersonViewModel(
         }
 
         private const val DEFAULT_RETENTION_DAYS = 60
-        private const val NON_SALVATO = "Non si è potuto salvare: serve una categoria di trasferimento"
+        private const val NON_SALVATO = "Non si è potuto salvare: riprova"
+        private const val SENZA_CATEGORIA = "Non si è potuto salvare: serve una categoria di trasferimento"
+        private const val PERSONA_SPARITA = "Questa persona non c'è più: riaprila dall'elenco dei debiti"
     }
 }
 

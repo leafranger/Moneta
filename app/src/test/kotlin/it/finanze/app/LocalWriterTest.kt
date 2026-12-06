@@ -14,6 +14,7 @@ import it.finanze.app.draft.planReceipt
 import it.finanze.app.data.local.FinanzeDatabase
 import it.finanze.app.data.local.LocalChange
 import it.finanze.app.data.local.LocalWriter
+import it.finanze.app.data.local.MetaKeys
 import it.finanze.app.data.local.NewPlace
 import it.finanze.app.data.local.NewTransaction
 import it.finanze.app.data.local.OutboxEntity
@@ -869,6 +870,21 @@ class LocalWriterTest {
         // Mostrato −20,00 € (ti deve): sul server il conto Credito vale +20,00 €
         assertEquals(2000L, db.accountDao().byId(id)!!.balanceCents)
         assertEquals(2000L, observeAccountsWithPending(db).first().single { it.id == id }.balanceCents)
+    }
+
+    @Test
+    fun idLocaleDiUnaPersonaGiaSulServerSiSegue() = runBlocking {
+        db.seedReceipt()
+        // Come dopo l'invio: la persona ha l'id del server e quello locale porta lì
+        alberto()
+        db.metadataDao().put(MetaKeys.accountLink(LOCAL_ACCOUNT_PREFIX + "p1"), "70")
+        val w = persone("t1", "tag1")
+
+        assertFalse(w.isNameTaken("Alberto", exceptId = LOCAL_ACCOUNT_PREFIX + "p1"))
+        assertEquals(PersonResult.Saved("70"), w.updatePerson(LOCAL_ACCOUNT_PREFIX + "p1", PersonData("Alberto R.")))
+        assertEquals("Alberto R.", db.accountDao().byId("70")!!.name)
+        val localId = w.savePersonMove(LOCAL_ACCOUNT_PREFIX + "p1", PersonMove.CREDITO, "2", 500, 1000, 60, "")!!
+        assertEquals("70", db.transactionDao().byLocalId(localId)!!.sourceAccountId)
     }
 
     @Test

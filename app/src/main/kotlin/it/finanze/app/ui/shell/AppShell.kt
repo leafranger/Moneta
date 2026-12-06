@@ -567,8 +567,8 @@ private fun Shell(
                             ),
                             snackbar = conferma,
                             onBack = { overlay = null },
-                            onEditPerson = { overlay = Overlay.PersonEdit(pagina.id, back = pagina) },
-                            onMarkDebt = { overlay = Overlay.Amount(null, TxKind.EXPENSE, personId = pagina.id, back = pagina) },
+                            onEditPerson = { overlay = Overlay.PersonEdit(it, back = pagina) },
+                            onMarkDebt = { overlay = Overlay.Amount(null, TxKind.EXPENSE, personId = it, back = pagina) },
                             onSaved = { localId, messaggio ->
                                 // Nello scope della shell: l'annullamento non si perde con una rotazione
                                 conferma.show(messaggio) { stato.viewModelScope.launch { container.writer.undo(localId) } }

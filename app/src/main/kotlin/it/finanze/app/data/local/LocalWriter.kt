@@ -19,6 +19,10 @@ import it.finanze.app.images.pendingIconPathOf
 import it.finanze.app.sync.sameTagName
 import it.finanze.ezb.dto.TransactionDto
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.builtins.ListSerializer
 import kotlinx.serialization.builtins.serializer
@@ -107,6 +111,20 @@ enum class EditResult {
 }
 
 /**
+ * L'id attuale del conto [id]: per una persona creata sul telefono (`local-acc:`) che l'invio ha già portato sul server,
+ * quello del server ([MetaKeys.accountLink]); altrimenti [id].
+ */
+suspend fun currentAccountId(db: FinanzeDatabase, id: String): String {
+    if (!id.startsWith(LOCAL_ACCOUNT_PREFIX) || db.accountDao().byId(id) != null) return id
+    return db.metadataDao().get(MetaKeys.accountLink(id)) ?: id
+}
+
+/** Come [currentAccountId], seguendo i cambiamenti: l'id del server compare appena l'invio crea la persona. */
+fun observeAccountId(db: FinanzeDatabase, id: String): Flow<String> =
+    if (!id.startsWith(LOCAL_ACCOUNT_PREFIX)) flowOf(id)
+    else db.metadataDao().observe(MetaKeys.accountLink(id)).map { it ?: id }.distinctUntilChanged()
+
+/**
  * Scrive nel database locale le transazioni create sul telefono (stato `pending`, nessuna rete) e
  * la relativa coda di invio. Tutto avviene in una transazione del database.
  * Con il database chiuso (app bloccata) non fa nulla e non lancia eccezioni.
@@ -163,7 +181,7 @@ class LocalWriter(
     /** Vero se una persona diversa da [exceptId] ha già il nome [name], senza maiuscole né accenti, nascosta o in coda. */
     suspend fun isNameTaken(name: String, exceptId: String? = null): Boolean {
         val db = db() ?: return false
-        return nameTaken(db, name, exceptId)
+        return nameTaken(db, name, exceptId?.let { currentAccountId(db, it) })
     }
 
     private suspend fun nameTaken(db: FinanzeDatabase, name: String, exceptId: String?): Boolean {
@@ -242,9 +260,9 @@ class LocalWriter(
         if (name.isEmpty()) return PersonResult.Failed
         val discarded = mutableListOf<String>()
         val result = db.withTransaction {
-            val account = db.accountDao().byId(id)?.takeIf { it.category == PERSON_CATEGORY }
+            val account = db.accountDao().byId(currentAccountId(db, id))?.takeIf { it.category == PERSON_CATEGORY }
                 ?: return@withTransaction PersonResult.Failed
-            if (nameTaken(db, name, exceptId = id)) return@withTransaction PersonResult.NameTaken
+            if (nameTaken(db, name, exceptId = account.id)) return@withTransaction PersonResult.NameTaken
             val now = clock()
             val look = when {
                 pendingIconPath != null -> data.copy(icon = pendingIcon(pendingIconPath), iconType = 1)
@@ -253,15 +271,15 @@ class LocalWriter(
                 else -> data
             }
             db.accountDao().update(account.copy(name = name, icon = look.icon, iconType = look.iconType, color = look.color))
-            replaceIcon(db, id, pendingIconPathOf(look.icon).takeIf { look.iconType == 1 }, now, discarded)
+            replaceIcon(db, account.id, pendingIconPathOf(look.icon).takeIf { look.iconType == 1 }, now, discarded)
             val op = if (account.pending) OutboxOp.CREATE_ACCOUNT else OutboxOp.UPDATE_ACCOUNT
-            val out = db.outboxDao().byEntityOp(id, op)
+            val out = db.outboxDao().byEntityOp(account.id, op)
             when {
-                out == null && !account.pending -> enqueue(db, OutboxOp.UPDATE_ACCOUNT, id, now)
+                out == null && !account.pending -> enqueue(db, OutboxOp.UPDATE_ACCOUNT, account.id, now)
                 out?.status == OutboxStatus.FAILED -> db.outboxDao().update(requeued(out, now))
                 out != null && out.status == OutboxStatus.PENDING -> db.outboxDao().update(out.copy(updatedAt = now))
             }
-            PersonResult.Saved(id)
+            PersonResult.Saved(account.id)
         }
         // Le immagini in attesa non più scelte non servono a nessuno
         discarded.forEach(deletePhoto)
@@ -308,7 +326,9 @@ class LocalWriter(
     ): String? {
         val db = db() ?: return null
         return db.withTransaction {
-            val person = db.accountDao().byId(personId)?.takeIf { it.category == PERSON_CATEGORY } ?: return@withTransaction null
+            // Una pagina aperta prima che l'invio creasse la persona ha ancora l'id locale
+            val person = db.accountDao().byId(currentAccountId(db, personId))?.takeIf { it.category == PERSON_CATEGORY }
+                ?: return@withTransaction null
             val category = db.categoryDao().firstSubcategory(categoryTypeFor(TxType.TRANSFER.code)) ?: return@withTransaction null
             val now = clock()
             val tag = PersonTags(db, now).tagOf(person.name)
@@ -318,8 +338,8 @@ class LocalWriter(
                 NewTransaction(
                     type = TxType.TRANSFER.code,
                     categoryId = category.id,
-                    sourceAccountId = if (debito) accountId else personId,
-                    destinationAccountId = if (debito) personId else accountId,
+                    sourceAccountId = if (debito) accountId else person.id,
+                    destinationAccountId = if (debito) person.id else accountId,
                     amountCents = cents,
                     tagIds = listOfNotNull(tag),
                     comment = note.trim(),

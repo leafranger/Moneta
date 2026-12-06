@@ -1328,6 +1328,8 @@ class PushSyncTest {
         assertEquals(SyncState.Done(now), sync().push())
 
         val nicola = server.accounts.single().id
+        // Chi ha ancora l'id locale (la pagina della persona aperta) trova quello del server
+        assertEquals(nicola, db.metadataDao().get(MetaKeys.accountLink(locale)))
         assertEquals(500L, mostrato(nicola))
         assertEquals(500L, salvato(nicola))
         assertEquals(contanti, mostrato("2"))
