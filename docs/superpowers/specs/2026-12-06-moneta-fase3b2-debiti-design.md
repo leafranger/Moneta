@@ -58,7 +58,6 @@ Esempi di etichetta: "Alberto · −10,00 € · ti deve 10,00 €", "Nicola · 
 
 ```
  Conti | [Debiti] | Ricorrenze(presto)
- Ti devono 35,50 €        Devi 23,50 €
  Ordina:  [A–Z] | Saldo
  (G) Giulia      −35,50 €   ti deve
  (N) Nicola      +23,50 €   gli devi
@@ -66,7 +65,7 @@ Esempi di etichetta: "Alberto · −10,00 € · ti deve 10,00 €", "Nicola · 
                                    (+)
 ```
 
-- In alto i due totali ("Ti devono" lime, "Devi" arancio), come nella bozza grafica. *Scelta di Claude.*
+- Niente totali in alto: solo l'elenco delle persone con il loro saldo (decisione dell'utente).
 - Ogni riga: icona della persona nel suo colore, nome, saldo con segno, parole. Le persone in pari sono attenuate ma restano al loro posto nell'ordine. *Scelta di Claude.*
 - **Ordine** (decisione dell'utente): pillola "A–Z | Saldo".
   - A–Z: per nome, senza distinguere maiuscole e accenti.
@@ -76,7 +75,7 @@ Esempi di etichetta: "Alberto · −10,00 € · ti deve 10,00 €", "Nicola · 
 - Tocco su una riga: pagina della persona.
 - Elenco vuoto: stato vuoto con il testo "Nessuna persona. Tocca + per aggiungerne una."
 - Il gruppo "Persone" **esce dalla scheda Conti**, che torna a mostrare solo i conti. *Scelta di Claude.*
-- Le persone nascoste non compaiono.
+- Moneta non nasconde le persone. Quelle già nascoste dalla web UI restano fuori dall'elenco.
 
 ### 5.2 Pagina della persona
 
@@ -108,7 +107,7 @@ Esempi di etichetta: "Alberto · −10,00 € · ti deve 10,00 €", "Nicola · 
 | **Segna debito** | la persona paga qualcosa per l'utente (cinema) | **spesa dell'utente**, con la sua categoria, con **conto = la persona** | sale |
 
 Debito e Credito aprono un **foglio** piccolo con:
-- **Importo**, obbligatorio e maggiore di 0, con tastierino come in "+ Importo". Se l'azione va verso lo 0, c'è un chip "Tutto · 10,00 €" che inserisce l'importo che azzera il saldo. *Scelta di Claude.*
+- **Importo**, obbligatorio e maggiore di 0, con tastierino come in "+ Importo". Nessun chip di importo pronto (decisione dell'utente).
 - **Conto** dell'utente: solo i conti normali, non nascosti e senza sotto-conti, niente persone. Predefinito: il conto predefinito delle Impostazioni.
 - **Quando**: predefinito adesso, modificabile.
 - **Nota**, facoltativa: va nella descrizione del movimento, per esempio "gelato".
@@ -121,36 +120,40 @@ Tutti e tre i movimenti prendono il tag della persona nel gruppo "Con chi", se i
 ### 5.4 Nuova persona (pulsante +)
 
 Foglio o pagina con:
-- **Nome**, obbligatorio. Non può coincidere con un'altra persona visibile; il confronto ignora maiuscole e accenti, come la bozza. Se coincide con una persona **nascosta**, il foglio lo dice ("Alberto era nascosto: lo riattivi") e la si riattiva invece di crearne una nuova. Colore e icona valgono come modifica. Il saldo iniziale è disattivato, perché la persona era a 0; per cambiarlo si usano Debito e Credito. *Scelta di Claude.*
-- **Colore**, facoltativo, predefinito **bianco** (`FFFFFF`). Scelta da una palette fissa di colori preimpostati. *Scelta di Claude.*
-- **Icona**, facoltativa, predefinita **persona**: tra le icone di ezBookkeeping già usate per le categorie (`EzbIcons`), con un selettore. Niente icone personalizzate. *Scelta di Claude.*
-- **Saldo iniziale**, facoltativo, predefinito 0. Si inserisce come importo più un interruttore "Mi deve / Gli devo", così il segno non si sbaglia. Il risultato segue §3. *Scelta di Claude.*
+- **Nome**, obbligatorio e **unico** (decisione dell'utente). Non possono esistere due persone con lo stesso nome; il confronto ignora maiuscole e accenti, come la bozza, e include le persone nascoste dalla web UI. Con un nome già usato, Salva è disattivato e il campo dice "Esiste già una persona con questo nome". Per due Alberto l'utente scrive "Alberto A." e "Alberto B.".
+- **Colore**, facoltativo, predefinito **bianco** (`FFFFFF`). Una palette di colori pronti più un **colore personalizzato** (selettore di tinta o codice esadecimale), come nella web UI (decisione dell'utente).
+- **Icona**, facoltativa, predefinita **persona**:
+  - una delle icone di ezBookkeeping (`EzbIcons`), con un selettore;
+  - oppure un'**icona personalizzata**, un'immagine caricata con la sessione della 3a, come le icone personalizzate delle categorie (`iconType` 1) (decisione dell'utente).
+  - **Da verificare sul server v2.2.0:** come si carica un'icona personalizzata e come si collega a un conto. Senza sessione attiva l'opzione è disattivata e dice il motivo. Se la persona viene creata senza rete, l'immagine aspetta in coda come le foto. *Scelta di Claude.*
+- **Saldo iniziale**, facoltativo, predefinito 0. È un importo con segno, senza interruttori: **negativo = mi deve, positivo = gli devo** (§3). Sotto il campo le parole lo confermano ("ti deve 20,00 €").
 
 Funziona anche senza rete: la persona nasce sul telefono (in attesa) e parte con la sincronizzazione, come le persone create dalla bozza.
 
 ### 5.5 Modifica
 
-Dalla matita: **nome, colore, icona**. Il saldo **non si modifica a mano**: cambia solo con i movimenti. Per correggerlo si usa Debito o Credito.
+Dalla matita: **nome** (sempre unico), **colore**, **icona**, con le stesse scelte della creazione. Il saldo **non si modifica a mano**: cambia solo con i movimenti. Per correggerlo si usa Debito o Credito.
 
-**Nascondi persona**: possibile solo con saldo 0. Va a "nascosta" sul server, lo storico resta. Rifarla con lo stesso nome la riattiva (§5.4). *Scelta di Claude.*
+Le persone **non si nascondono e non si eliminano** da Moneta (decisione dell'utente).
 
 Le persone create dalla bozza (icona "1", colore `000000`) si mostrano come sono. Il nero su sfondo scuro va reso leggibile: si mostra come il colore predefinito (bianco). *Scelta di Claude.*
 
-### 5.6 Persone in "+ Importo"
+### 5.6 Chip "Debito" in "+ Importo" (decisione dell'utente)
 
-Oggi le persone sono escluse dai conti di "+ Importo" (`AmountViewModel.contiUsabili`, commento "fino alla 3b.2"). Da ora:
-- **Uscita**: una persona si può scegliere come conto (serve a "Segna debito", ma vale per ogni spesa).
-- **Trasferimento**: una persona si può scegliere come origine o come destinazione.
-- **Entrata**: niente persone.
+Le persone **non entrano** nell'elenco dei conti di "+ Importo": lì restano solo i conti dell'utente, come oggi.
 
-*Scelta di Claude*, proposta all'utente nel brainstorming e non contestata.
+- Nelle **uscite** c'è un chip nuovo, **"Debito"**, accanto agli altri del modulo. Toccandolo si apre l'**elenco delle persone, nello stile della scelta dei negozi**: ricerca, persone usate più spesso in cima, e "+ Nuova persona" se il nome non c'è (crea la persona come in §5.4, solo con il nome).
+- Scelta una persona, la spesa si registra **con il conto di quella persona** ("ha pagato lei"). Il chip mostra "Debito · Alberto" e la riga Conto lo indica. Toccando di nuovo il chip si cambia persona o la si toglie, e torna il conto normale.
+- "Segna debito" dalla pagina della persona apre "+ Importo" come uscita con il chip già impostato su quella persona.
+- In modifica di una spesa che ha già una persona come conto (per esempio una spesa della bozza), il chip è già impostato.
+- Nelle **entrate** e nei **trasferimenti** il chip non c'è: i soldi dati o ricevuti si segnano con Debito e Credito dalla pagina della persona. *Scelta di Claude.*
 
 ## 6. Dati e server
 
 - **Persona = conto ezBookkeeping di categoria 6 (Credito)**, come nella 3b.1. Nessun dato solo locale: colore, icona e nome stanno sul server.
 - **`AccountEntity`** acquista `icon`, `iconType` e `color`, letti dal server a ogni sincronizzazione (oggi si scartano). Serve la migrazione del database **6 → 7**.
 - **Creazione**: si riusa `createPerson` del `LocalWriter` e l'operazione `create_account` della coda, estese con colore, icona e saldo iniziale. Il saldo iniziale va in `AccountCreateDto.balance` (con il segno del server, §3) e `balanceTime` = ora della creazione. Sul telefono il saldo locale parte subito con quel valore.
-- **Modifica e nascondi**: nuove operazioni in coda, per esempio `update_account` e `hide_account`, verso `accounts/modify.json` e `accounts/hide.json`, con nuove chiamate in `EzbClient`. **Da verificare sul server v2.2.0:** i campi obbligatori di `AccountModifyRequest` (probabilmente bisogna rimandare anche categoria, valuta, commento e quindi leggere prima il conto) e di `AccountHideRequest`. Se il server cambia il conto nel frattempo, vince l'ultima modifica inviata. *Scelta di Claude.*
+- **Modifica**: una nuova operazione in coda, per esempio `update_account`, verso `accounts/modify.json`, con una nuova chiamata in `EzbClient`. **Da verificare sul server v2.2.0:** i campi obbligatori di `AccountModifyRequest`. Probabilmente bisogna rimandare anche categoria, valuta e commento, quindi leggere prima il conto. Se il server cambia il conto nel frattempo, vince l'ultima modifica inviata. *Scelta di Claude.*
 - **Movimenti Debito e Credito**: trasferimenti normali (stessa valuta) scritti con il `LocalWriter` e inviati dalla coda esistente. "Segna debito" è un'uscita normale.
 - **Saldo iniziale nello storico**: ezBookkeeping registra il saldo iniziale come movimento di tipo "modifica saldo" (`TxType.MODIFY_BALANCE`). Nello storico compare come "Saldo iniziale" e non si modifica (oggi `canEdit` lo esclude già). Il builder verifica che la sincronizzazione lo porti sul telefono.
 
@@ -160,7 +163,7 @@ Oggi il telefono non aggiorna i saldi: `LocalWriter` non tocca `AccountEntity.ba
 
 - **saldo mostrato = saldo del server + effetto dei movimenti non ancora confermati dal server**: quelli nuovi in coda, le modifiche in coda (si toglie il vecchio effetto e si aggiunge il nuovo) e le eliminazioni in coda (si toglie l'effetto). Per una persona nuova in attesa il saldo del server è il saldo iniziale.
 - Il saldo si **calcola**, non si scrive in `balanceCents`: una sincronizzazione lo sovrascriverebbe prima che la coda parta. Quando il server conferma un movimento, il suo effetto passa dal calcolo al saldo del server, senza contarlo due volte.
-- Vale per **tutti i conti**, non solo per le persone: i saldi e il patrimonio della scheda Conti, i totali e l'ordine della scheda Debiti, il chip "Tutto", il controllo "Nascondi solo a 0". Un solo calcolo condiviso.
+- Vale per **tutti i conti**, non solo per le persone: i saldi e il patrimonio della scheda Conti, i totali e l'ordine della scheda Debiti. Un solo calcolo condiviso.
 - I movimenti in errore definitivo o in conflitto non si contano finché non sono risolti. *Scelta di Claude.*
 
 ## 7. Vincoli
@@ -185,10 +188,10 @@ Oggi il telefono non aggiorna i saldi: `LocalWriter` non tocca `AccountEntity.ba
 3. Alberto a −10 €. "Credito" 5 € in Cash, **senza rete**: subito saldo −5 € e Cash +5 €. A casa parte. Sul server c'è il trasferimento Alberto → Cash di 5 €, e dopo la sincronizzazione i saldi restano quelli, senza contarli due volte.
 4. Alberto a +10 € (gli devo). "Debito" 3,50 € con nota "gelato": saldo +6,50 €. Nello storico "Gelato".
 5. "Segna debito" cinema 8 € Svago: spesa in Svago con conto Alberto, saldo +8 €. Nelle uscite la spesa compare.
-6. Chip "Tutto": il saldo va a 0 e la persona si attenua.
-7. Nuova persona con colore, icona e saldo iniziale "Mi deve 20 €", in modalità aereo: compare subito a −20 €. A casa parte e sul server il conto Credito ha saldo 20 € e il colore e l'icona scelti.
-8. Modifica nome, colore e icona: si vede subito e arriva sul server.
-9. Nascondi con saldo 0: sparisce. Non si può con saldo diverso da 0. Ricrearla con lo stesso nome la riattiva con lo storico.
+6. Un "Credito" che porta il saldo a 0: la persona si attenua e dice "in pari".
+7. Nuova persona con colore personalizzato, icona di ezBookkeeping e saldo iniziale −20, in modalità aereo: compare subito a −20 € con "ti deve 20,00 €". A casa parte. Sul server il conto Credito ha saldo 20 € e il colore e l'icona scelti. Un'altra persona con icona personalizzata: l'icona si vede in Moneta e nella web UI.
+8. Modifica nome, colore e icona: si vede subito e arriva sul server. Un nome già usato da un'altra persona non si salva.
+9. "Alberto" esiste già: una nuova persona "alberto" non si può creare; "Alberto B." sì.
 10. In "+ Importo" le persone si scelgono come conto di un'uscita e nei trasferimenti, non nelle entrate.
 11. Il patrimonio in Conti non cambia per via delle persone, e la scheda Conti non mostra più il gruppo "Persone".
 12. Un movimento dello storico si apre nel dettaglio e si modifica. Il saldo iniziale non si modifica.
