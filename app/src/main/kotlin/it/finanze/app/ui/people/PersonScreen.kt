@@ -261,7 +261,7 @@ private fun RigaStorico(riga: HistoryRow, now: Long, zone: ZoneId, onClick: () -
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Text(
-            dataBreve(riga.time, riga.utcOffset, now, zone),
+            if (riga.showsDate) dataBreve(riga.time, riga.utcOffset, now, zone) else "",
             style = MaterialTheme.typography.labelMedium,
             color = cs.onSurfaceVariant,
             modifier = Modifier.width(64.dp),

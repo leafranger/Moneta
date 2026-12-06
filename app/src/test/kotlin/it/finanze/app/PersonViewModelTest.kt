@@ -31,6 +31,7 @@ import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -93,8 +94,8 @@ class PersonViewModelTest {
         // Dal più recente; il movimento che non tocca la persona non c'è
         assertEquals(listOf("credito", "debito", "cinema", "saldo"), righe.map { it.localId })
         val (credito, debito, cinema, saldo) = righe
-        // L'articolo prima di " — " vince sulle parole
-        assertEquals("rimborso", credito.title)
+        // L'articolo prima di " — " va prima delle parole, che restano
+        assertEquals("rimborso · Credito", credito.title)
         assertEquals("Cash", credito.accountName)
         assertEquals(500L, credito.shownEffect)
         assertEquals("Debito", debito.title)
@@ -104,6 +105,9 @@ class PersonViewModelTest {
         assertNull(cinema.accountName)
         assertEquals(800L, cinema.shownEffect)
         assertEquals("Saldo iniziale", saldo.title)
+        // La data del saldo iniziale è convenzionale (2000-01-01): non si mostra
+        assertFalse(saldo.showsDate)
+        assertTrue(debito.showsDate)
         assertEquals(-2000L, saldo.shownEffect)
         assertEquals(SyncStatus.SYNCED, saldo.syncStatus)
     }

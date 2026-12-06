@@ -53,9 +53,11 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 
 /**
- * Una riga dello storico della persona: [title] è l'articolo se c'è, altrimenti "Debito", "Credito", "Saldo iniziale" o
- * la categoria; [accountName] il conto dell'utente di un Debito o un Credito (null per gli altri movimenti);
- * [shownEffect] l'effetto sul saldo mostrato, con il segno della convenzione (negativo = ti deve di più).
+ * Una riga dello storico della persona: [title] è "Debito", "Credito" (preceduti dall'articolo della nota se c'è, es.
+ * "Gelato · Debito"), "Saldo iniziale", oppure l'articolo o la categoria; [accountName] il conto dell'utente di un
+ * Debito o un Credito (null per gli altri movimenti); [shownEffect] l'effetto sul saldo mostrato, con il segno della
+ * convenzione (negativo = ti deve di più). [showsDate] è falso per il saldo iniziale: la sua data è convenzionale
+ * (2000-01-01, vedi PushSync.INITIAL_BALANCE_TIME).
  */
 data class HistoryRow(
     val localId: String,
@@ -65,6 +67,7 @@ data class HistoryRow(
     val accountName: String?,
     val shownEffect: Long,
     val syncStatus: String,
+    val showsDate: Boolean = true,
 )
 
 /**
@@ -84,18 +87,22 @@ fun personHistory(
         // Debito: i soldi vanno alla persona; Credito: arrivano da lei
         val debito = t.destinationAccountId == personId
         val effetto = txEffect(t.type, t.sourceAccountId, t.destinationAccountId, t.sourceAmount, t.destinationAmount)[personId] ?: 0L
+        val articolo = Items.itemOf(t.comment)
+        val saldoIniziale = t.type == TxType.MODIFY_BALANCE.code
         HistoryRow(
             localId = t.localId,
             time = t.time,
             utcOffset = t.utcOffset,
-            title = Items.itemOf(t.comment) ?: when {
-                trasferimento -> if (debito) "Debito" else "Credito"
-                t.type == TxType.MODIFY_BALANCE.code -> "Saldo iniziale"
-                else -> categories[t.categoryId]?.name ?: "—"
+            title = when {
+                // La nota non nasconde se è un Debito o un Credito (spec §5.2: "Gelato · Debito · Cash")
+                trasferimento -> listOfNotNull(articolo, if (debito) "Debito" else "Credito").joinToString(" · ")
+                saldoIniziale -> "Saldo iniziale"
+                else -> articolo ?: categories[t.categoryId]?.name ?: "—"
             },
             accountName = if (trasferimento) names[if (debito) t.sourceAccountId else t.destinationAccountId] else null,
             shownEffect = shownBalance(effetto),
             syncStatus = t.syncStatus,
+            showsDate = !saldoIniziale,
         )
     }
 
