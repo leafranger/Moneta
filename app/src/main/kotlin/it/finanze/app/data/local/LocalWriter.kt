@@ -61,6 +61,26 @@ data class TransactionEdit(
     val newPlace: NewPlace? = null,
 )
 
+/**
+ * Dati di una persona (conto Credito) scelti nell'app. Predefiniti: icona "persona" di ezBookkeeping (`900`,
+ * `user-friends`) e colore bianco.
+ */
+data class PersonData(val name: String, val icon: String = "900", val iconType: Int = 0, val color: String = "FFFFFF")
+
+/** Esito di [LocalWriter.createPerson] e [LocalWriter.updatePerson]. */
+sealed interface PersonResult {
+    data class Saved(val id: String) : PersonResult
+
+    /** Un'altra persona ha già questo nome (senza maiuscole né accenti, anche se nascosta o in coda). */
+    data object NameTaken : PersonResult
+
+    /** Database chiuso, nome vuoto o persona inesistente. */
+    data object Failed : PersonResult
+}
+
+/** I soldi dati alla persona (Debito: il saldo mostrato scende) o ricevuti da lei (Credito: sale). Spec 3b.2 §5.3. */
+enum class PersonMove { DEBITO, CREDITO }
+
 /** La versione del server letta da `serverSnapshot`; null se il server ha cancellato la transazione. */
 fun TransactionEntity.serverVersion(): TransactionDto? =
     if (serverDeleted) null else serverSnapshot?.let { Json.decodeFromString(TransactionDto.serializer(), it) }
@@ -100,39 +120,132 @@ class LocalWriter(
      */
     suspend fun save(tx: NewTransaction): String? {
         val db = db() ?: return null
+        return db.withTransaction { insertTransaction(db, tx, clock()) }
+    }
+
+    /** Scrive la transazione nuova [tx] e la sua riga `create_transaction`; restituisce il localId. */
+    private suspend fun insertTransaction(db: FinanzeDatabase, tx: NewTransaction, now: Long): String {
+        val tagIds = tx.tagIds + listOfNotNull(tx.newPlace?.let { createPlace(db, it, now) })
+        val localId = newId()
+        // Come una uscita scaricata dal server: nessun conto di destinazione né importo di arrivo
+        val hasDestination = tx.type != TxType.EXPENSE.code && tx.destinationAccountId != null
+        db.transactionDao().insertLocal(
+            TransactionEntity(
+                localId = localId,
+                remoteId = null,
+                type = tx.type,
+                categoryId = tx.categoryId,
+                time = tx.time,
+                utcOffset = tx.utcOffsetMinutes,
+                sourceAccountId = tx.sourceAccountId,
+                destinationAccountId = if (hasDestination) tx.destinationAccountId else null,
+                sourceAmount = tx.amountCents,
+                destinationAmount = if (hasDestination) tx.destinationAmountCents ?: tx.amountCents else null,
+                hideAmount = tx.hideAmount,
+                tagIds = tagIds.sorted().joinToString(","),
+                comment = tx.comment,
+                syncStatus = SyncStatus.PENDING,
+                baseHash = null,
+                localUpdatedAt = now,
+            ),
+        )
+        enqueue(db, OutboxOp.CREATE_TRANSACTION, localId, now)
+        return localId
+    }
+
+    /** Vero se una persona diversa da [exceptId] ha già il nome [name], senza maiuscole né accenti, nascosta o in coda. */
+    suspend fun isNameTaken(name: String, exceptId: String? = null): Boolean {
+        val db = db() ?: return false
+        return nameTaken(db, name, exceptId)
+    }
+
+    private suspend fun nameTaken(db: FinanzeDatabase, name: String, exceptId: String?): Boolean {
+        val folded = foldText(cleanName(name))
+        return db.accountDao().inCategory(PERSON_CATEGORY).any { it.id != exceptId && foldText(it.name) == folded }
+    }
+
+    /**
+     * Crea una persona sul telefono (spec 3b.2 §5.4): conto Credito `pending` con la sua riga `create_account`.
+     * [initialShownCents] è il saldo iniziale come lo vede l'utente (negativo = ti deve): il conto parte con il segno
+     * del server, cioè l'opposto (§3).
+     * [pendingIconPath]: l'immagine di un'icona personalizzata da caricare; non ancora usata (arriva con il caricamento
+     * delle icone).
+     */
+    suspend fun createPerson(data: PersonData, initialShownCents: Long = 0, pendingIconPath: String? = null): PersonResult {
+        val db = db() ?: return PersonResult.Failed
+        if (cleanName(data.name).isEmpty()) return PersonResult.Failed
         return db.withTransaction {
+            if (nameTaken(db, data.name, exceptId = null)) return@withTransaction PersonResult.NameTaken
+            PersonResult.Saved(insertPerson(db, data, DEFAULT_CURRENCY, -initialShownCents, clock()))
+        }
+    }
+
+    /**
+     * Cambia nome, icona e colore di una persona (spec 3b.2 §5.5); il saldo no. Una persona ancora in coda non prende
+     * righe nuove: la sua creazione partirà con i valori nuovi (e, se era in errore, riparte). Una persona già sul
+     * server ha una sola riga `update_account` attiva, creata o riusata; se è in invio resta com'è e l'invio, alla
+     * fine, vede i valori cambiati e la rimette in coda.
+     * [pendingIconPath]: come in [createPerson], non ancora usata.
+     */
+    suspend fun updatePerson(id: String, data: PersonData, pendingIconPath: String? = null): PersonResult {
+        val db = db() ?: return PersonResult.Failed
+        val name = cleanName(data.name)
+        if (name.isEmpty()) return PersonResult.Failed
+        return db.withTransaction {
+            val account = db.accountDao().byId(id)?.takeIf { it.category == PERSON_CATEGORY }
+                ?: return@withTransaction PersonResult.Failed
+            if (nameTaken(db, name, exceptId = id)) return@withTransaction PersonResult.NameTaken
             val now = clock()
-            val tagIds = tx.tagIds + listOfNotNull(tx.newPlace?.let { createPlace(db, it, now) })
-            val localId = newId()
-            // Come una uscita scaricata dal server: nessun conto di destinazione né importo di arrivo
-            val hasDestination = tx.type != TxType.EXPENSE.code && tx.destinationAccountId != null
-            db.transactionDao().insertLocal(
-                TransactionEntity(
-                    localId = localId,
-                    remoteId = null,
-                    type = tx.type,
-                    categoryId = tx.categoryId,
-                    time = tx.time,
-                    utcOffset = tx.utcOffsetMinutes,
-                    sourceAccountId = tx.sourceAccountId,
-                    destinationAccountId = if (hasDestination) tx.destinationAccountId else null,
-                    sourceAmount = tx.amountCents,
-                    destinationAmount = if (hasDestination) tx.destinationAmountCents ?: tx.amountCents else null,
-                    hideAmount = tx.hideAmount,
-                    tagIds = tagIds.sorted().joinToString(","),
-                    comment = tx.comment,
-                    syncStatus = SyncStatus.PENDING,
-                    baseHash = null,
-                    localUpdatedAt = now,
+            db.accountDao().update(account.copy(name = name, icon = data.icon, iconType = data.iconType, color = data.color))
+            val op = if (account.pending) OutboxOp.CREATE_ACCOUNT else OutboxOp.UPDATE_ACCOUNT
+            val out = db.outboxDao().byEntity(id)?.takeIf { it.op == op }
+            when {
+                out == null && !account.pending -> enqueue(db, OutboxOp.UPDATE_ACCOUNT, id, now)
+                out?.status == OutboxStatus.FAILED -> db.outboxDao().update(requeued(out, now))
+                out != null && out.status == OutboxStatus.PENDING -> db.outboxDao().update(out.copy(updatedAt = now))
+            }
+            PersonResult.Saved(id)
+        }
+    }
+
+    /**
+     * Registra un Debito o un Credito con la persona [personId] (spec 3b.2 §5.3): un trasferimento con la prima
+     * sottocategoria di trasferimento visibile, dal conto [accountId] alla persona (Debito) o dalla persona al conto
+     * (Credito), con la nota e il tag della persona nel gruppo "Con chi" se il gruppo esiste. Entra in coda come
+     * [save] e si annulla con [undo]. Restituisce il localId; null se il database è chiuso, la persona non c'è o
+     * manca una categoria di trasferimento.
+     */
+    suspend fun savePersonMove(
+        personId: String,
+        move: PersonMove,
+        accountId: String,
+        cents: Long,
+        time: Long,
+        utcOffsetMinutes: Int,
+        note: String,
+    ): String? {
+        val db = db() ?: return null
+        return db.withTransaction {
+            val person = db.accountDao().byId(personId)?.takeIf { it.category == PERSON_CATEGORY } ?: return@withTransaction null
+            val category = db.categoryDao().firstSubcategory(categoryTypeFor(TxType.TRANSFER.code)) ?: return@withTransaction null
+            val now = clock()
+            val tag = PersonTags(db, now).tagOf(person.name)
+            val debito = move == PersonMove.DEBITO
+            insertTransaction(
+                db,
+                NewTransaction(
+                    type = TxType.TRANSFER.code,
+                    categoryId = category.id,
+                    sourceAccountId = if (debito) accountId else personId,
+                    destinationAccountId = if (debito) personId else accountId,
+                    amountCents = cents,
+                    tagIds = listOfNotNull(tag),
+                    comment = note.trim(),
+                    time = time,
+                    utcOffsetMinutes = utcOffsetMinutes,
                 ),
+                now,
             )
-            db.outboxDao().insert(
-                OutboxEntity(
-                    op = OutboxOp.CREATE_TRANSACTION, entityId = localId, status = OutboxStatus.PENDING,
-                    createdAt = now, updatedAt = now,
-                ),
-            )
-            localId
         }
     }
 
@@ -161,7 +274,7 @@ class LocalWriter(
             // Una persona nuova che c'è già (creata da uno scontrino precedente o arrivata dal server) si riusa
             val known = db.accountDao().inCategory(PERSON_CATEGORY).associate { foldText(it.name) to it.id }.toMutableMap()
             val newPeople = plan.newPeople.associateWith { name ->
-                known.getOrPut(foldText(name)) { createPerson(db, name, currency, now) }
+                known.getOrPut(foldText(name)) { insertPerson(db, PersonData(name), currency, 0, now) }
             }
             val people = PersonTags(db, now)
             // Negozio nuovo: tag locale nel gruppo Luogo con la sua create_tag, come nel modulo; solo se una spesa lo usa
@@ -262,19 +375,25 @@ class LocalWriter(
         is PersonOrAccount.NewPerson -> newPeople.getValue(p.name)
     }
 
-    /** Crea il conto Credito locale di una persona nuova, saldo 0, con la sua riga `create_account`; restituisce l'id. */
-    private suspend fun createPerson(db: FinanzeDatabase, name: String, currency: String, now: Long): String {
+    /**
+     * Crea il conto Credito locale di una persona nuova con la sua riga `create_account`; restituisce l'id.
+     * [balanceCents] è il saldo iniziale con il segno del server.
+     */
+    private suspend fun insertPerson(db: FinanzeDatabase, data: PersonData, currency: String, balanceCents: Long, now: Long): String {
         val id = LOCAL_ACCOUNT_PREFIX + newId()
         db.accountDao().insertLocal(
             AccountEntity(
-                id = id, parentId = "0", name = name.trim().take(MAX_ACCOUNT_NAME), category = PERSON_CATEGORY,
-                currency = currency, balanceCents = 0, isAsset = false, isLiability = false, hidden = false,
-                displayOrder = 0, pending = true,
+                id = id, parentId = "0", name = cleanName(data.name), category = PERSON_CATEGORY,
+                currency = currency, balanceCents = balanceCents, isAsset = false, isLiability = false, hidden = false,
+                displayOrder = 0, pending = true, icon = data.icon, iconType = data.iconType, color = data.color,
             ),
         )
         enqueue(db, OutboxOp.CREATE_ACCOUNT, id, now)
         return id
     }
+
+    /** Il nome di una persona come si salva: senza spazi ai lati, al massimo [MAX_ACCOUNT_NAME] caratteri. */
+    private fun cleanName(name: String) = name.trim().take(MAX_ACCOUNT_NAME)
 
     private suspend fun enqueue(db: FinanzeDatabase, op: String, entityId: String, now: Long) {
         db.outboxDao().insert(OutboxEntity(op = op, entityId = entityId, status = OutboxStatus.PENDING, createdAt = now, updatedAt = now))
@@ -612,7 +731,11 @@ class LocalWriter(
     private fun localAccountIds(tx: TransactionEntity): List<String> =
         listOfNotNull(tx.sourceAccountId, tx.destinationAccountId).filter { it.startsWith(LOCAL_ACCOUNT_PREFIX) }.distinct()
 
-    /** Cancella la spesa, la sua riga di coda e i tag e le persone locali rimasti senza uso; false se non si può. */
+    /**
+     * Cancella la spesa, la sua riga di coda e i tag locali rimasti senza uso; false se non si può. Le persone locali
+     * rimaste senza uso si tolgono solo con una transazione di uno scontrino, che le ha create: una persona creata
+     * dall'utente resta.
+     */
     private suspend fun removeLocal(db: FinanzeDatabase, tx: TransactionEntity): Boolean {
         val out = db.outboxDao().byEntity(tx.localId)
         if (tx.remoteId != null || out?.status == OutboxStatus.PROCESSING) return false
@@ -625,7 +748,7 @@ class LocalWriter(
             if (tagOut != null) db.outboxDao().delete(tagOut.id)
             db.tagDao().delete(tagId)
         }
-        for (accountId in localAccountIds(tx)) {
+        for (accountId in if (tx.groupId != null) localAccountIds(tx) else emptyList()) {
             if (db.transactionDao().withAccount(accountId).isNotEmpty()) continue
             val accountOut = db.outboxDao().byEntity(accountId)
             if (accountOut?.status == OutboxStatus.PROCESSING) continue

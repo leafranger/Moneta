@@ -48,6 +48,9 @@ abstract class AccountDao {
     @Query("DELETE FROM accounts WHERE id = :id")
     abstract suspend fun delete(id: String)
 
+    /** Nome, icona e colore di una persona cambiati sul telefono. */
+    @Update abstract suspend fun update(a: AccountEntity)
+
     /** Aggiunge [delta] centesimi al saldo salvato: l'effetto di un movimento appena confermato dal server. */
     @Query("UPDATE accounts SET balanceCents = balanceCents + :delta WHERE id = :id")
     abstract suspend fun addToBalance(id: String, delta: Long)
