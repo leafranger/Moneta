@@ -1,6 +1,7 @@
 package it.finanze.ezb
 
 import it.finanze.ezb.dto.AccountCreateDto
+import it.finanze.ezb.dto.AccountModifyDto
 import it.finanze.ezb.dto.GeoLocationDto
 import it.finanze.ezb.dto.TransactionModifyDto
 import it.finanze.ezb.dto.TransactionCreateDto
@@ -44,6 +45,32 @@ class EzbClientWriteTest {
         type = TxType.EXPENSE, categoryId = "11", time = 1764500000, utcOffset = 60,
         sourceAccountId = "3827462938471625412", sourceAmount = 120, clientSessionId = sessione,
     )
+
+    @Test
+    fun modificaContoNonInviaSaldoNeValuta() = runBlocking {
+        risponde("""{"id":"5","name":"Marco","category":2,"type":1,"currency":"EUR"}""")
+        val req = AccountModifyDto(
+            id = "5", name = "Marco", category = 2, icon = "900", iconType = 0, color = "FFFFFF",
+            comment = "", hidden = true,
+        )
+        assertEquals("5", client.modifyAccount(req).id)
+        val r = server.takeRequest()
+        assertEquals("POST", r.method)
+        assertEquals("/api/v1/accounts/modify.json", r.path)
+        val body = r.body.readUtf8()
+        assertTrue(body.contains("\"id\":\"5\""), body)
+        assertTrue(body.contains("\"hidden\":true"), body)
+        assertTrue(body.contains("\"icon\":\"900\""), body)
+        assertFalse(body.contains("balance"), body)
+        assertFalse(body.contains("currency"), body)
+    }
+
+    @Test
+    fun contoSingolo() = runBlocking {
+        risponde("""{"id":"5","name":"Marco","category":2,"type":1,"currency":"EUR"}""")
+        assertEquals("Marco", client.account("5").name)
+        assertEquals("/api/v1/accounts/get.json?id=5", server.takeRequest().path)
+    }
 
     @Test
     fun addInviaClientSessionId() = runBlocking {

@@ -22,10 +22,17 @@ sealed class EzbException(message: String, cause: Throwable? = null) : Exception
         /** `ErrNothingWillBeUpdated` (200004): la modifica non cambia nulla rispetto al server. */
         val isNothingWillBeUpdated: Boolean get() = errorCode == NOTHING_WILL_BE_UPDATED
 
+        /**
+         * `ErrCannotAddTransactionBeforeBalanceModificationTransaction` (205028): il movimento ha una data uguale o
+         * precedente al saldo iniziale del conto.
+         */
+        val isBeforeBalanceModification: Boolean get() = errorCode == BEFORE_BALANCE_MODIFICATION
+
         private companion object {
             // Codice = categoria * 100000 + sottocategoria * 1000 + indice (pkg/errs/error.go, v2.2.0)
             const val TRANSACTION_NOT_FOUND = 205001
             const val NOTHING_WILL_BE_UPDATED = 200004
+            const val BEFORE_BALANCE_MODIFICATION = 205028
         }
     }
 

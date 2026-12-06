@@ -31,6 +31,7 @@ import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.CloudDownload
 import androidx.compose.material.icons.rounded.Edit
+import androidx.compose.material.icons.rounded.Person
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Storefront
 import androidx.compose.material3.Button
@@ -110,6 +111,7 @@ fun AmountScreen(
     var dettagli by rememberSaveable { mutableStateOf(false) }
     var ricerca by rememberSaveable { mutableStateOf(false) }
     var selettore by rememberSaveable { mutableStateOf(false) }
+    var persone by rememberSaveable { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
     val colori = animatedKindColors(ui.kind)
     val pieno = colori.fill
@@ -155,6 +157,16 @@ fun AmountScreen(
                                 TxKind.INCOME -> Unit
                             }
                             PulsanteDettagli(onClick = { dettagli = true })
+                        }
+                        // Chip Debito: la spesa è pagata da una persona (solo uscite)
+                        if (ui.kind == TxKind.EXPENSE) {
+                            Row {
+                                CellaLuogo(
+                                    Icons.Rounded.Person,
+                                    ui.debtPersonName?.let { "Debito · $it" } ?: "Debito",
+                                    onClick = { persone = true },
+                                )
+                            }
                         }
                     }
 
@@ -212,6 +224,22 @@ fun AmountScreen(
             showTimeZone = showTimeZone,
             actions = azioni,
             onDismiss = { dettagli = false },
+        )
+    }
+    if (persone) {
+        PersonSearch(
+            recenti = ui.debtRecent,
+            persone = ui.debtPeople,
+            scelta = ui.debtPersonId,
+            onAdd = {
+                persone = false
+                vm.addDebtPerson(it)
+            },
+            onSelect = {
+                persone = false
+                vm.selectDebtPerson(it)
+            },
+            onDismiss = { persone = false },
         )
     }
     if (ricerca) {
@@ -378,7 +406,7 @@ private fun PulsanteDettagli(onClick: () -> Unit) {
     }
 }
 
-private fun normalizza(s: String): String =
+internal fun normalizza(s: String): String =
     Normalizer.normalize(s.lowercase(), Normalizer.Form.NFD).replace(Regex("\\p{M}+"), "")
 
 /**

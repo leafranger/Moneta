@@ -2,7 +2,9 @@ package it.finanze.app.sync
 
 import androidx.room.withTransaction
 import it.finanze.app.data.local.AccountEntity
+import it.finanze.app.data.local.CachedImageEntity
 import it.finanze.app.data.local.FinanzeDatabase
+import it.finanze.app.data.local.ImageKind
 import it.finanze.app.data.local.LOCAL_ACCOUNT_PREFIX
 import it.finanze.app.data.local.LOCAL_TAG_PREFIX
 import it.finanze.app.data.local.MetaKeys
@@ -24,9 +26,15 @@ import it.finanze.app.data.remote.toCreateDto
 import it.finanze.app.data.remote.toEntity
 import it.finanze.app.data.remote.toModifyDto
 import it.finanze.app.data.remote.toSnapshot
+import it.finanze.app.domain.EzbIcons
+import it.finanze.app.domain.pendingDeltas
+import it.finanze.app.images.pendingIcon
+import it.finanze.app.images.pendingIconPathOf
 import it.finanze.ezb.EzbException
 import it.finanze.ezb.dto.AccountCreateDto
 import it.finanze.ezb.dto.AccountDto
+import it.finanze.ezb.dto.AccountModifyDto
+import it.finanze.ezb.dto.CustomIconDto
 import it.finanze.ezb.dto.PictureDto
 import it.finanze.ezb.dto.TagDto
 import it.finanze.ezb.dto.TransactionDto
@@ -34,15 +42,18 @@ import java.io.IOException
 import kotlin.coroutines.cancellation.CancellationException
 
 /**
- * Le foto degli scontrini sul telefono e la sessione della 3a per caricarle. Nei test è finta.
- * La sessione serve solo per il caricamento: il collegamento alla transazione usa il token API.
+ * Le immagini sul telefono (foto degli scontrini, icone personalizzate delle persone) e la sessione della 3a per
+ * caricarle. Nei test è finta. La sessione serve solo per il caricamento: il collegamento usa il token API.
  */
 interface PictureUploads {
-    /** I byte della foto in [path] dell'archivio immagini; null se non si legge (archivio chiuso, file mancante). */
+    /** I byte dell'immagine in [path] dell'archivio immagini; null se non si legge (archivio chiuso, file mancante). */
     fun read(path: String): ByteArray?
 
-    /** Toglie la foto dal telefono: è sul server e collegata. */
+    /** Toglie l'immagine dal telefono: è sul server e collegata. */
     fun delete(path: String)
+
+    /** Scrive l'immagine [path] nell'archivio (l'icona caricata, al suo percorso definitivo); lancia se è chiuso. */
+    fun write(path: String, bytes: ByteArray)
 
     /** Il token della sessione valida; null senza sessione. */
     fun sessionToken(): String?
@@ -52,14 +63,15 @@ interface PictureUploads {
 }
 
 /**
- * Porta sul server la coda di invio (design §6.3): prima i negozi nuovi, poi le persone nuove, poi le creazioni,
- * poi le foto degli scontrini, poi modifiche e cancellazioni, e dentro ogni gruppo in ordine di id.
+ * Porta sul server la coda di invio (design §6.3): prima le icone, poi i negozi nuovi, poi le persone nuove e
+ * modificate, poi le creazioni, poi le foto degli scontrini, poi modifiche e cancellazioni, e dentro ogni gruppo in
+ * ordine di id.
  * Ogni riga passa a `processing` con una scrittura propria prima della chiamata; l'esito si scrive
  * in una transazione del database, quindi un blocco a metà non lascia dati mezzi scritti.
  *
  * @param clock ora corrente in secondi Unix.
  * @param holdSeconds durata di "Annulla": una spesa più giovane non parte.
- * @param pictures foto e sessione per caricare le foto degli scontrini; null = le foto aspettano.
+ * @param pictures immagini e sessione per caricare le foto degli scontrini e le icone; null = le immagini aspettano.
  */
 class PushSync(
     private val db: FinanzeDatabase,
@@ -97,8 +109,10 @@ class PushSync(
         val round = Round()
         for (row in db.outboxDao().active().sortedWith(compareBy({ opOrder(it.op) }, { it.id }))) {
             val step = when (row.op) {
+                OutboxOp.UPLOAD_ICON -> pushIcon(row, round)
                 OutboxOp.CREATE_TAG -> pushTag(row, round)
                 OutboxOp.CREATE_ACCOUNT -> pushAccount(row, round)
+                OutboxOp.UPDATE_ACCOUNT -> pushAccountUpdate(row, round)
                 OutboxOp.CREATE_TRANSACTION -> pushTransaction(row, round)
                 OutboxOp.UPLOAD_PICTURE -> pushPicture(row, round)
                 OutboxOp.MODIFY_TRANSACTION, OutboxOp.DELETE_TRANSACTION -> pushChange(row, round)
@@ -112,13 +126,18 @@ class PushSync(
         return SyncState.Done(clock())
     }
 
-    /** Prima negozi e persone (le transazioni li usano), poi le creazioni, poi le foto (vanno sulle creazioni), poi il resto. */
+    /**
+     * Prima le icone (le persone le usano), poi negozi e persone (le transazioni li usano), poi le creazioni, poi le
+     * foto (vanno sulle creazioni), poi il resto.
+     */
     private fun opOrder(op: String): Int = when (op) {
-        OutboxOp.CREATE_TAG -> 0
-        OutboxOp.CREATE_ACCOUNT -> 1
-        OutboxOp.CREATE_TRANSACTION -> 2
-        OutboxOp.UPLOAD_PICTURE -> 3
-        else -> 4
+        OutboxOp.UPLOAD_ICON -> 0
+        OutboxOp.CREATE_TAG -> 1
+        OutboxOp.CREATE_ACCOUNT -> 2
+        OutboxOp.UPDATE_ACCOUNT -> 3
+        OutboxOp.CREATE_TRANSACTION -> 4
+        OutboxOp.UPLOAD_PICTURE -> 5
+        else -> 6
     }
 
     /**
@@ -130,6 +149,126 @@ class PushSync(
             save(ambiguous(row).copy(status = OutboxStatus.PENDING))
         }
     }
+
+    /**
+     * Icona personalizzata di una persona (spec 3b.2 §5.4): si carica con la sessione prima della creazione o della
+     * modifica della persona, che intanto aspettano ([waitsForIcon]). Come una foto non ferma mai il giro: senza
+     * sessione, con la sessione rifiutata o senza rete la riga resta `pending` e non conta come tentativo. Caricata,
+     * la persona prende l'id del server con `iconType` 1 e l'immagine passa al percorso delle icone personalizzate.
+     * Un rifiuto del server, o [MAX_ICON_ATTEMPTS] altri errori, la tolgono dalla coda ([dropIcon]).
+     */
+    private suspend fun pushIcon(row: OutboxEntity, round: Round): Step {
+        val path = row.clientSessionId
+        val account = db.accountDao().byId(row.entityId)
+        if (path == null || account == null) {
+            // La persona non c'è più sul telefono: l'icona non serve
+            db.outboxDao().delete(row.id)
+            if (path != null) pictures?.let { deleteQuietly(it, path) }
+            return Step.Next
+        }
+        val uploads = pictures ?: return Step.Next
+        val token = uploads.sessionToken() ?: return Step.Next
+        val sent = markProcessing(row) ?: return Step.Next
+        // Archivio chiuso dal blocco o file mancante: un tentativo in meno
+        val bytes = uploads.read(path) ?: return retryIcon(sent, account, path, uploads, "immagine illeggibile", round)
+        val icon = try {
+            // Lo stesso clientSessionId a ogni invio: un ritentativo non crea un doppione
+            read.uploadCustomIcon(bytes, token, clientSessionId = path.substringAfterLast('/').removeSuffix(".png"))
+        } catch (_: EzbException.Unauthorized) {
+            uploads.sessionRejected(token)
+            save(sent.copy(status = OutboxStatus.PENDING))
+            return Step.Next
+        } catch (_: EzbException.Network) {
+            save(sent.copy(status = OutboxStatus.PENDING))
+            return Step.Next
+        } catch (e: EzbException.Api) {
+            if (e.httpStatus >= 500) return retryIcon(sent, account, path, uploads, e.message.orEmpty(), round)
+            return dropIcon(sent, account, path, uploads, reasonOf(e), round)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            return retryIcon(sent, account, path, uploads, "invio interrotto (${e.javaClass.simpleName})", round)
+        }
+        try {
+            linkIcon(sent, path, bytes, icon, uploads)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            // L'icona è sul server: al giro dopo lo stesso clientSessionId la restituisce
+            return interrupted(sent, e, mayHaveArrived = false)
+        }
+        return Step.Next
+    }
+
+    /** L'icona riprova al giro dopo; con [MAX_ICON_ATTEMPTS] errori si toglie dalla coda. */
+    private suspend fun retryIcon(
+        row: OutboxEntity,
+        account: AccountEntity,
+        path: String,
+        uploads: PictureUploads,
+        reason: String,
+        round: Round,
+    ): Step {
+        val failures = row.transientFailures + 1
+        if (failures >= MAX_ICON_ATTEMPTS) return dropIcon(row, account, path, uploads, reason, round)
+        save(row.copy(status = OutboxStatus.PENDING, transientFailures = failures))
+        return Step.Next
+    }
+
+    /**
+     * L'icona non si caricherà: la riga di coda si toglie con l'immagine, e la persona, se indica ancora quest'icona,
+     * torna all'icona predefinita, così la sua creazione o modifica parte. Il motivo resta come ultimo errore dell'invio.
+     */
+    private suspend fun dropIcon(
+        row: OutboxEntity,
+        account: AccountEntity,
+        path: String,
+        uploads: PictureUploads,
+        reason: String,
+        round: Round,
+    ): Step {
+        db.withTransaction {
+            val current = db.accountDao().byId(account.id)
+            if (current?.icon == pendingIcon(path)) db.accountDao().update(current.copy(icon = PERSON_ICON, iconType = 0))
+            db.outboxDao().delete(row.id)
+        }
+        deleteQuietly(uploads, path)
+        recordError("Persona «${account.name}»", "icona non caricata: $reason", round)
+        return Step.Next
+    }
+
+    /**
+     * L'icona è sul server: l'immagine passa al percorso delle icone personalizzate, con la sua riga nell'indice
+     * (così il giro delle immagini la tiene); la persona prende l'id del server, se indica ancora quest'icona; la riga
+     * di coda e l'immagine in attesa si tolgono.
+     */
+    private suspend fun linkIcon(row: OutboxEntity, path: String, bytes: ByteArray, icon: CustomIconDto, uploads: PictureUploads) {
+        val target = EzbIcons.customIconPath(icon.id)
+        // Senza la copia il giro delle immagini la scarica più avanti
+        val copied = try {
+            uploads.write(target, bytes)
+            true
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            false
+        }
+        db.withTransaction {
+            if (copied) db.cachedImageDao().upsert(CachedImageEntity(target, ImageKind.ICON, null, null, bytes.size.toLong(), clock()))
+            val current = db.accountDao().byId(row.entityId)
+            if (current?.icon == pendingIcon(path)) db.accountDao().update(current.copy(icon = icon.id, iconType = 1))
+            db.outboxDao().delete(row.id)
+        }
+        deleteQuietly(uploads, path)
+    }
+
+    /** Vero se la persona [accountId] ha un'icona personalizzata in coda: la sua creazione o modifica la aspetta. */
+    private suspend fun waitsForIcon(accountId: String): Boolean =
+        db.outboxDao().byEntityOp(accountId, OutboxOp.UPLOAD_ICON)?.status in ACTIVE
+
+    /** Icona e `iconType` da inviare per [account]: un'icona ancora in attesa non arriva mai al server. */
+    private fun serverIcon(account: AccountEntity): Pair<String, Int> =
+        if (pendingIconPathOf(account.icon) != null) PERSON_ICON to 0 else account.icon.ifEmpty { PERSON_ICON } to account.iconType
 
     private suspend fun pushTag(row: OutboxEntity, round: Round): Step {
         val tag = db.tagDao().byId(row.entityId) ?: return Step.Next
@@ -164,13 +303,16 @@ class PushSync(
     }
 
     /**
-     * Persona nuova (spec 3b.1 §5.4): conto Credito con saldo 0. Lo stesso `clientSessionId` a ogni invio evita un
-     * doppione; con l'esito sconosciuto da più di [AMBIGUITY_WINDOW] secondi si cerca prima un conto Credito con lo
-     * stesso nome.
+     * Persona nuova (spec 3b.1 §5.4, 3b.2 §6): conto Credito con icona, colore e saldo iniziale del telefono. Il saldo è
+     * già con il segno del server e vale dal 2000-01-01 ([INITIAL_BALANCE_TIME]: `balanceTime` serve solo con un
+     * saldo diverso da 0). Lo stesso `clientSessionId` a ogni invio evita un doppione; con l'esito sconosciuto da più
+     * di [AMBIGUITY_WINDOW] secondi si cerca prima un conto Credito con lo stesso nome.
      */
     private suspend fun pushAccount(row: OutboxEntity, round: Round): Step {
         val account = db.accountDao().byId(row.entityId) ?: return Step.Next
+        if (waitsForIcon(account.id)) return Step.Next
         val label = "Persona «${account.name}»"
+        val (icon, iconType) = serverIcon(account)
         val sent = markProcessing(row) ?: return Step.Next
         var searching = pastWindow(sent)
         val remote = try {
@@ -182,8 +324,11 @@ class PushSync(
             searching = false
             found ?: write.addAccount(
                 AccountCreateDto(
-                    name = account.name, category = PERSON_CATEGORY, icon = PERSON_ICON, color = PERSON_COLOR,
-                    currency = account.currency, clientSessionId = sent.clientSessionId ?: sent.entityId,
+                    name = account.name, category = PERSON_CATEGORY, icon = icon,
+                    iconType = iconType, color = account.color.ifEmpty { PERSON_COLOR }, currency = account.currency,
+                    balance = account.balanceCents.toString(),
+                    balanceTime = if (account.balanceCents != 0L) INITIAL_BALANCE_TIME else 0,
+                    clientSessionId = sent.clientSessionId ?: sent.entityId,
                 ),
             )
         } catch (e: EzbException) {
@@ -203,17 +348,62 @@ class PushSync(
         return Step.Next
     }
 
+    /**
+     * Modifica di una persona già sul server (spec 3b.2 §5.5): rilegge il conto per rimandare commento e visibilità,
+     * che il telefono non cambia (`hidden` è obbligatorio), e invia nome, icona e colore del telefono. Si può
+     * ripetere senza danni, quindi non resta mai con esito sconosciuto.
+     */
+    private suspend fun pushAccountUpdate(row: OutboxEntity, round: Round): Step {
+        val account = db.accountDao().byId(row.entityId)
+        if (account == null) {
+            // La persona non c'è più sul telefono: niente da modificare
+            db.outboxDao().delete(row.id)
+            return Step.Next
+        }
+        if (waitsForIcon(account.id)) return Step.Next
+        val label = "Persona «${account.name}»"
+        val (icon, iconType) = serverIcon(account)
+        val sent = markProcessing(row) ?: return Step.Next
+        try {
+            val server = read.account(account.id)
+            write.modifyAccount(
+                AccountModifyDto(
+                    id = account.id, name = account.name, category = PERSON_CATEGORY,
+                    icon = icon, iconType = iconType,
+                    color = account.color.ifEmpty { PERSON_COLOR }, comment = server.comment, hidden = server.hidden,
+                ),
+            )
+        } catch (e: EzbException) {
+            // Nulla da aggiornare: il server ha già questi valori
+            if ((e as? EzbException.Api)?.isNothingWillBeUpdated != true) return outcome(sent, label, e, round)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            return interrupted(sent, e, mayHaveArrived = false)
+        }
+        try {
+            confirmAccountUpdate(sent, account)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            return interrupted(sent, e, mayHaveArrived = false)
+        }
+        return Step.Next
+    }
+
     private suspend fun pushTransaction(row: OutboxEntity, round: Round): Step {
         // Riga chiusa più indietro in questo giro (es. negozio rifiutato) o tolta nel frattempo
         val current = db.outboxDao().byEntity(row.entityId)
         if (current?.id != row.id || current.status !in ACTIVE) return Step.Next
-        val tx = db.transactionDao().byLocalId(row.entityId) ?: return Step.Next
+        val queued = db.transactionDao().byLocalId(row.entityId) ?: return Step.Next
         // "Annulla" ancora aperto: se partisse, annullarla non la toglierebbe dal server
         // createdAt è troncato al secondo: si aspetta un secondo in più, mai meno della conferma
         val hold = holdSeconds()
         if (hold > 0 && clock() - row.createdAt < hold + 1) return Step.Next
-        if (waitsForPlaces(current, tx, round) || waitsForPeople(current, tx, round)) return Step.Next
+        if (waitsForPlaces(current, queued, round) || waitsForPeople(current, queued, round)) return Step.Next
         val sent = markProcessing(row) ?: return Step.Next
+        // Si invia la riga com'è ora: [waitsForPeople] può aver riscritto l'id di una persona
+        val tx = db.transactionDao().byLocalId(row.entityId) ?: return Step.Next
         // Esito sconosciuto da troppo: l'anti-duplicato del server potrebbe averla dimenticata
         var searching = pastWindow(sent)
         val dto = try {
@@ -262,17 +452,33 @@ class PushSync(
 
     /**
      * Vero se la transazione usa una persona non ancora sul server: aspetta senza contare come errore, oppure,
-     * se la persona è stata rifiutata, la sua riga di coda [row] diventa `failed`.
+     * se la persona è stata rifiutata, la sua riga di coda [row] diventa `failed`. Un id locale di una persona che
+     * l'invio ha già creato (rimasto in una schermata aperta) si riscrive con quello del server
+     * ([MetaKeys.accountLink]) e la transazione parte; senza creazione in coda né collegamento la persona non c'è più,
+     * e [row] diventa `failed` con il motivo invece di aspettare per sempre.
      */
     private suspend fun waitsForPeople(row: OutboxEntity, tx: TransactionEntity, round: Round): Boolean {
-        val accountId = listOfNotNull(tx.sourceAccountId, tx.destinationAccountId)
-            .firstOrNull { it.startsWith(LOCAL_ACCOUNT_PREFIX) } ?: return false
-        val accountRow = db.outboxDao().byEntity(accountId)
-        if (accountRow?.status == OutboxStatus.FAILED) {
-            val name = db.accountDao().byId(accountId)?.name.orEmpty()
-            fail(row, "Spesa", personRejected(name, accountRow.lastError.orEmpty()), round)
+        var linked = tx
+        for (accountId in listOfNotNull(tx.sourceAccountId, tx.destinationAccountId).filter { it.startsWith(LOCAL_ACCOUNT_PREFIX) }) {
+            val accountRow = db.outboxDao().byEntityOp(accountId, OutboxOp.CREATE_ACCOUNT)
+            if (accountRow?.status == OutboxStatus.FAILED) {
+                val name = db.accountDao().byId(accountId)?.name.orEmpty()
+                fail(row, "Spesa", personRejected(name, accountRow.lastError.orEmpty()), round)
+                return true
+            }
+            if (accountRow != null) return true
+            val remoteId = db.metadataDao().get(MetaKeys.accountLink(accountId))
+            if (remoteId == null) {
+                fail(row, "Spesa", PERSON_MISSING, round)
+                return true
+            }
+            linked = linked.copy(
+                sourceAccountId = if (linked.sourceAccountId == accountId) remoteId else linked.sourceAccountId,
+                destinationAccountId = if (linked.destinationAccountId == accountId) remoteId else linked.destinationAccountId,
+            )
         }
-        return true
+        if (linked != tx) db.transactionDao().save(linked)
+        return false
     }
 
     /**
@@ -503,21 +709,36 @@ class PushSync(
      * Null se nel frattempo la riga è sparita o non è più da inviare.
      */
     private suspend fun markProcessing(row: OutboxEntity): OutboxEntity? = db.withTransaction {
-        val current = db.outboxDao().byEntity(row.entityId)
-        if (current == null || current.id != row.id ||
-            current.status !in ACTIVE
-        ) {
-            return@withTransaction null
-        }
+        // Per id: una persona ha due righe quando aspetta la sua icona
+        val current = db.outboxDao().byId(row.id)
+        if (current == null || current.status !in ACTIVE) return@withTransaction null
         val updated = current.copy(status = OutboxStatus.PROCESSING, attempts = current.attempts + 1, updatedAt = clock())
         save(updated)
         updated
     }
 
-    /** La persona ha un conto sul server: il suo id sostituisce quello locale ovunque e la riga di coda si toglie. */
+    /**
+     * La persona ha un conto sul server: il suo id sostituisce quello locale ovunque e la riga di coda si toglie.
+     * Se durante l'invio il telefono l'ha cambiata ([account] è la versione inviata), i valori nuovi restano e partono
+     * come modifica.
+     */
     private suspend fun linkAccount(row: OutboxEntity, account: AccountEntity, remote: AccountDto) = db.withTransaction {
-        if (db.accountDao().byId(remote.id) == null) db.accountDao().insertLocal(remote.flatten().first())
+        val current = db.accountDao().byId(account.id)
+        val linked = db.accountDao().byId(remote.id) ?: remote.flatten().first().also { db.accountDao().insertLocal(it) }
+        if (current != null && !current.sameLook(account)) {
+            db.accountDao().update(linked.copy(name = current.name, icon = current.icon, iconType = current.iconType, color = current.color))
+            val now = clock()
+            db.outboxDao().insert(
+                OutboxEntity(op = OutboxOp.UPDATE_ACCOUNT, entityId = remote.id, status = OutboxStatus.PENDING, createdAt = now, updatedAt = now),
+            )
+        }
+        // Un'icona scelta mentre la creazione viaggiava segue la persona sul suo id del server
+        for (icon in db.outboxDao().active().filter { it.op == OutboxOp.UPLOAD_ICON && it.entityId == account.id }) {
+            db.outboxDao().update(icon.copy(entityId = remote.id))
+        }
         db.accountDao().delete(account.id)
+        // Chi ha ancora in mano l'id locale (la pagina della persona aperta) trova quello nuovo
+        db.metadataDao().put(MetaKeys.accountLink(account.id), remote.id)
         for (tx in db.transactionDao().withAccount(account.id)) {
             db.transactionDao().save(
                 tx.copy(
@@ -528,6 +749,23 @@ class PushSync(
         }
         db.outboxDao().delete(row.id)
     }
+
+    /**
+     * La modifica della persona è sul server: la riga di coda si toglie, oppure torna `pending` se nel frattempo il
+     * telefono ha cambiato di nuovo la persona ([sent] è la versione inviata).
+     */
+    private suspend fun confirmAccountUpdate(row: OutboxEntity, sent: AccountEntity) = db.withTransaction {
+        val current = db.accountDao().byId(sent.id)
+        if (current != null && !current.sameLook(sent)) {
+            db.outboxDao().update(row.copy(status = OutboxStatus.PENDING, transientFailures = 0, updatedAt = clock()))
+        } else {
+            db.outboxDao().delete(row.id)
+        }
+    }
+
+    /** Stessi nome, icona e colore: quello che il telefono cambia di una persona. */
+    private fun AccountEntity.sameLook(other: AccountEntity) =
+        name == other.name && icon == other.icon && iconType == other.iconType && color == other.color
 
     /** Il negozio ha un id sul server: lo sostituisce a quello locale ovunque e toglie la riga di coda. */
     private suspend fun linkTag(row: OutboxEntity, tag: TagEntity, remote: TagDto) = db.withTransaction {
@@ -547,6 +785,7 @@ class PushSync(
      * da sé le spese già partite o con esito sconosciuto invece di scaricarne una copia.
      */
     private suspend fun link(row: OutboxEntity, tx: TransactionEntity, dto: TransactionDto) = db.withTransaction {
+        settle(tx)
         db.transactionDao().deleteSyncedByRemoteIds(listOf(dto.id))
         db.transactionDao().save(tx.copy(remoteId = dto.id, syncStatus = SyncStatus.SYNCED, baseHash = dto.baseHash()))
         db.outboxDao().delete(row.id)
@@ -558,6 +797,7 @@ class PushSync(
      * e tag compresi), mentre la risposta di modify.json potrebbe non avere le foto.
      */
     private suspend fun confirmModify(row: OutboxEntity, tx: TransactionEntity) = db.withTransaction {
+        settle(tx)
         db.transactionDao().save(
             tx.copy(
                 syncStatus = SyncStatus.SYNCED, baseHash = tx.contentHash(), localChange = null,
@@ -569,8 +809,19 @@ class PushSync(
 
     /** La transazione non è più sul server: si toglie dal telefono con la sua riga di coda. */
     private suspend fun removeDeleted(row: OutboxEntity, tx: TransactionEntity) = db.withTransaction {
+        settle(tx)
         db.transactionDao().deleteByLocalId(tx.localId)
         db.outboxDao().delete(row.id)
+    }
+
+    /**
+     * Il server ha confermato [tx] (creazione, modifica o eliminazione): il suo effetto passa dal calcolo del saldo
+     * mostrato ([pendingDeltas]) al saldo salvato del conto, nella stessa transazione del database che toglie la riga
+     * dalla coda. Così il saldo mostrato non cambia e il pull successivo, che riscrive i saldi del server, non conta
+     * il movimento due volte (spec 3b.2 §6.1). Va chiamata con la riga com'era in coda, prima di cambiarla.
+     */
+    private suspend fun settle(tx: TransactionEntity) {
+        for ((accountId, delta) in pendingDeltas(listOf(tx))) db.accountDao().addToBalance(accountId, delta)
     }
 
     /**
@@ -633,7 +884,7 @@ class PushSync(
             Step.Stop(SyncState.Error(message))
         }
         e is EzbException.Api -> {
-            fail(row, label, "${e.errorMessage} (codice ${e.errorCode})", round)
+            fail(row, label, reasonOf(e), round)
             Step.Next
         }
         else -> interrupted(row, e, mayHaveArrived = true)
@@ -650,7 +901,8 @@ class PushSync(
 
     /**
      * Esito sconosciuto: da quando la riga è partita (`processing`), se non lo era già. Solo per le creazioni:
-     * modifiche e cancellazioni rileggono il server prima di ogni invio, quindi non restano mai in dubbio.
+     * modifiche e cancellazioni rileggono il server prima di ogni invio, e la modifica di una persona si può ripetere,
+     * quindi non restano mai in dubbio.
      */
     private fun ambiguous(row: OutboxEntity) =
         if (row.op in CHANGE_OPS) row else row.copy(ambiguousSince = row.ambiguousSince ?: row.updatedAt)
@@ -673,6 +925,12 @@ class PushSync(
             val out = db.outboxDao().byEntity(tx.localId) ?: continue
             if (out.status in ACTIVE) fail(out, "Spesa", why, round)
         }
+    }
+
+    /** Il motivo di un rifiuto del server, per chi usa l'app: in italiano quando lo si conosce, con il codice. */
+    private fun reasonOf(e: EzbException.Api): String {
+        val message = if (e.isBeforeBalanceModification) BEFORE_INITIAL_BALANCE else e.errorMessage
+        return "$message (codice ${e.errorCode})"
     }
 
     private fun placeRejected(name: String, reason: String) = "Negozio «$name» non accettato: $reason"
@@ -701,21 +959,36 @@ class PushSync(
         const val SEARCH_MARGIN = 60L
         const val MAX_TRANSIENT = 3
         private const val MAYBE_SENT = "Potrebbe essere già sul server"
+        private const val PERSON_MISSING = "La persona del movimento non c'è più: modificalo e scegline un'altra"
+        private const val BEFORE_INITIAL_BALANCE = "Il movimento è prima del saldo iniziale della persona"
 
-        /** Conto di tipo Credito: una persona (spec 3b.1 §5.4), con icona e colore predefiniti. */
+        /**
+         * Data del saldo iniziale di una persona nuova: 2000-01-01 00:00 UTC. Il server (v2.2.0) rifiuta ogni movimento
+         * di quel conto con una data uguale o precedente al saldo iniziale (`ErrCannotAddTransactionBeforeBalanceModificationTransaction`):
+         * con l'ora dell'invio, un movimento con una data passata non partirebbe mai.
+         */
+        const val INITIAL_BALANCE_TIME = 946_684_800L
+
+        /**
+         * Conto di tipo Credito: una persona (spec 3b.1 §5.4), con icona (`900`, `user-friends`) e colore (bianco)
+         * predefiniti, usati quando il conto sul telefono non li ha.
+         */
         private const val PERSON_CATEGORY = 6
-        private const val PERSON_ICON = "1"
-        private const val PERSON_COLOR = "000000"
+        private const val PERSON_ICON = "900"
+        private const val PERSON_COLOR = "FFFFFF"
 
         /** Tentativi di caricamento e collegamento di una foto prima di lasciarla solo sul telefono. */
         const val MAX_PICTURE_ATTEMPTS = 5
+
+        /** Errori (non di rete né di sessione) nel caricamento di un'icona prima di rinunciarvi. */
+        const val MAX_ICON_ATTEMPTS = 5
 
         /** Formati accettati dal server per le foto (`imageFileExtensionContentTypeMap`, v2.2.0). */
         private val PICTURE_TYPES = mapOf(
             "jpg" to "image/jpeg", "jpeg" to "image/jpeg", "png" to "image/png", "gif" to "image/gif", "webp" to "image/webp",
         )
         private val ACTIVE = listOf(OutboxStatus.PENDING, OutboxStatus.PROCESSING)
-        private val CHANGE_OPS = listOf(OutboxOp.MODIFY_TRANSACTION, OutboxOp.DELETE_TRANSACTION)
+        private val CHANGE_OPS = listOf(OutboxOp.MODIFY_TRANSACTION, OutboxOp.DELETE_TRANSACTION, OutboxOp.UPDATE_ACCOUNT)
         private val TRANSACTION_OPS =
             listOf(OutboxOp.CREATE_TRANSACTION, OutboxOp.MODIFY_TRANSACTION, OutboxOp.DELETE_TRANSACTION)
     }

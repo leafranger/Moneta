@@ -1,5 +1,6 @@
 package it.finanze.ezb
 
+import it.finanze.ezb.dto.CustomIconDto
 import it.finanze.ezb.dto.CustomIconListDto
 import it.finanze.ezb.dto.EzbJson
 import it.finanze.ezb.dto.PictureDto
@@ -61,6 +62,23 @@ class EzbSessionClient(private val config: EzbConfig) {
     suspend fun uploadPicture(bytes: ByteArray, fileName: String, mime: String, clientSessionId: String? = null): PictureDto =
         http.postMultipart(
             "transaction/pictures/upload.json", "picture", bytes, fileName, mime, PictureDto.serializer(),
+            fields = clientSessionId?.let { mapOf("clientSessionId" to it) }.orEmpty(),
+        )
+
+    /**
+     * Carica un'icona personalizzata con la sessione; l'`id` restituito va in `icon` con `iconType` = 1.
+     *
+     * Verificato sul sorgente v2.2.0 (`pkg/api/user_custom_icons.go`):
+     * - `POST /api/v1/custom_icons/upload.json`, campo multipart `icon` (si usa il primo file).
+     * - Solo PNG (estensione del nome e contenuto), al massimo 256x256 px; vuota o troppo grande
+     *   (`max_user_custom_icon_size`) rifiutata.
+     * - Campo facoltativo `clientSessionId`: con l'anti-duplicato attivo un nuovo invio con lo stesso valore
+     *   restituisce l'icona già caricata.
+     * - La risposta ha la forma di [CustomIconDto]; il suo `originalUrl` porta `?token=`: non va loggato.
+     */
+    suspend fun uploadCustomIcon(png: ByteArray, clientSessionId: String? = null): CustomIconDto =
+        http.postMultipart(
+            "custom_icons/upload.json", "icon", png, "icon.png", "image/png", CustomIconDto.serializer(),
             fields = clientSessionId?.let { mapOf("clientSessionId" to it) }.orEmpty(),
         )
 

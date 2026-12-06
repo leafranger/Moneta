@@ -4,7 +4,11 @@ import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import it.finanze.app.FakeServer.Behaviour
+import it.finanze.app.data.local.AccountEntity
 import it.finanze.app.data.local.FinanzeDatabase
+import it.finanze.app.data.local.ImageKind
+import it.finanze.app.domain.EzbIcons
+import it.finanze.app.images.pendingIcon
 import it.finanze.app.data.local.EditResult
 import it.finanze.app.data.local.LOCAL_ACCOUNT_PREFIX
 import it.finanze.app.data.local.PictureStatus
@@ -16,17 +20,24 @@ import it.finanze.app.data.local.LocalWriter
 import it.finanze.app.data.local.MetaKeys
 import it.finanze.app.data.local.NewPlace
 import it.finanze.app.data.local.NewTransaction
+import it.finanze.app.data.local.OutboxOp
 import it.finanze.app.data.local.OutboxStatus
+import it.finanze.app.data.local.PersonData
+import it.finanze.app.data.local.PersonResult
 import it.finanze.app.data.local.SyncStatus
 import it.finanze.app.data.local.TransactionEdit
 import it.finanze.app.data.local.TransactionEntity
+import it.finanze.app.data.local.observeAccountsWithPending
 import it.finanze.app.data.remote.baseHash
+import it.finanze.app.data.remote.flatten
 import it.finanze.app.data.remote.toCreateDto
 import it.finanze.app.data.remote.toEntity
 import it.finanze.app.sync.PullSync
 import it.finanze.app.sync.PushSync
 import it.finanze.app.sync.SyncState
 import it.finanze.ezb.EzbException
+import it.finanze.ezb.dto.AccountCreateDto
+import it.finanze.ezb.dto.AccountDto
 import it.finanze.ezb.dto.GeoLocationDto
 import it.finanze.ezb.dto.PictureDto
 import it.finanze.ezb.dto.TagDto
@@ -38,6 +49,7 @@ import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.json.Json
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
@@ -88,6 +100,9 @@ class PushSyncTest {
         override fun sessionToken() = token
         override fun sessionRejected(token: String) {
             rejected += token
+        }
+        override fun write(path: String, bytes: ByteArray) {
+            files[path] = bytes
         }
     }
 
@@ -1200,5 +1215,516 @@ class PushSyncTest {
         assertEquals(SyncStatus.FAILED, riga(id).syncStatus)
         // In errore torna in Movimenti, con Riprova e Annulla l'eliminazione
         assertTrue(db.transactionDao().observeVisible(10).first().any { it.localId == id })
+    }
+
+    // --- Saldi con i movimenti in coda (fase 3b.2) ---
+
+    private suspend fun conto(id: String, nome: String, saldo: Long) =
+        db.accountDao().insertLocal(AccountEntity(id, "0", nome, 1, "EUR", saldo, true, false, false, 0))
+
+    /** Saldo mostrato del conto [id]: quello del server più i movimenti in coda. */
+    private suspend fun mostrato(id: String) = observeAccountsWithPending(db).first().single { it.id == id }.balanceCents
+
+    /** Saldo salvato sul telefono, senza i movimenti in coda. */
+    private suspend fun salvato(id: String) = db.accountDao().byId(id)!!.balanceCents
+
+    @Test
+    fun confermaSpostaLEffettoNelSaldo() = runBlocking {
+        conto("2", "Cash", 10_000)
+        writer().save(spesa.copy(amountCents = 350))
+        assertEquals(9_650L, mostrato("2"))
+
+        assertEquals(SyncState.Done(now), sync().push())
+
+        // Senza pull: l'effetto è passato dal calcolo al saldo salvato, una volta sola
+        assertEquals(9_650L, mostrato("2"))
+        assertEquals(9_650L, salvato("2"))
+    }
+
+    @Test
+    fun modificaConfermataNonContaDueVolte() = runBlocking {
+        // Il saldo del server conta già la spesa da 12,50
+        conto("2", "Cash", 10_000)
+        val id = sincronizzata()
+        modifica(id, 900)
+        assertEquals(10_350L, mostrato("2"))
+
+        assertEquals(SyncState.Done(now), sync().push())
+
+        assertEquals(10_350L, mostrato("2"))
+        assertEquals(10_350L, salvato("2"))
+    }
+
+    @Test
+    fun eliminazioneConfermataNonContaDueVolte() = runBlocking {
+        conto("2", "Cash", 10_000)
+        val id = sincronizzata()
+        elimina(id)
+        assertEquals(11_250L, mostrato("2"))
+
+        assertEquals(SyncState.Done(now), sync().push())
+
+        assertEquals(11_250L, mostrato("2"))
+        assertEquals(11_250L, salvato("2"))
+    }
+
+    @Test
+    fun modificaCheCambiaContoSpostaIlSaldo() = runBlocking {
+        conto("2", "Cash", 10_000)
+        conto("3", "PostePay", 5_000)
+        val id = sincronizzata()
+        val r = riga(id)
+        val edit = TransactionEdit(
+            type = r.type, categoryId = r.categoryId, sourceAccountId = "3", destinationAccountId = null,
+            sourceAmount = 1200, destinationAmount = null, time = r.time, utcOffset = r.utcOffset,
+            tagIds = emptyList(), comment = r.comment, hideAmount = false,
+        )
+        assertEquals(EditResult.OK, writer().modify(id, edit))
+        // Il vecchio effetto torna su Cash, il nuovo va su PostePay
+        assertEquals(11_250L, mostrato("2"))
+        assertEquals(3_800L, mostrato("3"))
+
+        assertEquals(SyncState.Done(now), sync().push())
+
+        assertEquals("3", server.transactions.single().sourceAccountId)
+        assertEquals(11_250L, mostrato("2"))
+        assertEquals(3_800L, mostrato("3"))
+        assertEquals(11_250L, salvato("2"))
+        assertEquals(3_800L, salvato("3"))
+    }
+
+    @Test
+    fun modificaArrivataPrimaDelPullNonContaDueVolte() = runBlocking {
+        server.onModify = { if (server.modifyCalls == 1) Behaviour.SaveThenTimeout else Behaviour.Ok }
+        conto("2", "Cash", 10_000)
+        server.accounts += AccountDto(id = "2", name = "Cash", category = 1, type = 1, currency = "EUR", balance = "10000", isAsset = true)
+        val id = sincronizzata()
+        modifica(id, 900)
+        assertEquals(SyncState.Offline, sync().push())
+
+        // Il server ha già la modifica e il suo saldo la conta: il pull non deve farla contare due volte
+        server.accounts[0] = server.accounts[0].copy(balance = "10350")
+        now += 20
+        assertEquals(SyncState.Done(now), PullSync(db, server, clock = { now }).pull())
+        assertEquals(10_350L, mostrato("2"))
+
+        now += 30
+        assertEquals(SyncState.Done(now), sync().push())
+
+        assertEquals(SyncStatus.SYNCED, riga(id).syncStatus)
+        assertEquals(10_350L, mostrato("2"))
+        assertEquals(10_350L, salvato("2"))
+    }
+
+    @Test
+    fun personaCreataSulTelefonoTieneIlSaldoColNuovoId() = runBlocking {
+        scontrino(photo = null)
+        val locale = db.accountDao().observeAll().first().single { it.id.startsWith(LOCAL_ACCOUNT_PREFIX) }.id
+        // Lo spritz di Nicola pagato dall'utente: 5,00 dai Contanti alla persona
+        assertEquals(500L, mostrato(locale))
+        val contanti = mostrato("2")
+        assertEquals(3_950L, contanti)
+
+        assertEquals(SyncState.Done(now), sync().push())
+
+        val nicola = server.accounts.single().id
+        // Chi ha ancora l'id locale (la pagina della persona aperta) trova quello del server
+        assertEquals(nicola, db.metadataDao().get(MetaKeys.accountLink(locale)))
+        assertEquals(500L, mostrato(nicola))
+        assertEquals(500L, salvato(nicola))
+        assertEquals(contanti, mostrato("2"))
+        assertEquals(contanti, salvato("2"))
+    }
+
+    // --- Persone create e modificate dall'app (fase 3b.2) ---
+
+    @Test
+    fun creaPersonaConColoreIconaESaldo() = runBlocking {
+        val esito = writer().createPerson(PersonData("Ugo", color = "3366FF"), initialShownCents = -2000)
+        val locale = (esito as PersonResult.Saved).id
+        val creataAlle = db.outboxDao().byEntity(locale)!!.createdAt
+        now += 60
+
+        assertEquals(SyncState.Done(now), sync().push())
+
+        val richiesta = server.accountRequests.single()
+        val corpo = Json { encodeDefaults = true }.encodeToString(AccountCreateDto.serializer(), richiesta)
+        assertTrue(corpo, corpo.contains("\"color\":\"3366FF\""))
+        assertTrue(corpo, corpo.contains("\"icon\":\"900\""))
+        assertTrue(corpo, corpo.contains("\"balance\":\"2000\""))
+        assertEquals(0, richiesta.iconType)
+        assertEquals(6, richiesta.category)
+        // Il saldo iniziale vale dal 2000-01-01: i movimenti con una data precedente all'invio restano possibili
+        assertEquals(946_684_800L, richiesta.balanceTime)
+        assertTrue(creataAlle > richiesta.balanceTime)
+        // Collegata: il saldo è quello del server, senza contarlo due volte
+        val ugo = server.accounts.single().id
+        assertEquals(2000L, mostrato(ugo))
+        assertEquals("3366FF", db.accountDao().byId(ugo)!!.color)
+        assertEquals(0, db.outboxDao().countActive())
+    }
+
+    @Test
+    fun movimentoPrimaDelSaldoInizialeHaUnMotivoInItaliano() = runBlocking {
+        server.onAdd = {
+            Behaviour.Throw(EzbException.Api(205028, "cannot add transaction before balance modification transaction", 400))
+        }
+        val id = writer().save(spesa)!!
+
+        assertEquals(SyncState.Done(now), sync().push())
+
+        assertEquals(SyncStatus.FAILED, riga(id).syncStatus)
+        assertTrue(coda(id).lastError!!, coda(id).lastError!!.contains("Il movimento è prima del saldo iniziale della persona"))
+        assertTrue(db.metadataDao().get(MetaKeys.LAST_PUSH_ERROR)!!.contains("prima del saldo iniziale"))
+    }
+
+    @Test
+    fun idLocaleDiUnaPersonaGiaCollegataSiRiscriveAllInvio() = runBlocking {
+        val locale = (writer().createPerson(PersonData("Ugo")) as PersonResult.Saved).id
+        assertEquals(SyncState.Done(now), sync().push())
+        val ugo = server.accounts.single().id
+        val id = writer().save(spesa)!!
+        // Una schermata aperta prima del collegamento ha scritto l'id locale
+        db.transactionDao().save(riga(id).copy(sourceAccountId = locale))
+
+        assertEquals(SyncState.Done(now), sync().push())
+
+        assertEquals(SyncStatus.SYNCED, riga(id).syncStatus)
+        assertEquals(ugo, riga(id).sourceAccountId)
+        assertEquals(ugo, server.transactions.single().sourceAccountId)
+        assertEquals(0, db.outboxDao().countActive())
+    }
+
+    @Test
+    fun idLocaleDiUnaPersonaSparitaFallisceConIlMotivo() = runBlocking {
+        val id = writer().save(spesa)!!
+        db.transactionDao().save(riga(id).copy(sourceAccountId = LOCAL_ACCOUNT_PREFIX + "sparita"))
+
+        assertEquals(SyncState.Done(now), sync().push())
+
+        // Non resta in attesa per sempre: si ferma con un motivo e si può correggere
+        assertEquals(SyncStatus.FAILED, riga(id).syncStatus)
+        assertTrue(coda(id).lastError!!, coda(id).lastError!!.contains("persona"))
+        assertTrue(server.transactions.isEmpty())
+        assertEquals(0, db.outboxDao().countActive())
+    }
+
+    @Test
+    fun personaSenzaSaldoInizialeNonHaOra() = runBlocking {
+        writer().createPerson(PersonData("Ugo"))
+
+        assertEquals(SyncState.Done(now), sync().push())
+
+        assertEquals("0", server.accountRequests.single().balance)
+        assertEquals(0L, server.accountRequests.single().balanceTime)
+    }
+
+    @Test
+    fun personaDellaBozzaHaIDefaultNuovi() = runBlocking {
+        scontrino(photo = null)
+
+        assertEquals(SyncState.Done(now), sync().push())
+
+        val richiesta = server.accountRequests.single()
+        assertEquals("900", richiesta.icon)
+        assertEquals(0, richiesta.iconType)
+        assertEquals("FFFFFF", richiesta.color)
+    }
+
+    /** Alberto è sul server, nascosto dalla web UI e con un commento, e sul telefono. */
+    private suspend fun albertoSulServer() {
+        server.accounts += AccountDto(
+            id = "70", name = "Alberto", category = 6, type = 1, icon = "1", color = "000000", currency = "EUR",
+            balance = "1000", comment = "amico di scuola", hidden = true,
+        )
+        db.accountDao().insertLocal(server.accounts.single().flatten().single())
+    }
+
+    @Test
+    fun modificaPersonaRimandaCommentoENascosto() = runBlocking {
+        albertoSulServer()
+        assertEquals(PersonResult.Saved("70"), writer().updatePerson("70", PersonData("Alberto Rossi", icon = "901", color = "3366FF")))
+
+        assertEquals(SyncState.Done(now), sync().push())
+
+        val richiesta = server.accountModifyRequests.single()
+        assertEquals("70", richiesta.id)
+        assertEquals("Alberto Rossi", richiesta.name)
+        assertEquals(6, richiesta.category)
+        assertEquals("901", richiesta.icon)
+        assertEquals(0, richiesta.iconType)
+        assertEquals("3366FF", richiesta.color)
+        assertEquals("amico di scuola", richiesta.comment)
+        assertTrue(richiesta.hidden)
+        assertEquals("Alberto Rossi", server.accounts.single().name)
+        assertEquals(0, db.outboxDao().countActive())
+        assertNull(db.metadataDao().get(MetaKeys.LAST_PUSH_ERROR))
+    }
+
+    @Test
+    fun modificaPersonaRifiutataHaLEtichettaDellaPersona() = runBlocking {
+        albertoSulServer()
+        writer().updatePerson("70", PersonData("Alberto Rossi"))
+        server.onModifyAccount = { Behaviour.Throw(EzbException.Api(200001, "nome non valido", 400)) }
+
+        assertEquals(SyncState.Done(now), sync().push())
+
+        assertEquals(OutboxStatus.FAILED, db.outboxDao().byEntity("70")!!.status)
+        assertEquals("Persona «Alberto Rossi»: nome non valido (codice 200001)", db.metadataDao().get(MetaKeys.LAST_PUSH_ERROR))
+    }
+
+    @Test
+    fun modificaPersonaSenzaReteRestaInCoda() = runBlocking {
+        albertoSulServer()
+        writer().updatePerson("70", PersonData("Alberto Rossi"))
+        server.onModifyAccount = { Behaviour.Timeout }
+
+        assertEquals(SyncState.Offline, sync().push())
+
+        val riga = db.outboxDao().byEntity("70")!!
+        assertEquals(OutboxStatus.PENDING, riga.status)
+        // La modifica si può ripetere: nessun esito sconosciuto
+        assertNull(riga.ambiguousSince)
+    }
+
+    @Test
+    fun modificaDuranteLInvioRiparte() = runBlocking {
+        albertoSulServer()
+        writer().updatePerson("70", PersonData("Alberto R."))
+        // Mentre la modifica viaggia, l'utente cambia di nuovo il nome
+        server.onModifyAccount = {
+            if (server.accountModifyRequests.size == 1) writer().updatePerson("70", PersonData("Alberto Rossi"))
+            Behaviour.Ok
+        }
+
+        assertEquals(SyncState.Done(now), sync().push())
+        assertEquals(OutboxStatus.PENDING, db.outboxDao().byEntity("70")!!.status)
+        assertEquals(SyncState.Done(now), sync().push())
+
+        assertEquals(listOf("Alberto R.", "Alberto Rossi"), server.accountModifyRequests.map { it.name })
+        assertEquals(0, db.outboxDao().countActive())
+    }
+
+    @Test
+    fun personaModificataDuranteLaCreazioneArrivaComeModifica() = runBlocking {
+        val locale = (writer().createPerson(PersonData("Ugo")) as PersonResult.Saved).id
+        server.onAddAccount = {
+            writer().updatePerson(locale, PersonData("Ugo B.", color = "3366FF"))
+            Behaviour.Ok
+        }
+
+        assertEquals(SyncState.Done(now), sync().push())
+        // La persona è sul server col nome vecchio; quello nuovo parte come modifica
+        assertEquals(OutboxOp.UPDATE_ACCOUNT, db.outboxDao().active().single().op)
+        assertEquals(SyncState.Done(now), sync().push())
+
+        assertEquals(listOf("Ugo", "Ugo B."), (server.accountRequests.map { it.name } + server.accountModifyRequests.map { it.name }))
+        val ugo = server.accounts.single()
+        assertEquals("Ugo B.", ugo.name)
+        assertEquals("3366FF", ugo.color)
+        assertEquals("Ugo B.", db.accountDao().byId(ugo.id)!!.name)
+        assertEquals(0, db.outboxDao().countActive())
+    }
+
+    @Test
+    fun pullNonCancellaLaModificaDellaPersonaInCoda() = runBlocking {
+        albertoSulServer()
+        writer().updatePerson("70", PersonData("Alberto Rossi", color = "3366FF"))
+
+        // L'invio non è ancora partito (o è fallito), il download arriva prima
+        assertEquals(SyncState.Done(now), PullSync(db, server, clock = { now }).pull())
+
+        val alberto = db.accountDao().byId("70")!!
+        assertEquals("Alberto Rossi", alberto.name)
+        assertEquals("3366FF", alberto.color)
+        assertEquals(SyncState.Done(now), sync().push())
+        assertEquals("Alberto Rossi", server.accountModifyRequests.single().name)
+    }
+
+    @Test
+    fun pullConModificaDellaPersonaFallitaTieneIlServer() = runBlocking {
+        albertoSulServer()
+        writer().updatePerson("70", PersonData("Alberto Rossi", color = "3366FF"))
+        val riga = db.outboxDao().byEntity("70")!!
+        db.outboxDao().update(riga.copy(status = OutboxStatus.FAILED, lastError = "rifiutata"))
+
+        assertEquals(SyncState.Done(now), PullSync(db, server, clock = { now }).pull())
+
+        // La modifica fallita non parte più da sola: il telefono mostra quello che c'è sul server
+        assertEquals(server.accounts.single { it.id == "70" }.name, db.accountDao().byId("70")!!.name)
+        assertEquals(server.accounts.single { it.id == "70" }.color, db.accountDao().byId("70")!!.color)
+    }
+
+    @Test
+    fun ordineDellaCoda() = runBlocking {
+        db.seedReceipt()
+        albertoSulServer()
+        val w = writer()
+        // Inseriti al contrario: la coda li riordina per tipo
+        w.save(spesa)
+        w.updatePerson("70", PersonData("Alberto Rossi"))
+        w.createPerson(PersonData("Ugo"))
+        val ordine = mutableListOf<String>()
+        server.onAdd = { ordine += "spesa"; Behaviour.Ok }
+        server.onAddAccount = { ordine += "persona"; Behaviour.Ok }
+        server.onModifyAccount = { ordine += "modifica"; Behaviour.Ok }
+
+        assertEquals(SyncState.Done(now), sync().push())
+
+        assertEquals(listOf("persona", "modifica", "spesa"), ordine)
+    }
+
+    private val png = byteArrayOf(9, 8, 7)
+
+    /** Un writer che salva e cancella le immagini nell'archivio finto [foto]. */
+    private fun writer(foto: FakePictures) =
+        LocalWriter(db = { db }, clock = { now }, saveImage = { p, b -> foto.files[p] = b }, deletePhoto = { foto.files.remove(it) })
+
+    /** Ugo, nuovo, con un'icona personalizzata scelta senza rete; restituisce il suo id e il percorso dell'immagine. */
+    private suspend fun ugoConIcona(foto: FakePictures): Pair<String, String> {
+        val w = writer(foto)
+        val path = w.stagePendingIcon(png)
+        val id = (w.createPerson(PersonData("Ugo"), pendingIconPath = path) as PersonResult.Saved).id
+        return id to path
+    }
+
+    @Test
+    fun iconaPrimaDellaPersona() = runBlocking {
+        val foto = FakePictures(token = "sess")
+        val (_, path) = ugoConIcona(foto)
+        val ordine = mutableListOf<String>()
+        server.onUploadIcon = { ordine += "custom_icons/upload.json"; Behaviour.Ok }
+        server.onAddAccount = { ordine += "accounts/add.json"; Behaviour.Ok }
+
+        assertEquals(SyncState.Done(now), sync(foto).push())
+
+        assertEquals(listOf("custom_icons/upload.json", "accounts/add.json"), ordine)
+        val icona = server.iconUploads.single()
+        assertEquals("sess", icona.token)
+        assertTrue(icona.png.contentEquals(png))
+        val corpo = Json { encodeDefaults = true }.encodeToString(AccountCreateDto.serializer(), server.accountRequests.single())
+        assertTrue(corpo, corpo.contains("\"iconType\":1"))
+        assertTrue(corpo, corpo.contains("\"icon\":\"${icona.id}\""))
+        // Sul telefono la persona ha l'icona del server, l'immagine è al suo posto e quella in attesa non c'è più
+        val ugo = db.accountDao().byId(server.accounts.single().id)!!
+        assertEquals(icona.id, ugo.icon)
+        assertEquals(1, ugo.iconType)
+        val salvata = EzbIcons.customIconPath(icona.id)
+        assertTrue(foto.files[salvata]!!.contentEquals(png))
+        assertEquals(listOf(salvata), db.cachedImageDao().all(ImageKind.ICON).map { it.path })
+        assertFalse(foto.files.containsKey(path))
+        assertEquals(0, db.outboxDao().countActive())
+        assertNull(db.metadataDao().get(MetaKeys.LAST_PUSH_ERROR))
+    }
+
+    @Test
+    fun iconaSenzaSessioneAspetta() = runBlocking {
+        val foto = FakePictures(token = null)
+        val (ugo, path) = ugoConIcona(foto)
+
+        assertEquals(SyncState.Done(now), sync(foto).push())
+
+        // Nessun errore: la persona aspetta l'icona, l'icona aspetta la sessione
+        assertTrue(server.iconUploads.isEmpty())
+        assertTrue(server.accountRequests.isEmpty())
+        val righe = db.outboxDao().active()
+        assertEquals(setOf(OutboxOp.CREATE_ACCOUNT, OutboxOp.UPLOAD_ICON), righe.map { it.op }.toSet())
+        assertTrue(righe.all { it.status == OutboxStatus.PENDING && it.entityId == ugo })
+        assertEquals(pendingIcon(path), db.accountDao().byId(ugo)!!.icon)
+        assertTrue(foto.files.containsKey(path))
+        assertNull(db.metadataDao().get(MetaKeys.LAST_PUSH_ERROR))
+
+        // Con la sessione partono tutte e due, prima l'icona
+        foto.token = "sess"
+        assertEquals(SyncState.Done(now), sync(foto).push())
+        assertEquals(server.iconUploads.single().id, server.accountRequests.single().icon)
+        assertEquals(0, db.outboxDao().countActive())
+    }
+
+    @Test
+    fun iconaSenzaReteNonSiPerde() = runBlocking {
+        val foto = FakePictures(token = "sess")
+        val (_, path) = ugoConIcona(foto)
+        server.onUploadIcon = { Behaviour.Timeout }
+
+        repeat(PushSync.MAX_ICON_ATTEMPTS + 1) { assertEquals(SyncState.Done(now), sync(foto).push()) }
+
+        // La rete assente non conta come tentativo: l'immagine e la persona restano in coda
+        assertTrue(server.accountRequests.isEmpty())
+        assertEquals(OutboxStatus.PENDING, db.outboxDao().active().single { it.op == OutboxOp.UPLOAD_ICON }.status)
+        assertTrue(foto.files.containsKey(path))
+        server.onUploadIcon = { Behaviour.Ok }
+        assertEquals(SyncState.Done(now), sync(foto).push())
+        assertEquals(1, server.accountRequests.single().iconType)
+        assertEquals(0, db.outboxDao().countActive())
+    }
+
+    @Test
+    fun iconaRifiutataLaPersonaParteComunque() = runBlocking {
+        val foto = FakePictures(token = "sess")
+        val (_, path) = ugoConIcona(foto)
+        server.onUploadIcon = { Behaviour.Throw(EzbException.Api(200001, "immagine non valida", 400)) }
+
+        assertEquals(SyncState.Done(now), sync(foto).push())
+
+        // L'icona non arriverà: la persona parte con l'icona predefinita, e "pending:" non arriva mai al server
+        val richiesta = server.accountRequests.single()
+        assertEquals("900", richiesta.icon)
+        assertEquals(0, richiesta.iconType)
+        assertFalse(foto.files.containsKey(path))
+        assertEquals(0, db.outboxDao().countActive())
+        assertEquals(
+            "Persona «Ugo»: icona non caricata: immagine non valida (codice 200001)",
+            db.metadataDao().get(MetaKeys.LAST_PUSH_ERROR),
+        )
+    }
+
+    @Test
+    fun iconaNuovaDiUnaPersonaSulServer() = runBlocking {
+        val foto = FakePictures(token = null)
+        albertoSulServer()
+        val w = writer(foto)
+        val path = w.stagePendingIcon(png)
+        assertEquals(PersonResult.Saved("70"), w.updatePerson("70", PersonData("Alberto"), pendingIconPath = path))
+
+        // Senza sessione la modifica aspetta, e il download non toglie l'immagine in attesa
+        assertEquals(SyncState.Done(now), sync(foto).push())
+        assertEquals(SyncState.Done(now), PullSync(db, server, clock = { now }).pull())
+        assertTrue(server.accountModifyRequests.isEmpty())
+        assertEquals(pendingIcon(path), db.accountDao().byId("70")!!.icon)
+        assertEquals(1, db.accountDao().byId("70")!!.iconType)
+
+        foto.token = "sess"
+        assertEquals(SyncState.Done(now), sync(foto).push())
+        val richiesta = server.accountModifyRequests.single()
+        assertEquals(server.iconUploads.single().id, richiesta.icon)
+        assertEquals(1, richiesta.iconType)
+        assertEquals(0, db.outboxDao().countActive())
+    }
+
+    @Test
+    fun iconaSceltaDuranteLaCreazioneSegueLaPersona() = runBlocking {
+        val foto = FakePictures(token = "sess")
+        val w = writer(foto)
+        val locale = (w.createPerson(PersonData("Ugo")) as PersonResult.Saved).id
+        var path = ""
+        // Mentre la creazione viaggia, l'utente sceglie un'icona personalizzata
+        server.onAddAccount = {
+            path = w.stagePendingIcon(png)
+            w.updatePerson(locale, PersonData("Ugo"), pendingIconPath = path)
+            Behaviour.Ok
+        }
+
+        assertEquals(SyncState.Done(now), sync(foto).push())
+        assertEquals(SyncState.Done(now), sync(foto).push())
+
+        // L'icona segue la persona sul suo nuovo id e arriva come modifica
+        val ugo = server.accounts.single()
+        val icona = server.iconUploads.single()
+        assertEquals(icona.id, ugo.icon)
+        assertEquals(1, ugo.iconType)
+        assertEquals(icona.id, db.accountDao().byId(ugo.id)!!.icon)
+        assertFalse(foto.files.containsKey(path))
+        assertEquals(0, db.outboxDao().countActive())
     }
 }

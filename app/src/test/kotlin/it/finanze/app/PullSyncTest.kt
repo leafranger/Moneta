@@ -11,6 +11,7 @@ import it.finanze.app.data.local.OutboxStatus
 import it.finanze.app.data.local.SyncStatus
 import it.finanze.app.data.local.TransactionEdit
 import it.finanze.app.data.local.TransactionEntity
+import it.finanze.app.data.local.serverVersion
 import it.finanze.app.data.remote.EzbRemoteSource
 import it.finanze.app.data.remote.RemoteSource
 import it.finanze.app.sync.PullSync
@@ -86,7 +87,10 @@ class PullSyncTest {
         val gets = mutableListOf<String>()
         override suspend fun version(): String = failOnVersion?.let { throw it } ?: version
         override suspend fun accounts() = accounts
+        override suspend fun account(id: String): AccountDto = accounts.single { it.id == id }
         override suspend fun uploadPicture(bytes: ByteArray, name: String, mime: String, sessionToken: String, clientSessionId: String) =
+            throw UnsupportedOperationException()
+        override suspend fun uploadCustomIcon(png: ByteArray, sessionToken: String, clientSessionId: String) =
             throw UnsupportedOperationException()
         override suspend fun categories() = listOf(CategoryDto(id = "1", name = "Bar", type = 2))
         override suspend fun tags() = listOf(TagDto(id = "31", name = "Coop", groupId = "5"))
@@ -301,7 +305,8 @@ class PullSyncTest {
         val r = db.transactionDao().byLocalId(id)!!
         assertEquals(SyncStatus.PENDING, r.syncStatus)
         assertFalse(r.serverDeleted)
-        assertNull(r.serverSnapshot)
+        // La copia del server segue il download: serve al saldo mostrato
+        assertEquals("9", r.serverVersion()!!.id)
         assertEquals(OutboxStatus.PENDING, db.outboxDao().byEntity(id)!!.status)
     }
 

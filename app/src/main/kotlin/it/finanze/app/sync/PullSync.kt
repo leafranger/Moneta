@@ -1,9 +1,12 @@
 package it.finanze.app.sync
 
 import androidx.room.withTransaction
+import it.finanze.app.data.local.AccountEntity
 import it.finanze.app.data.local.FinanzeDatabase
 import it.finanze.app.data.local.LocalChange
 import it.finanze.app.data.local.MetaKeys
+import it.finanze.app.data.local.OutboxOp
+import it.finanze.app.data.local.OutboxStatus
 import it.finanze.app.data.local.TransactionEntity
 import it.finanze.app.data.remote.RemoteSource
 import it.finanze.app.data.remote.flatten
@@ -89,7 +92,7 @@ class PullSync(
 
         // 2. Una sola transazione
         db.withTransaction {
-            db.accountDao().replaceAll(accounts)
+            db.accountDao().replaceAll(keepLocalEdits(accounts))
             db.categoryDao().replaceAll(categories)
             db.tagDao().replaceAll(tags, groups)
             db.templateDao().replaceAll(templates)
@@ -105,6 +108,18 @@ class PullSync(
             if (full) db.metadataDao().put(KEY_LAST_FULL, now.toString())
         }
         return SyncState.Done(now)
+    }
+
+    /**
+     * Le persone con una modifica in coda (`update_account`) tengono nome, icona e colore del telefono finché la
+     * modifica non arriva: altrimenti l'invio successivo rimanderebbe al server i suoi valori vecchi. Una modifica
+     * fallita non parte più da sola: vincono i valori del server.
+     */
+    private suspend fun keepLocalEdits(accounts: List<AccountEntity>): List<AccountEntity> = accounts.map { a ->
+        val status = db.outboxDao().byEntityOp(a.id, OutboxOp.UPDATE_ACCOUNT)?.status
+        if (status != OutboxStatus.PENDING && status != OutboxStatus.PROCESSING) return@map a
+        val local = db.accountDao().byId(a.id) ?: return@map a
+        a.copy(name = local.name, icon = local.icon, iconType = local.iconType, color = local.color)
     }
 
     /**

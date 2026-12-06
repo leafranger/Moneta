@@ -44,6 +44,9 @@ private fun AccountDto.toEntity(parent: String) = AccountEntity(
     isLiability = isLiability,
     hidden = hidden,
     displayOrder = displayOrder,
+    icon = icon,
+    iconType = iconType,
+    color = color,
 )
 
 fun CategoryDto.toEntity() = CategoryEntity(id, parentId, name, type, hidden, displayOrder, icon, color, iconType)

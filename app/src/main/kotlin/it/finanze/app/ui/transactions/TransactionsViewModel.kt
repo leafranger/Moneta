@@ -45,6 +45,7 @@ import it.finanze.app.ui.formatHour
 import it.finanze.app.ui.theme.colors
 import it.finanze.ezb.dto.TxType
 import java.time.ZoneId
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -66,7 +67,7 @@ data class TransactionsUi(
 private const val RECENTI = 500
 
 /** Ordine delle transazioni di uno scontrino come nel piano: prima le spese, poi i trasferimenti verso le persone. */
-private val ORDINE_SCONTRINO = compareBy<TransactionEntity>({ it.type != TxType.EXPENSE.code }, { it.localId })
+internal val ORDINE_SCONTRINO = compareBy<TransactionEntity>({ it.type != TxType.EXPENSE.code }, { it.localId })
 
 /** Dati di riferimento di Movimenti e dettaglio, come stanno nel database locale. */
 data class DetailRefs(
@@ -231,15 +232,13 @@ class TransactionsViewModel(
 ) : ViewModel() {
 
     private val filter = MutableStateFlow(TxFilter.ALL)
-    private val messaggio = MutableStateFlow<String?>(null)
+    private val azioni = DetailActions(writer, viewModelScope, onQueued, onReverted)
 
     /** Messaggio breve da mostrare (es. eliminazione non riuscita); null se non c'è. */
-    val message: StateFlow<String?> = messaggio.asStateFlow()
+    val message: StateFlow<String?> = azioni.message
 
     /** Il messaggio è stato mostrato. */
-    fun messageShown() {
-        messaggio.value = null
-    }
+    fun messageShown() = azioni.messageShown()
     private val query = MutableStateFlow("")
     private val adesso = MutableStateFlow(clock())
 
@@ -261,19 +260,7 @@ class TransactionsViewModel(
 
     private val code = db.outboxDao().observeTransactionRows().map { righe -> righe.associateBy { it.entityId } }
 
-    /** La riga dell'elenco con lo stato d'invio preso dalla coda. */
-    private fun rigaDi(t: TransactionEntity, rif: Riferimenti, out: OutboxEntity?): TxRow {
-        // Il motivo si mostra solo per le righe ferme (errore o da controllare)
-        val fermo = out?.status == OutboxStatus.FAILED || out?.status == OutboxStatus.NEEDS_REVIEW
-        return buildTxRow(
-            t, rif.nomiCategoria, rif.conti, rif.nomiTag, rif.luoghi,
-            error = out?.lastError?.takeIf { fermo },
-            sending = out?.status == OutboxStatus.PROCESSING,
-            // Solo una creazione può essere già sul server senza saperlo: modifiche ed eliminazioni rileggono prima
-            maybeOnServer = out?.op == OutboxOp.CREATE_TRANSACTION && out.ambiguousSince != null,
-            nodi = rif.nodi,
-        )
-    }
+    private fun rigaDi(t: TransactionEntity, rif: Riferimenti, out: OutboxEntity?): TxRow = rowWithQueue(t, rif, out)
 
     private val righe = combine(db.transactionDao().observeVisible(RECENTI), riferimenti, code) { txs, rif, coda ->
         txs.map { t -> rigaDi(t, rif, coda[t.localId]) }
@@ -337,36 +324,17 @@ class TransactionsViewModel(
             }
     }
 
-    /**
-     * Elimina la transazione: una mai arrivata sul server sparisce, una sincronizzata resta nascosta
-     * in coda finché il server non conferma. Poi chiede l'invio; se non si può, lo dice in [message].
-     */
-    fun delete(localId: String) {
-        viewModelScope.launch {
-            val esito = writer.delete(localId)
-            if (esito == EditResult.OK) onQueued() else messaggio.value = editResultMessage(esito)
-        }
-    }
+    /** Vedi [DetailActions.delete]. */
+    fun delete(localId: String) = azioni.delete(localId)
 
-    /**
-     * "Annulla la modifica" / "Annulla l'eliminazione": toglie la modifica locale e chiede subito un download,
-     * che riporta la versione del server. Se non si può (es. in invio adesso), lo dice in [message].
-     */
-    fun revert(localId: String) {
-        viewModelScope.launch {
-            if (writer.revertChange(localId)) onReverted() else messaggio.value = NIENTE_DA_ANNULLARE
-        }
-    }
+    /** Vedi [DetailActions.revert]. */
+    fun revert(localId: String) = azioni.revert(localId)
 
-    /** Rimette in coda una spesa in errore e chiede subito un invio. */
-    fun retry(localId: String) {
-        viewModelScope.launch { if (writer.retry(localId)) onQueued() }
-    }
+    /** Vedi [DetailActions.retry]. */
+    fun retry(localId: String) = azioni.retry(localId)
 
-    /** "Invia comunque" per una spesa da controllare: riparte senza cercarla sul server. */
-    fun sendAnyway(localId: String) {
-        viewModelScope.launch { if (writer.sendAnyway(localId)) onQueued() }
-    }
+    /** Vedi [DetailActions.sendAnyway]. */
+    fun sendAnyway(localId: String) = azioni.sendAnyway(localId)
 
     companion object {
         /** Fabbrica per la shell, da passare a viewModel(factory = ...). */
@@ -385,6 +353,72 @@ class TransactionsViewModel(
         }
 
         private const val DEFAULT_RETENTION_DAYS = 60
-        private const val NIENTE_DA_ANNULLARE = "Non c'è niente da annullare adesso: riprova tra poco"
+    }
+}
+
+/** La riga dell'elenco con lo stato d'invio preso dalla riga di coda [out]. */
+internal fun rowWithQueue(t: TransactionEntity, rif: Riferimenti, out: OutboxEntity?): TxRow {
+    // Il motivo si mostra solo per le righe ferme (errore o da controllare)
+    val fermo = out?.status == OutboxStatus.FAILED || out?.status == OutboxStatus.NEEDS_REVIEW
+    return buildTxRow(
+        t, rif.nomiCategoria, rif.conti, rif.nomiTag, rif.luoghi,
+        error = out?.lastError?.takeIf { fermo },
+        sending = out?.status == OutboxStatus.PROCESSING,
+        // Solo una creazione può essere già sul server senza saperlo: modifiche ed eliminazioni rileggono prima
+        maybeOnServer = out?.op == OutboxOp.CREATE_TRANSACTION && out.ambiguousSince != null,
+        nodi = rif.nodi,
+    )
+}
+
+private const val NIENTE_DA_ANNULLARE = "Non c'è niente da annullare adesso: riprova tra poco"
+
+/**
+ * Le azioni del dettaglio di un movimento, uguali in Movimenti e nella pagina della persona. [onQueued] chiede un
+ * invio; [onReverted] un download subito. Un'azione non riuscita lo dice in [message].
+ */
+internal class DetailActions(
+    private val writer: LocalWriter,
+    private val scope: CoroutineScope,
+    private val onQueued: () -> Unit,
+    private val onReverted: () -> Unit,
+) {
+    private val messaggio = MutableStateFlow<String?>(null)
+
+    /** Messaggio breve da mostrare (es. eliminazione non riuscita); null se non c'è. */
+    val message: StateFlow<String?> = messaggio.asStateFlow()
+
+    fun messageShown() {
+        messaggio.value = null
+    }
+
+    /**
+     * Elimina la transazione: una mai arrivata sul server sparisce, una sincronizzata resta nascosta
+     * in coda finché il server non conferma. Poi chiede l'invio; se non si può, lo dice in [message].
+     */
+    fun delete(localId: String) {
+        scope.launch {
+            val esito = writer.delete(localId)
+            if (esito == EditResult.OK) onQueued() else messaggio.value = editResultMessage(esito)
+        }
+    }
+
+    /**
+     * "Annulla la modifica" / "Annulla l'eliminazione": toglie la modifica locale e chiede subito un download,
+     * che riporta la versione del server. Se non si può (es. in invio adesso), lo dice in [message].
+     */
+    fun revert(localId: String) {
+        scope.launch {
+            if (writer.revertChange(localId)) onReverted() else messaggio.value = NIENTE_DA_ANNULLARE
+        }
+    }
+
+    /** Rimette in coda una spesa in errore e chiede subito un invio. */
+    fun retry(localId: String) {
+        scope.launch { if (writer.retry(localId)) onQueued() }
+    }
+
+    /** "Invia comunque" per una spesa da controllare: riparte senza cercarla sul server. */
+    fun sendAnyway(localId: String) {
+        scope.launch { if (writer.sendAnyway(localId)) onQueued() }
     }
 }

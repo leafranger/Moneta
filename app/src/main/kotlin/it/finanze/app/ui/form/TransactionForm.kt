@@ -25,11 +25,13 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
 import androidx.compose.material.icons.rounded.CalendarMonth
 import androidx.compose.material.icons.rounded.Check
+import androidx.compose.material.icons.rounded.Person
 import androidx.compose.material.icons.rounded.Public
 import androidx.compose.material.icons.rounded.Schedule
 import androidx.compose.material.icons.rounded.Storefront
 import androidx.compose.material.icons.rounded.VisibilityOff
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Button
 import androidx.compose.material3.DatePicker
 import androidx.compose.material3.DatePickerDialog
@@ -172,7 +174,6 @@ fun TransactionForm(
     header: @Composable () -> Unit = {},
 ) {
     var sceltaData by rememberSaveable { mutableStateOf(false) }
-    var giornoScelto by rememberSaveable { mutableStateOf<Long?>(null) }
     var sceltaFuso by rememberSaveable { mutableStateOf(false) }
     var tastierinoArrivo by rememberSaveable { mutableStateOf(false) }
     // Le foto a schermo intero in una finestra a parte (un'altra pagina sostituirebbe il modulo e ne perderebbe i dati)
@@ -238,7 +239,19 @@ fun TransactionForm(
                     }
                 }
             } else {
-                Gruppo("Conto") { Scelte(choices.accounts, ui.accountId, actions.onAccount) }
+                if (ui.debtPersonName != null) {
+                    // Con il chip Debito il conto è quello della persona: non si apre
+                    Gruppo("Conto") {
+                        RigaScelta(
+                            icona = { CategoryIcon(Icons.Rounded.Person, null) },
+                            titolo = ui.debtPersonName,
+                            sotto = "Ha pagato lei",
+                            onClick = {},
+                        )
+                    }
+                } else {
+                    Gruppo("Conto") { Scelte(choices.accounts, ui.accountId, actions.onAccount) }
+                }
             }
         }
         if (FormRow.WHEN in rows) {
@@ -310,34 +323,14 @@ fun TransactionForm(
     }
 
     if (sceltaData) {
-        val stato = rememberDatePickerState(initialSelectedDateMillis = mezzanotteUtc(ui.time ?: now(), zone))
-        DatePickerDialog(
-            onDismissRequest = { sceltaData = false },
-            confirmButton = {
-                TextButton(onClick = {
-                    sceltaData = false
-                    giornoScelto = stato.selectedDateMillis
-                }) { Text("Avanti") }
+        SceltaDataOra(
+            start = ui.time ?: now(),
+            zone = zone,
+            onPick = {
+                sceltaData = false
+                actions.onTime(it)
             },
-            dismissButton = { TextButton(onClick = { sceltaData = false }) { Text("Annulla") } },
-        ) {
-            DatePicker(stato)
-        }
-    }
-
-    giornoScelto?.let { giorno ->
-        val iniziale = Instant.ofEpochSecond(ui.time ?: now()).atZone(zone)
-        val stato = rememberTimePickerState(initialHour = iniziale.hour, initialMinute = iniziale.minute, is24Hour = true)
-        AlertDialog(
-            onDismissRequest = { giornoScelto = null },
-            confirmButton = {
-                TextButton(onClick = {
-                    giornoScelto = null
-                    actions.onTime(epochAt(giorno, stato.hour, stato.minute, zone))
-                }) { Text("OK") }
-            },
-            dismissButton = { TextButton(onClick = { giornoScelto = null }) { Text("Annulla") } },
-            text = { TimePicker(stato) },
+            onDismiss = { sceltaData = false },
         )
     }
 
@@ -364,6 +357,43 @@ fun TransactionForm(
 }
 
 /**
+ * Scelta di data e ora in due passi, prima il giorno e poi l'ora, partendo da [start] (secondi epoch) nel fuso [zone].
+ * [onPick] riceve l'istante scelto; [onDismiss] chiude senza scegliere.
+ */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+internal fun SceltaDataOra(start: Long, zone: ZoneId, onPick: (Long) -> Unit, onDismiss: () -> Unit) {
+    var giornoScelto by rememberSaveable { mutableStateOf<Long?>(null) }
+    val giorno = giornoScelto
+    if (giorno == null) {
+        val stato = rememberDatePickerState(initialSelectedDateMillis = mezzanotteUtc(start, zone))
+        DatePickerDialog(
+            onDismissRequest = onDismiss,
+            confirmButton = {
+                TextButton(onClick = {
+                    // Senza un giorno scelto si chiude, come prima
+                    stato.selectedDateMillis?.let { giornoScelto = it } ?: onDismiss()
+                }) { Text("Avanti") }
+            },
+            dismissButton = { TextButton(onClick = onDismiss) { Text("Annulla") } },
+        ) {
+            DatePicker(stato)
+        }
+    } else {
+        val iniziale = Instant.ofEpochSecond(start).atZone(zone)
+        val stato = rememberTimePickerState(initialHour = iniziale.hour, initialMinute = iniziale.minute, is24Hour = true)
+        AlertDialog(
+            onDismissRequest = onDismiss,
+            confirmButton = {
+                TextButton(onClick = { onPick(epochAt(giorno, stato.hour, stato.minute, zone)) }) { Text("OK") }
+            },
+            dismissButton = { TextButton(onClick = onDismiss) { Text("Annulla") } },
+            text = { TimePicker(stato) },
+        )
+    }
+}
+
+/**
  * Tastierino di "+ Importo" in un foglio, per correggere un importo nel modulo: l'importo in
  * grande, il tastierino e "Fatto".
  */
@@ -377,6 +407,8 @@ fun KeypadSheet(
     onDismiss: () -> Unit,
     sign: String? = null,
     signColor: Color = Color.Unspecified,
+    /** Se c'è, un tasto "−" cambia il segno dell'importo (il saldo iniziale di una persona). */
+    onToggleSign: (() -> Unit)? = null,
 ) {
     ModalBottomSheet(onDismissRequest = onDismiss, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
         Column(
@@ -385,6 +417,11 @@ fun KeypadSheet(
         ) {
             Text(titolo, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
             AmountDisplay(input.display, input.isZero, sign = sign, signColor = signColor)
+            if (onToggleSign != null) {
+                OutlinedButton(onClick = onToggleSign, shape = MaterialTheme.shapes.medium, modifier = Modifier.fillMaxWidth().height(48.dp)) {
+                    Text("− / + Cambia segno", fontWeight = FontWeight.SemiBold)
+                }
+            }
             Keypad(onKey = onKey, onBackspace = onBackspace)
             Button(onClick = onDismiss, shape = MaterialTheme.shapes.medium, modifier = Modifier.fillMaxWidth().height(52.dp)) {
                 Icon(Icons.Rounded.Check, contentDescription = null)

@@ -12,4 +12,10 @@ object MetaKeys {
 
     /** Ultimo errore dell'invio (rifiuto o esito sconosciuto non di rete); tolto quando la coda si svuota senza errori. */
     const val LAST_PUSH_ERROR = "last_push_error"
+
+    /**
+     * Id del server della persona creata sul telefono con l'id [localId] (`local-acc:`), scritto quando l'invio la crea:
+     * una pagina aperta con l'id locale continua a trovarla.
+     */
+    fun accountLink(localId: String) = "account_link:$localId"
 }

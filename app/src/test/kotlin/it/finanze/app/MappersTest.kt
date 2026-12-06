@@ -31,6 +31,16 @@ class MappersTest {
         AccountDto(id = id, name = "c$id", category = 1, type = 1, currency = "EUR", balance = balance, subAccounts = figli)
 
     @Test
+    fun contoPortaIconaEColore() {
+        val e = AccountDto(
+            id = "1", name = "Marco", category = 2, type = 1, currency = "EUR", icon = "900", iconType = 0, color = "FFFFFF",
+        ).flatten()[0]
+        assertEquals("900", e.icon)
+        assertEquals(0, e.iconType)
+        assertEquals("FFFFFF", e.color)
+    }
+
+    @Test
     fun iconType() {
         val e = CategoryDto(id = "1", name = "x", type = 2, iconType = 1, icon = "123456789012").toEntity()
         assertEquals(1, e.iconType)

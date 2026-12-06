@@ -1,5 +1,7 @@
 package it.finanze.app.draft
 
+import it.finanze.app.domain.balanceWords
+import it.finanze.app.domain.shownBalance
 import it.finanze.app.ui.formatCents
 
 /** Conto esistente oppure persona nuova, indicata per nome, da creare alla conferma. */
@@ -44,8 +46,11 @@ data class ReceiptPlan(
 
 fun BarSegment.label(): String = "$who · ${items.joinToString(", ")} · ${formatCents(cents)}"
 
-fun PersonBalance.label(): String =
-    if (cents < 0) "$name → Debito ${formatCents(cents)}" else "$name → Credito ${formatCents(cents)}"
+/** "Nicola · −5,00 € · ti deve 5,00 €": il saldo mostrato è l'opposto di quello del server (spec §3). */
+fun PersonBalance.label(): String {
+    val shown = shownBalance(cents)
+    return "$name · ${formatCents(shown, signed = true)} · ${balanceWords(shown)}"
+}
 
 private const val MAX_COMMENT = 255
 

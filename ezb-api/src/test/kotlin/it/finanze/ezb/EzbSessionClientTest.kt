@@ -144,6 +144,22 @@ class EzbSessionClientTest {
     }
 
     @Test
+    fun uploadCustomIcon() = runBlocking {
+        risponde("""{"id":"31","displayOrder":2,"originalUrl":"https://x/icons/31.png?token=segreto"}""")
+        val icona = client.uploadCustomIcon(byteArrayOf(1, 2, 3), clientSessionId = "i1")
+        assertEquals("31", icona.id)
+        val req = server.takeRequest()
+        assertEquals("POST", req.method)
+        assertEquals("/api/v1/custom_icons/upload.json", req.path)
+        assertTrue(req.getHeader("Content-Type")!!.startsWith("multipart/form-data"))
+        val body = req.body.readUtf8()
+        assertTrue(body.contains("name=\"icon\"; filename=\"icon.png\""), body)
+        assertTrue(body.contains("Content-Type: image/png"), body)
+        assertTrue(body.contains("name=\"clientSessionId\""), body)
+        assertFalse(icona.toString().contains("token"))
+    }
+
+    @Test
     fun transazioneConFoto() = runBlocking {
         risponde("""{"id":"7","type":3,"time":1,"sourceAccountId":"1","sourceAmount":1}""")
         assertEquals("7", client.transaction("7").id)

@@ -234,8 +234,37 @@ class DaosTest {
         val riga = dao.byLocalId("L1")!!
         assertEquals("locale", riga.comment)
         assertEquals(SyncStatus.PENDING, riga.syncStatus)
-        assertNull(riga.serverSnapshot)
+        // La copia del server segue il download: serve al saldo mostrato
+        assertEquals("base", Json.decodeFromString(TransactionDto.serializer(), riga.serverSnapshot!!).comment)
         assertEquals(OutboxStatus.PENDING, db.outboxDao().byEntity("L1")!!.status)
+    }
+
+    @Test
+    fun modificaGiaArrivataAggiornaLaCopiaDelServer() = runBlocking {
+        val dao = db.transactionDao()
+        modificataQui(tx("L1", "9", comment = "base"))
+        // Il server ha già la versione del telefono (invio senza risposta): il suo saldo la conta già
+        dao.upsertFromServer(listOf(tx("NUOVO", "9", comment = "locale")))
+        val riga = dao.byLocalId("L1")!!
+        assertEquals(SyncStatus.PENDING, riga.syncStatus)
+        assertEquals("locale", Json.decodeFromString(TransactionDto.serializer(), riga.serverSnapshot!!).comment)
+    }
+
+    @Test
+    fun nonConfermateSoloInAttesaOInInvio() = runBlocking {
+        val dao = db.transactionDao()
+        listOf(
+            SyncStatus.PENDING, SyncStatus.PROCESSING, SyncStatus.FAILED,
+            SyncStatus.NEEDS_REVIEW, SyncStatus.CONFLICT, SyncStatus.SYNCED,
+        ).forEachIndexed { i, stato -> dao.insertLocal(tx("L$i", null, status = stato)) }
+        assertEquals(setOf("L0", "L1"), dao.observeUnconfirmed().first().map { it.localId }.toSet())
+    }
+
+    @Test
+    fun aggiungeAlSaldo() = runBlocking {
+        db.accountDao().insertLocal(conto("1").copy(balanceCents = 1000))
+        db.accountDao().addToBalance("1", -350)
+        assertEquals(650L, db.accountDao().byId("1")!!.balanceCents)
     }
 
     @Test

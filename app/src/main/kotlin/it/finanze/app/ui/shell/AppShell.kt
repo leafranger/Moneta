@@ -100,6 +100,10 @@ import it.finanze.app.ui.images.LocalImageStore
 import it.finanze.app.ui.images.LocalPhotoRetentionDays
 import it.finanze.app.ui.images.LocalSessionStatus
 import it.finanze.app.ui.insert.InsertScreen
+import it.finanze.app.ui.people.PersonEditScreen
+import it.finanze.app.ui.people.PersonEditViewModel
+import it.finanze.app.ui.people.PersonScreen
+import it.finanze.app.ui.people.PersonViewModel
 import it.finanze.app.ui.insert.InsertViewModel
 import it.finanze.app.ui.insert.statusText
 import it.finanze.app.data.local.MetaKeys
@@ -134,17 +138,29 @@ enum class Tab(val label: String, val icon: ImageVector) {
     ACCOUNTS("Conti", Icons.Rounded.AccountBalance),
 }
 
-/** Pagine aperte sopra le schede. */
+/** Pagine aperte sopra le schede. Chiudendo una pagina si torna a [back] (null = le schede). */
 sealed interface Overlay {
-    data class Amount(val prefill: QuickEntry?, val kind: TxKind) : Overlay
+    val back: Overlay? get() = null
+
+    /** "+ Importo"; con [personId] ("Segna debito") la spesa è pagata dalla persona. */
+    data class Amount(
+        val prefill: QuickEntry?,
+        val kind: TxKind,
+        val personId: String? = null,
+        override val back: Overlay? = null,
+    ) : Overlay
     /** Classe e non object: ogni apertura è un'istanza nuova, quindi un ViewModel nuovo. */
     class Settings(val scrollToSync: Boolean = false) : Overlay
     /** Modifica della transazione [localId]: classe, come Settings, per un ViewModel nuovo a ogni apertura. */
-    class Edit(val localId: String) : Overlay
+    class Edit(val localId: String, override val back: Overlay? = null) : Overlay
     /** Risoluzione del conflitto della transazione [localId]: classe, come Edit, per un ViewModel nuovo a ogni apertura. */
-    class Conflict(val localId: String) : Overlay
+    class Conflict(val localId: String, override val back: Overlay? = null) : Overlay
     /** Foto a schermo intero, dalla [start]-esima di [paths]; classe, come Edit, per uno stato di zoom nuovo a ogni apertura. */
-    class Gallery(val paths: List<String>, val start: Int) : Overlay
+    class Gallery(val paths: List<String>, val start: Int, override val back: Overlay? = null) : Overlay
+    /** Pagina della persona [id]: classe, come Edit, per un ViewModel nuovo a ogni apertura. */
+    class Person(val id: String) : Overlay
+    /** Nuova persona ([id] null) o modifica della persona [id]: classe, come Edit, per un ViewModel nuovo a ogni apertura. */
+    class PersonEdit(val id: String?, override val back: Overlay? = null) : Overlay
     /** Pagina Aggiornamenti: classe, come Settings, per un controllo nuovo a ogni apertura. */
     class Updates : Overlay
     /** Bozza AI da [start]: classe, come Edit, per un ViewModel nuovo a ogni apertura. */
@@ -283,7 +299,7 @@ private fun Shell(
     }
 
     BackHandler(enabled = overlay != null || tab != Tab.INSERT) {
-        if (overlay != null) overlay = null else tab = Tab.INSERT
+        if (overlay != null) overlay = overlay?.back else tab = Tab.INSERT
     }
 
     // Dichiarato dopo l'altro: ha la precedenza e chiude prima il menu
@@ -398,7 +414,11 @@ private fun Shell(
                             onOpened = { apriDettaglio = null },
                         )
                         Tab.ANALYSIS -> AnalysisPlaceholder(onOpenMenu = apriMenu)
-                        Tab.ACCOUNTS -> AccountsScreen(db, onOpenMenu = apriMenu)
+                        Tab.ACCOUNTS -> AccountsScreen(
+                            db, container.prefs, onOpenMenu = apriMenu,
+                            onOpenPerson = { overlay = Overlay.Person(it) },
+                            onNewPerson = { overlay = Overlay.PersonEdit(null) },
+                        )
                     }
                 }
             }
@@ -417,11 +437,12 @@ private fun Shell(
                     // Ogni apertura di "+ Importo" parte da un ViewModel nuovo con il suo precompilato
                     ViewModelScope(stato, ShellState.PAGINA, pagina) {
                         AmountScreen(
-                            vm = viewModel(factory = AmountViewModel.factory(db, container.writer, pagina.prefill, pagina.kind)),
-                            onClose = { overlay = null },
+                            vm = viewModel(factory = AmountViewModel.factory(db, container.writer, pagina.prefill, pagina.kind, personId = pagina.personId)),
+                            onClose = { overlay = pagina.back },
                             onSaved = { localId, messaggio ->
-                                overlay = null
-                                tab = Tab.INSERT
+                                // Da "Segna debito" si torna alla pagina della persona, con la conferma lì
+                                overlay = pagina.back
+                                if (pagina.back == null) tab = Tab.INSERT
                                 // Nello scope della shell: l'annullamento non si perde con una rotazione
                                 conferma.show(messaggio) { stato.viewModelScope.launch { container.writer.undo(localId) } }
                             },
@@ -436,9 +457,9 @@ private fun Shell(
                             vm = viewModel(
                                 factory = AmountViewModel.factory(db, container.writer, null, TxKind.EXPENSE, editLocalId = pagina.localId),
                             ),
-                            onClose = { overlay = null },
+                            onClose = { overlay = pagina.back },
                             onSaved = {
-                                overlay = null
+                                overlay = pagina.back
                                 container.requestSync()
                             },
                             modifier = Modifier.safeDrawingPadding(),
@@ -452,7 +473,7 @@ private fun Shell(
                             vm = viewModel(
                                 factory = ConflictViewModel.factory(db, container.writer, pagina.localId, onQueued = container::requestSync),
                             ),
-                            onBack = { overlay = null },
+                            onBack = { overlay = pagina.back },
                             modifier = Modifier.safeDrawingPadding(),
                         )
                     }
@@ -532,7 +553,44 @@ private fun Shell(
                         )
                     }
                 }
-                is Overlay.Gallery -> GalleryScreen(pagina.paths, pagina.start, onClose = { overlay = null })
+                is Overlay.Gallery -> GalleryScreen(pagina.paths, pagina.start, onClose = { overlay = pagina.back })
+                is Overlay.Person -> Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
+                    ViewModelScope(stato, ShellState.PAGINA, pagina) {
+                        PersonScreen(
+                            vm = viewModel(
+                                factory = PersonViewModel.factory(
+                                    db, container.writer, pagina.id, container.sessions.status,
+                                    onQueued = container::requestSync,
+                                    onReverted = { container.requestSync(force = true) },
+                                    retentionDays = { container.prefs.photoRetentionDays },
+                                ),
+                            ),
+                            snackbar = conferma,
+                            onBack = { overlay = null },
+                            onEditPerson = { overlay = Overlay.PersonEdit(it, back = pagina) },
+                            onMarkDebt = { overlay = Overlay.Amount(null, TxKind.EXPENSE, personId = it, back = pagina) },
+                            onSaved = { localId, messaggio ->
+                                // Nello scope della shell: l'annullamento non si perde con una rotazione
+                                conferma.show(messaggio) { stato.viewModelScope.launch { container.writer.undo(localId) } }
+                            },
+                            onEdit = { overlay = Overlay.Edit(it, back = pagina) },
+                            onResolve = { overlay = Overlay.Conflict(it, back = pagina) },
+                            onOpenGallery = { paths, start -> overlay = Overlay.Gallery(paths, start, back = pagina) },
+                            modifier = Modifier.safeDrawingPadding(),
+                        )
+                    }
+                }
+                is Overlay.PersonEdit -> ViewModelScope(stato, ShellState.PAGINA, pagina) {
+                    PersonEditScreen(
+                        vm = viewModel(factory = PersonEditViewModel.factory(db, container.writer, pagina.id)),
+                        onClose = { overlay = pagina.back },
+                        onSaved = {
+                            overlay = pagina.back
+                            container.requestSync()
+                        },
+                        modifier = Modifier.safeDrawingPadding(),
+                    )
+                }
                 is Overlay.Updates -> ViewModelScope(stato, ShellState.PAGINA, pagina) {
                     val context = LocalContext.current.applicationContext
                     UpdatesScreen(

@@ -6,7 +6,9 @@ import it.finanze.ezb.EzbException
 import it.finanze.ezb.EzbSessionClient
 import it.finanze.ezb.dto.AccountCreateDto
 import it.finanze.ezb.dto.AccountDto
+import it.finanze.ezb.dto.AccountModifyDto
 import it.finanze.ezb.dto.CategoryDto
+import it.finanze.ezb.dto.CustomIconDto
 import it.finanze.ezb.dto.PictureDto
 import it.finanze.ezb.dto.TagDto
 import it.finanze.ezb.dto.TagGroupDto
@@ -30,6 +32,9 @@ interface RemoteSource {
     /** Una transazione con le sue foto; null se il server non la trova più. */
     suspend fun transaction(id: String): TransactionDto?
 
+    /** Un conto, con commento e visibilità da rimandare quando lo si modifica. */
+    suspend fun account(id: String): AccountDto
+
     /** Profilo dell'utente del token; null se la sorgente non lo dà. */
     suspend fun profile(): UserInfoDto? = null
 
@@ -38,6 +43,12 @@ interface RemoteSource {
      * [clientSessionId] evita una seconda copia se l'invio si ripete. Fatti sull'endpoint: [EzbSessionClient.uploadPicture].
      */
     suspend fun uploadPicture(bytes: ByteArray, name: String, mime: String, sessionToken: String, clientSessionId: String): PictureDto
+
+    /**
+     * Carica l'icona personalizzata [png] di una persona con la sessione della 3a ([sessionToken]). [clientSessionId]
+     * evita una seconda copia se l'invio si ripete. Fatti sull'endpoint: [EzbSessionClient.uploadCustomIcon].
+     */
+    suspend fun uploadCustomIcon(png: ByteArray, sessionToken: String, clientSessionId: String): CustomIconDto
 }
 
 /** Quello che l'invio scrive sul server. Nei test si sostituisce con un server finto. */
@@ -49,6 +60,9 @@ interface RemoteWriter {
 
     /** Crea un conto; un nuovo invio con lo stesso `clientSessionId` restituisce quello già creato. */
     suspend fun addAccount(req: AccountCreateDto): AccountDto
+
+    /** Modifica nome, icona, colore, commento e visibilità di un conto; il saldo no. */
+    suspend fun modifyAccount(req: AccountModifyDto): AccountDto
 }
 
 class EzbRemoteSource(private val client: EzbClient) : RemoteSource, RemoteWriter {
@@ -70,6 +84,10 @@ class EzbRemoteSource(private val client: EzbClient) : RemoteSource, RemoteWrite
     override suspend fun modifyTransaction(req: TransactionModifyDto) = client.modifyTransaction(req)
     override suspend fun deleteTransaction(id: String) = client.deleteTransaction(id)
     override suspend fun addAccount(req: AccountCreateDto) = client.addAccount(req)
+    override suspend fun account(id: String) = client.account(id)
+    override suspend fun modifyAccount(req: AccountModifyDto) = client.modifyAccount(req)
     override suspend fun uploadPicture(bytes: ByteArray, name: String, mime: String, sessionToken: String, clientSessionId: String) =
         EzbSessionClient(EzbConfigs.lan(sessionToken)).uploadPicture(bytes, name, mime, clientSessionId)
+    override suspend fun uploadCustomIcon(png: ByteArray, sessionToken: String, clientSessionId: String) =
+        EzbSessionClient(EzbConfigs.lan(sessionToken)).uploadCustomIcon(png, clientSessionId)
 }

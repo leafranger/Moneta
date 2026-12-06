@@ -5,12 +5,14 @@ Design: `docs/superpowers/specs/2026-12-01-finanze-android-design.md` (generale)
 `docs/superpowers/specs/2026-12-01-moneta-ui-design.md` (interfaccia).
 Dopo la fase 3a: `docs/superpowers/handoff/2026-12-04-moneta-dopo-fase3a.md`.
 Dopo la fase 3b.1 (bozza con AI): `docs/superpowers/handoff/2026-12-05-moneta-dopo-fase3b1.md`.
+Dopo la fase 3b.2 (Debiti): `docs/superpowers/handoff/2026-12-06-moneta-dopo-fase3b2.md`.
 
 ## Moduli
 
 - `ezb-api`: adapter HTTP verso ezBookkeeping 2.2.0, Kotlin puro (test sul laptop).
 - `app`: app Android (Compose). Database locale cifrato (Room + SQLCipher), token e chiave nel Keystore,
   sblocco con impronta o PIN, consultazione offline, invio delle spese salvate e dei negozi nuovi al server di casa, e download.
+  Dalla fase 3b.2 la scheda Debiti: le persone con il saldo (negativo = ti deve), la loro pagina con Debito, Credito e Segna debito, tutto offline con coda; le persone non fanno parte del patrimonio dei Conti.
   Dalla fase 3a anche una sessione dell'account web (login, 2FA) per scaricare foto e icone personalizzate, cifrate sul telefono.
 
 ## Build e test
@@ -140,6 +142,7 @@ Se il PC è spento o non raggiungibile, la bozza non si perde: resta in attesa c
 | 2026-12-02 | Realme GT 2 (Android 14) | Interfaccia Moneta (fasi 2a, 2a.1, 2a.2) provata dall'utente: inserimento, abituali, categorie con icone, menu laterale, sblocco automatico; correzioni dai riscontri. Le spese restano in locale (invio al server: fase 2b) |
 | 2026-12-04 | Realme GT 2 (Android 14) | 0.3.3: "Accedi senza login" che resta con la rotazione e il tema; login pulito dopo il blocco; messaggio fuori casa; foto della web UI ancora visibili; "Esci". Non provato: motivo sotto le foto nel modulo di modifica |
 | 2026-12-04 | Realme GT 2 (Android 14) | Fase 3a: foto caricate dalla web UI visibili nell'app (gli altri criteri §9 della spec non provati a mano) |
+| (da fare) | Realme GT 2 (Android 14) | Fase 3b.2 (Debiti): non ancora provata sul telefono, i 14 punti sono nel passaggio `2026-12-06-moneta-dopo-fase3b2.md` §3 |
 | 2026-12-04 | Realme GT 2 (Android 14) | Fase 2b.2: modifica con negozio e foto conservate; conflitto con "Tieni questa"; cancellata nella web UI con modifica in coda; eliminazione dal telefono; cambio di tipo (uscita → trasferimento); icone uguali alla web UI (font Line Awesome) |
 
 ## Terze parti

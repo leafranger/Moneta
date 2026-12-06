@@ -21,6 +21,12 @@ data class AccountEntity(
     val displayOrder: Int,
     /** true per le persone create sul telefono e non ancora sul server (id con prefisso [LOCAL_ACCOUNT_PREFIX]). */
     val pending: Boolean = false,
+    /** Id dell'icona di ezBookkeeping (o dell'immagine, se [iconType] = 1); vuoto se non noto. */
+    val icon: String = "",
+    /** 0 = icona di ezBookkeeping, 1 = icona personalizzata. */
+    val iconType: Int = 0,
+    /** Colore esadecimale senza #; vuoto se non noto (si mostra bianco). */
+    val color: String = "",
 )
 
 @Entity(tableName = "categories")
@@ -108,7 +114,10 @@ data class TransactionEntity(
     val editable: Boolean = true,
     /** Modifica del telefono non ancora confermata: uno di [LocalChange]; null se la riga è quella del server. */
     val localChange: String? = null,
-    /** JSON del TransactionDto visto dal server al momento del conflitto. */
+    /**
+     * JSON del TransactionDto visto dal server: con una modifica o eliminazione locale in coda è la versione che il
+     * saldo del server già conta (serve al saldo mostrato), in conflitto quella vista al momento del conflitto.
+     */
     val serverSnapshot: String? = null,
     /** Conflitto: il server ha cancellato la transazione. */
     val serverDeleted: Boolean = false,
@@ -152,7 +161,10 @@ data class OutboxEntity(
     val ambiguousSince: Long? = null,
     /** Esiti sconosciuti consecutivi non dovuti alla rete. */
     val transientFailures: Int = 0,
-    /** Solo per create_transaction e create_account; null = si usa [entityId]. */
+    /**
+     * Solo per create_transaction e create_account; null = si usa [entityId]. Per upload_icon è il percorso
+     * dell'immagine in attesa nell'archivio (`icons/pending-<uuid>.png`).
+     */
     val clientSessionId: String? = null,
     val lastError: String? = null,
     val createdAt: Long,
@@ -166,6 +178,8 @@ object OutboxOp {
     const val DELETE_TRANSACTION = "delete_transaction"
     const val CREATE_ACCOUNT = "create_account"
     const val UPLOAD_PICTURE = "upload_picture"
+    const val UPDATE_ACCOUNT = "update_account"
+    const val UPLOAD_ICON = "upload_icon"
 }
 
 object OutboxStatus {

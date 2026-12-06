@@ -6,7 +6,9 @@ import it.finanze.app.data.remote.baseHash
 import it.finanze.ezb.EzbException
 import it.finanze.ezb.dto.AccountCreateDto
 import it.finanze.ezb.dto.AccountDto
+import it.finanze.ezb.dto.AccountModifyDto
 import it.finanze.ezb.dto.CategoryDto
+import it.finanze.ezb.dto.CustomIconDto
 import it.finanze.ezb.dto.PictureDto
 import it.finanze.ezb.dto.TagDto
 import it.finanze.ezb.dto.TagGroupDto
@@ -42,14 +44,24 @@ class FakeServer(var now: Long = 0) : RemoteSource, RemoteWriter {
     /** Richieste di creazione di conti ricevute, nell'ordine. */
     val accountRequests = mutableListOf<AccountCreateDto>()
 
+    /** Richieste di modifica di conti ricevute, nell'ordine. */
+    val accountModifyRequests = mutableListOf<AccountModifyDto>()
+
     /** Una foto caricata: cosa è arrivato e l'id che il server le ha dato. */
     class Upload(val bytes: ByteArray, val name: String, val mime: String, val token: String, val clientSessionId: String, val pictureId: String)
 
     val uploads = mutableListOf<Upload>()
 
+    /** Un'icona personalizzata caricata: cosa è arrivato e l'id che il server le ha dato. */
+    class IconUpload(val png: ByteArray, val token: String, val clientSessionId: String, val id: String)
+
+    val iconUploads = mutableListOf<IconUpload>()
+
     var onAdd: suspend (TransactionCreateDto) -> Behaviour = { Behaviour.Ok }
     var onAddAccount: suspend (AccountCreateDto) -> Behaviour = { Behaviour.Ok }
+    var onModifyAccount: suspend (AccountModifyDto) -> Behaviour = { Behaviour.Ok }
     var onUpload: suspend (token: String) -> Behaviour = { Behaviour.Ok }
+    var onUploadIcon: suspend (token: String) -> Behaviour = { Behaviour.Ok }
     var onAddTag: suspend (name: String, groupId: String) -> Behaviour = { _, _ -> Behaviour.Ok }
     /** Cosa fa il server con una ricerca per intervallo; solo Ok e Throw hanno senso. */
     var onList: suspend () -> Behaviour = { Behaviour.Ok }
@@ -200,13 +212,34 @@ class FakeServer(var now: Long = 0) : RemoteSource, RemoteWriter {
         if (behaviour == Behaviour.Timeout) throw timeout()
         val saved = knownAccount(req.clientSessionId) ?: AccountDto(
             id = (nextId++).toString(), name = req.name, category = req.category, type = req.type,
-            currency = req.currency, balance = req.balance,
+            icon = req.icon, iconType = req.iconType, color = req.color, currency = req.currency, balance = req.balance,
+            comment = req.comment,
         ).also {
             accounts += it
             accountSessions[req.clientSessionId] = it.id to now
         }
         if (behaviour == Behaviour.SaveThenTimeout) throw timeout()
         saved
+    }
+
+    override suspend fun account(id: String): AccountDto =
+        accounts.firstOrNull { it.id == id } ?: throw EzbException.Api(ACCOUNT_NOT_FOUND, "conto inesistente", 400)
+
+    /** Come il server vero: cambia nome, icona, colore, commento e visibilità; il saldo resta. */
+    override suspend fun modifyAccount(req: AccountModifyDto): AccountDto = writing {
+        accountModifyRequests += req
+        val behaviour = onModifyAccount(req)
+        if (behaviour is Behaviour.Throw) throw behaviour.e
+        if (behaviour == Behaviour.Timeout) throw timeout()
+        val i = accounts.indexOfFirst { it.id == req.id }
+        if (i < 0) throw EzbException.Api(ACCOUNT_NOT_FOUND, "conto inesistente", 400)
+        val updated = accounts[i].copy(
+            name = req.name, category = req.category, icon = req.icon, iconType = req.iconType, color = req.color,
+            comment = req.comment, hidden = req.hidden,
+        )
+        accounts[i] = updated
+        if (behaviour == Behaviour.SaveThenTimeout) throw timeout()
+        updated
     }
 
     override suspend fun uploadPicture(
@@ -223,6 +256,17 @@ class FakeServer(var now: Long = 0) : RemoteSource, RemoteWriter {
         uploads += Upload(bytes, name, mime, sessionToken, clientSessionId, id)
         if (behaviour == Behaviour.SaveThenTimeout) throw timeout()
         PictureDto(id, "http://server/pictures/$id.jpg?token=segreto")
+    }
+
+    /** Come il server vero: lo stesso clientSessionId restituisce l'icona già caricata. */
+    override suspend fun uploadCustomIcon(png: ByteArray, sessionToken: String, clientSessionId: String): CustomIconDto = writing {
+        val behaviour = onUploadIcon(sessionToken)
+        if (behaviour is Behaviour.Throw) throw behaviour.e
+        if (behaviour == Behaviour.Timeout) throw timeout()
+        val saved = iconUploads.firstOrNull { it.clientSessionId == clientSessionId }
+            ?: IconUpload(png, sessionToken, clientSessionId, (nextId++).toString()).also { iconUploads += it }
+        if (behaviour == Behaviour.SaveThenTimeout) throw timeout()
+        CustomIconDto(saved.id, 0, "http://server/icons/${saved.id}.png?token=segreto")
     }
 
     /** Le foto caricate tra [ids], come le elenca il server dopo il collegamento. */
@@ -278,5 +322,7 @@ class FakeServer(var now: Long = 0) : RemoteSource, RemoteWriter {
         const val DEDUP_SECONDS = 300L
         const val TRANSACTION_NOT_FOUND = 205001
         const val NOTHING_WILL_BE_UPDATED = 200004
+        /** `ErrAccountNotFound` (v2.2.0). */
+        const val ACCOUNT_NOT_FOUND = 201000
     }
 }

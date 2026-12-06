@@ -86,9 +86,9 @@ class DraftPresentationTest {
     fun personParts_ricompongonoLEtichettaDelPiano() {
         val credito = PersonBalance("Nicola", 500)
         val debito = PersonBalance("Nicola", -120)
-        assertEquals("Nicola" to "Credito 5,00 €", personParts(credito))
-        assertEquals("Nicola" to "Debito 1,20 €", personParts(debito))
-        assertEquals(debito.label(), personParts(debito).let { "${it.first} → ${it.second}" })
+        assertEquals("Nicola" to "−5,00 € · ti deve 5,00 €", personParts(credito))
+        assertEquals("Nicola" to "+1,20 € · gli devi 1,20 €", personParts(debito))
+        assertEquals(debito.label(), personParts(debito).let { "${it.first} · ${it.second}" })
     }
 
     @Test

@@ -14,15 +14,21 @@ import it.finanze.app.draft.planReceipt
 import it.finanze.app.data.local.FinanzeDatabase
 import it.finanze.app.data.local.LocalChange
 import it.finanze.app.data.local.LocalWriter
+import it.finanze.app.data.local.MetaKeys
 import it.finanze.app.data.local.NewPlace
 import it.finanze.app.data.local.NewTransaction
 import it.finanze.app.data.local.OutboxEntity
 import it.finanze.app.data.local.OutboxOp
 import it.finanze.app.data.local.OutboxStatus
+import it.finanze.app.data.local.PersonData
+import it.finanze.app.data.local.PersonMove
+import it.finanze.app.data.local.PersonResult
+import it.finanze.app.data.local.observeAccountsWithPending
 import it.finanze.app.data.local.TagEntity
 import it.finanze.app.data.local.SyncStatus
 import it.finanze.app.data.local.TransactionEdit
 import it.finanze.app.data.local.TransactionEntity
+import it.finanze.app.data.local.serverVersion
 import it.finanze.app.data.remote.baseHash
 import it.finanze.app.data.remote.toSnapshot
 import it.finanze.ezb.dto.TransactionDto
@@ -465,7 +471,7 @@ class LocalWriterTest {
         db.transactionDao().insertLocal(
             TransactionEntity(
                 "S1", "77", type, "5", 1000, 60, "2", null, 100, null, false, "a", "x",
-                stato, "h", 0, pictures = "[{\"id\":\"p\"}]", geoLatitude = 45.0, geoLongitude = 9.0,
+                stato, "h", 0, pictures = "[{\"pictureId\":\"p\"}]", geoLatitude = 45.0, geoLongitude = 9.0,
                 editable = editable,
             ),
         )
@@ -489,7 +495,7 @@ class LocalWriterTest {
         assertEquals("pane", tx.comment)
         assertEquals(777L, tx.localUpdatedAt)
         // Foto, posizione, editable e impronta del server restano
-        assertEquals("[{\"id\":\"p\"}]", tx.pictures)
+        assertEquals("[{\"pictureId\":\"p\"}]", tx.pictures)
         assertEquals(45.0, tx.geoLatitude!!, 0.0)
         assertEquals(9.0, tx.geoLongitude!!, 0.0)
         assertTrue(tx.editable)
@@ -519,6 +525,18 @@ class LocalWriterTest {
         val tx = db.transactionDao().byLocalId("S1")!!
         assertEquals(LocalChange.DELETE, tx.localChange)
         assertEquals(SyncStatus.PENDING, tx.syncStatus)
+    }
+
+    @Test
+    fun modificaEdEliminazioneTengonoLaVersioneDelServer() = runBlocking {
+        sulServer()
+        writer.modify("S1", modifica)
+        writer.modify("S1", modifica.copy(sourceAmount = 950))
+        val dopoLeModifiche = db.transactionDao().byLocalId("S1")!!.serverVersion()!!
+        assertEquals(100L, dopoLeModifiche.sourceAmount)
+        assertEquals("2", dopoLeModifiche.sourceAccountId)
+        writer.delete("S1")
+        assertEquals(100L, db.transactionDao().byLocalId("S1")!!.serverVersion()!!.sourceAmount)
     }
 
     @Test
@@ -727,7 +745,8 @@ class LocalWriterTest {
         val tx = db.transactionDao().byLocalId("S1")!!
         assertEquals(deiServer.baseHash(), tx.baseHash)
         assertEquals(SyncStatus.PENDING, tx.syncStatus)
-        assertNull(tx.serverSnapshot)
+        // La versione del server resta: serve al saldo mostrato
+        assertEquals(2000L, tx.serverVersion()!!.sourceAmount)
         assertEquals(LocalChange.MODIFY, tx.localChange)
         assertEquals(900L, tx.sourceAmount)
         assertEquals(OutboxStatus.PENDING, riga("S1").status)
@@ -792,5 +811,307 @@ class LocalWriterTest {
         assertFalse(writer.keepServer("S1"))
         assertFalse(writer.keepServer("X"))
         assertEquals(SyncStatus.SYNCED, db.transactionDao().byLocalId("S1")!!.syncStatus)
+    }
+
+    // --- Persone (fase 3b.2) ---
+
+    private fun persone(vararg ids: String): LocalWriter {
+        val coda = ArrayDeque(ids.toList())
+        return LocalWriter(db = { db }, newId = { coda.removeFirst() }, clock = { 777 })
+    }
+
+    private suspend fun alberto(hidden: Boolean = false) =
+        db.accountDao().insertLocal(AccountEntity("70", "0", "Alberto", 6, "EUR", 1000, false, false, hidden, 1, icon = "900", color = "FFFFFF"))
+
+    @Test
+    fun nomeGiaUsatoIgnoraMaiuscoleEAccenti() = runBlocking {
+        alberto(hidden = true)
+        val w = persone("p1", "p2")
+
+        assertEquals(PersonResult.NameTaken, w.createPerson(PersonData(" albertò ")))
+        assertEquals(PersonResult.Saved(LOCAL_ACCOUNT_PREFIX + "p1"), w.createPerson(PersonData("Alberto B.")))
+        // Anche una persona ancora in coda occupa il nome
+        assertEquals(PersonResult.NameTaken, w.createPerson(PersonData("ALBERTO b.")))
+        assertTrue(w.isNameTaken("Albertò"))
+        assertFalse(w.isNameTaken("alberto", exceptId = "70"))
+        assertEquals(2, db.accountDao().inCategory(6).size)
+    }
+
+    @Test
+    fun personaNuovaConIconaColoreEInCoda() = runBlocking {
+        val esito = persone("p1").createPerson(PersonData("  Ugo  ", icon = "901", color = "3366FF"))
+
+        val id = (esito as PersonResult.Saved).id
+        val ugo = db.accountDao().byId(id)!!
+        assertEquals("Ugo", ugo.name)
+        assertEquals(6, ugo.category)
+        assertEquals("EUR", ugo.currency)
+        assertTrue(ugo.pending)
+        assertEquals("901", ugo.icon)
+        assertEquals(0, ugo.iconType)
+        assertEquals("3366FF", ugo.color)
+        assertEquals(0L, ugo.balanceCents)
+        assertEquals(OutboxOp.CREATE_ACCOUNT, db.outboxDao().byEntity(id)!!.op)
+    }
+
+    @Test
+    fun personaNuovaConIDefault() = runBlocking {
+        val id = (persone("p1").createPerson(PersonData("Ugo")) as PersonResult.Saved).id
+        val ugo = db.accountDao().byId(id)!!
+        assertEquals("900", ugo.icon)
+        assertEquals("FFFFFF", ugo.color)
+        assertEquals(PersonResult.Failed, persone("p2").createPerson(PersonData("   ")))
+    }
+
+    @Test
+    fun saldoInizialeConSegnoDelServer() = runBlocking {
+        val id = (persone("p1").createPerson(PersonData("Ugo"), initialShownCents = -2000) as PersonResult.Saved).id
+
+        // Mostrato −20,00 € (ti deve): sul server il conto Credito vale +20,00 €
+        assertEquals(2000L, db.accountDao().byId(id)!!.balanceCents)
+        assertEquals(2000L, observeAccountsWithPending(db).first().single { it.id == id }.balanceCents)
+    }
+
+    @Test
+    fun idLocaleDiUnaPersonaGiaSulServerSiSegue() = runBlocking {
+        db.seedReceipt()
+        // Come dopo l'invio: la persona ha l'id del server e quello locale porta lì
+        alberto()
+        db.metadataDao().put(MetaKeys.accountLink(LOCAL_ACCOUNT_PREFIX + "p1"), "70")
+        val w = persone("t1", "tag1")
+
+        assertFalse(w.isNameTaken("Alberto", exceptId = LOCAL_ACCOUNT_PREFIX + "p1"))
+        assertEquals(PersonResult.Saved("70"), w.updatePerson(LOCAL_ACCOUNT_PREFIX + "p1", PersonData("Alberto R.")))
+        assertEquals("Alberto R.", db.accountDao().byId("70")!!.name)
+        val localId = w.savePersonMove(LOCAL_ACCOUNT_PREFIX + "p1", PersonMove.CREDITO, "2", 500, 1000, 60, "")!!
+        assertEquals("70", db.transactionDao().byLocalId(localId)!!.sourceAccountId)
+    }
+
+    @Test
+    fun modificaConIdLocaleDiUnaPersonaGiaSulServer() = runBlocking {
+        sulServer()
+        alberto()
+        db.metadataDao().put(MetaKeys.accountLink(LOCAL_ACCOUNT_PREFIX + "p1"), "70")
+
+        val edit = modifica.copy(type = 4, destinationAccountId = LOCAL_ACCOUNT_PREFIX + "p1", destinationAmount = 900)
+        assertEquals(EditResult.OK, writer.modify("S1", edit))
+
+        // L'id locale rimasto in mano alla schermata diventa quello del server
+        assertEquals("70", db.transactionDao().byLocalId("S1")!!.destinationAccountId)
+    }
+
+    @Test
+    fun scontrinoConIdLocaleDiUnaPersonaGiaSulServer() = runBlocking {
+        db.seedReceipt()
+        db.accountDao().insertLocal(AccountEntity("70", "0", "Nicola", 6, "EUR", 0, false, false, false, 1, icon = "900", color = "FFFFFF"))
+        db.metadataDao().put(MetaKeys.accountLink(LOCAL_ACCOUNT_PREFIX + "p1"), "70")
+        val draft = receiptDraft(photo = null, nicola = PersonRef(LOCAL_ACCOUNT_PREFIX + "p1", "Nicola"))
+
+        val groupId = LocalWriter(db = { db }, clock = { 777 }).saveReceipt(planReceipt(draft, "2"), draft, 1000, 60)!!
+
+        val ids = db.transactionDao().inGroup(groupId).flatMap { listOfNotNull(it.sourceAccountId, it.destinationAccountId) }
+        assertTrue(ids.toString(), ids.none { it.startsWith(LOCAL_ACCOUNT_PREFIX) })
+        assertTrue(ids.toString(), "70" in ids)
+    }
+
+    @Test
+    fun debitoEUnTrasferimentoVersoLaPersona() = runBlocking {
+        db.seedReceipt()
+        alberto()
+
+        val localId = persone("t1", "tag1").savePersonMove("70", PersonMove.DEBITO, "2", 350, 1000, 60, " gelato ")!!
+
+        val tx = db.transactionDao().byLocalId(localId)!!
+        assertEquals(TxType.TRANSFER.code, tx.type)
+        assertEquals("40", tx.categoryId)
+        assertEquals("2", tx.sourceAccountId)
+        assertEquals("70", tx.destinationAccountId)
+        assertEquals(350L, tx.sourceAmount)
+        assertEquals(350L, tx.destinationAmount)
+        assertEquals("gelato", tx.comment)
+        assertEquals(1000L, tx.time)
+        assertEquals(60, tx.utcOffset)
+        assertEquals(SyncStatus.PENDING, tx.syncStatus)
+        // Il tag della persona nel gruppo "Con chi", creato perché mancava
+        val tag = db.tagDao().byId(tx.tagIds)!!
+        assertEquals("Alberto", tag.name)
+        assertEquals("8", tag.groupId)
+        assertEquals(OutboxOp.CREATE_TRANSACTION, db.outboxDao().byEntity(localId)!!.op)
+        assertEquals(OutboxOp.CREATE_TAG, db.outboxDao().byEntity(tag.id)!!.op)
+    }
+
+    @Test
+    fun creditoDallaPersona() = runBlocking {
+        db.seedReceipt()
+        alberto()
+        db.tagDao().insertLocal(TagEntity("88", "alberto", "8", false, 1))
+
+        val localId = persone("t1").savePersonMove("70", PersonMove.CREDITO, "2", 500, 1000, 60, "")!!
+
+        val tx = db.transactionDao().byLocalId(localId)!!
+        assertEquals(TxType.TRANSFER.code, tx.type)
+        assertEquals("70", tx.sourceAccountId)
+        assertEquals("2", tx.destinationAccountId)
+        assertEquals(500L, tx.sourceAmount)
+        assertEquals("", tx.comment)
+        assertEquals("88", tx.tagIds)
+        // Il saldo mostrato sale: la persona deve 5,00 € in meno
+        assertEquals(500L, observeAccountsWithPending(db).first().single { it.id == "70" }.balanceCents)
+        assertTrue(writer.undo(localId))
+        assertNull(db.transactionDao().byLocalId(localId))
+    }
+
+    @Test
+    fun movimentoSenzaPersonaOCategoriaNonSiSalva() = runBlocking {
+        db.seedReceipt(transferCategory = false)
+        alberto()
+        assertNull(persone("t1").savePersonMove("70", PersonMove.DEBITO, "2", 350, 1000, 60, ""))
+        db.seedReceipt()
+        assertNull(persone("t2").savePersonMove("99", PersonMove.DEBITO, "2", 350, 1000, 60, ""))
+        assertEquals(0, db.transactionDao().count())
+    }
+
+    @Test
+    fun annullaUnMovimentoNonCancellaLaPersonaNuova() = runBlocking {
+        db.seedReceipt()
+        val w = persone("p1", "t1", "tag1")
+        val id = (w.createPerson(PersonData("Ugo")) as PersonResult.Saved).id
+        val localId = w.savePersonMove(id, PersonMove.DEBITO, "2", 350, 1000, 60, "")!!
+
+        assertTrue(w.undo(localId))
+
+        // La persona l'ha creata l'utente: resta, con la sua creazione in coda
+        assertNotNull(db.accountDao().byId(id))
+        assertEquals(OutboxOp.CREATE_ACCOUNT, db.outboxDao().byEntity(id)!!.op)
+    }
+
+    @Test
+    fun annullaUnoScontrinoNonCancellaLaPersonaCreataAMano() = runBlocking {
+        db.seedReceipt()
+        var seq = 0
+        val w = LocalWriter(db = { db }, newId = { "id${++seq}" }, clock = { 777 })
+        // Senza rete: Ugo, creato a mano, ti deve 20 €; la bozza lo nomina come persona nuova, poi per id
+        val ugo = (w.createPerson(PersonData("Ugo"), initialShownCents = -2000) as PersonResult.Saved).id
+        val perNome = receiptDraft(photo = null, nicola = PersonRef(null, " ugo "))
+        val perId = receiptDraft(photo = null, nicola = PersonRef(ugo, "Ugo")).copy(id = "D2")
+        val g1 = w.saveReceipt(planReceipt(perNome, "2"), perNome, 1000, 60)!!
+        val g2 = w.saveReceipt(planReceipt(perId, "2"), perId, 2000, 60)!!
+        for (g in listOf(g1, g2)) assertEquals(ugo, db.transactionDao().inGroup(g).single { it.type == 4 }.destinationAccountId)
+
+        assertTrue(w.undoReceipt(g1))
+        assertTrue(w.undoReceipt(g2))
+
+        // Ugo resta, con il suo saldo iniziale e la sua creazione in coda
+        val dopo = db.accountDao().byId(ugo)!!
+        assertEquals("Ugo", dopo.name)
+        assertEquals(2000L, dopo.balanceCents)
+        assertEquals(OutboxOp.CREATE_ACCOUNT, db.outboxDao().byEntity(ugo)!!.op)
+        assertEquals(1, db.accountDao().inCategory(6).size)
+    }
+
+    @Test
+    fun modificaDiPersonaInCodaNonAccoda() = runBlocking {
+        val w = persone("p1")
+        val id = (w.createPerson(PersonData("Ugo"), initialShownCents = 500) as PersonResult.Saved).id
+
+        assertEquals(PersonResult.Saved(id), w.updatePerson(id, PersonData("Ugo B.", icon = "901", color = "3366FF")))
+
+        val ugo = db.accountDao().byId(id)!!
+        assertEquals("Ugo B.", ugo.name)
+        assertEquals("901", ugo.icon)
+        assertEquals("3366FF", ugo.color)
+        assertEquals(-500L, ugo.balanceCents)
+        assertTrue(ugo.pending)
+        // La creazione in coda porta i valori nuovi: nessuna update_account
+        assertEquals(listOf(OutboxOp.CREATE_ACCOUNT), db.outboxDao().active().map { it.op })
+    }
+
+    @Test
+    fun modificaDiPersonaSulServerUnaSolaRiga() = runBlocking {
+        alberto()
+
+        assertEquals(PersonResult.Saved("70"), writer.updatePerson("70", PersonData("Alberto R.", color = "3366FF")))
+        assertEquals(PersonResult.Saved("70"), writer.updatePerson("70", PersonData("Alberto Rossi", color = "3366FF")))
+
+        assertEquals("Alberto Rossi", db.accountDao().byId("70")!!.name)
+        assertEquals(1000L, db.accountDao().byId("70")!!.balanceCents)
+        val righe = db.outboxDao().active()
+        assertEquals(1, righe.size)
+        assertEquals(OutboxOp.UPDATE_ACCOUNT, righe.single().op)
+        assertEquals("70", righe.single().entityId)
+    }
+
+    @Test
+    fun modificaConUnNomeGiaUsato() = runBlocking {
+        alberto()
+        val id = (persone("p1").createPerson(PersonData("Ugo")) as PersonResult.Saved).id
+
+        assertEquals(PersonResult.NameTaken, writer.updatePerson(id, PersonData("alberto")))
+        // Il proprio nome, scritto in un altro modo, va bene
+        assertEquals(PersonResult.Saved("70"), writer.updatePerson("70", PersonData("ALBERTO")))
+        assertEquals(PersonResult.Failed, writer.updatePerson("99", PersonData("Zeno")))
+        assertEquals("Ugo", db.accountDao().byId(id)!!.name)
+    }
+
+    @Test
+    fun modificaDiUnaPersonaInErroreLaRimetteInCoda() = runBlocking {
+        alberto()
+        writer.updatePerson("70", PersonData("Alberto R."))
+        val riga = db.outboxDao().byEntity("70")!!
+        db.outboxDao().update(riga.copy(status = OutboxStatus.FAILED, transientFailures = 3, lastError = "no"))
+
+        writer.updatePerson("70", PersonData("Alberto Rossi"))
+
+        val dopo = db.outboxDao().byEntity("70")!!
+        assertEquals(riga.id, dopo.id)
+        assertEquals(OutboxStatus.PENDING, dopo.status)
+        assertEquals(0, dopo.transientFailures)
+    }
+
+    @Test
+    fun iconaPersonalizzataInCoda() = runBlocking {
+        val salvate = mutableMapOf<String, ByteArray>()
+        val cancellate = mutableListOf<String>()
+        var seq = 0
+        val w = LocalWriter(
+            db = { db }, newId = { "id${++seq}" }, clock = { 777 },
+            saveImage = { p, b -> salvate[p] = b }, deletePhoto = { cancellate += it },
+        )
+        val prima = w.stagePendingIcon(byteArrayOf(1))
+        assertEquals("icons/pending-id1.png", prima)
+        assertTrue(salvate.getValue(prima).contentEquals(byteArrayOf(1)))
+
+        val ugo = (w.createPerson(PersonData("Ugo"), pendingIconPath = prima) as PersonResult.Saved).id
+
+        // La riga del conto indica l'immagine in attesa; la coda ha il percorso nel clientSessionId
+        val conto = db.accountDao().byId(ugo)!!
+        assertEquals("pending:$prima", conto.icon)
+        assertEquals(1, conto.iconType)
+        val icona = db.outboxDao().active().single { it.op == OutboxOp.UPLOAD_ICON }
+        assertEquals(ugo, icona.entityId)
+        assertEquals(prima, icona.clientSessionId)
+
+        // Cambia solo il nome: l'icona in attesa resta
+        w.updatePerson(ugo, PersonData("Ugo B.", icon = conto.icon, iconType = 1))
+        assertEquals(prima, db.outboxDao().active().single { it.op == OutboxOp.UPLOAD_ICON }.clientSessionId)
+        assertTrue(cancellate.isEmpty())
+
+        // Un'altra immagine prende il posto della prima
+        val seconda = w.stagePendingIcon(byteArrayOf(2))
+        w.updatePerson(ugo, PersonData("Ugo B."), pendingIconPath = seconda)
+        assertEquals(seconda, db.outboxDao().active().single { it.op == OutboxOp.UPLOAD_ICON }.clientSessionId)
+        assertEquals("pending:$seconda", db.accountDao().byId(ugo)!!.icon)
+        assertEquals(listOf(prima), cancellate)
+
+        // Un'icona di ezBookkeeping la toglie dalla coda
+        w.updatePerson(ugo, PersonData("Ugo B.", icon = "901"))
+        assertEquals(listOf(OutboxOp.CREATE_ACCOUNT), db.outboxDao().active().map { it.op })
+        assertEquals(listOf(prima, seconda), cancellate)
+        assertEquals("901", db.accountDao().byId(ugo)!!.icon)
+
+        // Un'icona in attesa ormai sparita (modulo aperto da prima) non si salva: resta quella che c'è
+        w.updatePerson(ugo, PersonData("Ugo B.", icon = "pending:$seconda", iconType = 1))
+        assertEquals("901", db.accountDao().byId(ugo)!!.icon)
+        assertEquals(0, db.accountDao().byId(ugo)!!.iconType)
     }
 }

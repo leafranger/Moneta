@@ -33,6 +33,9 @@ abstract class AccountDao {
     @Query("SELECT * FROM accounts ORDER BY category, displayOrder")
     abstract fun observeAll(): Flow<List<AccountEntity>>
 
+    @Query("SELECT * FROM accounts ORDER BY category, displayOrder")
+    abstract suspend fun all(): List<AccountEntity>
+
     @Query("SELECT * FROM accounts WHERE id = :id")
     abstract suspend fun byId(id: String): AccountEntity?
 
@@ -44,6 +47,13 @@ abstract class AccountDao {
 
     @Query("DELETE FROM accounts WHERE id = :id")
     abstract suspend fun delete(id: String)
+
+    /** Nome, icona e colore di una persona cambiati sul telefono. */
+    @Update abstract suspend fun update(a: AccountEntity)
+
+    /** Aggiunge [delta] centesimi al saldo salvato: l'effetto di un movimento appena confermato dal server. */
+    @Query("UPDATE accounts SET balanceCents = balanceCents + :delta WHERE id = :id")
+    abstract suspend fun addToBalance(id: String, delta: Long)
 }
 
 @Dao
@@ -198,6 +208,15 @@ abstract class TransactionDao {
     )
     abstract fun observeVisible(limit: Int): Flow<List<TransactionEntity>>
 
+    /** Come [observeVisible], solo le transazioni che usano il conto come origine o destinazione, tutte: lo storico di una persona. */
+    @Query(
+        "SELECT * FROM transactions t WHERE (t.sourceAccountId = :accountId OR t.destinationAccountId = :accountId) " +
+            "AND (t.localChange IS NULL OR t.localChange != 'delete' " +
+            "OR EXISTS (SELECT 1 FROM outbox o WHERE o.entityId = t.localId AND o.status IN ('failed', 'conflict'))) " +
+            "ORDER BY t.time DESC",
+    )
+    abstract fun observeVisibleWithAccount(accountId: String): Flow<List<TransactionEntity>>
+
     @Query("SELECT * FROM transactions WHERE time BETWEEN :from AND :to ORDER BY time DESC")
     abstract fun observeBetween(from: Long, to: Long): Flow<List<TransactionEntity>>
 
@@ -218,6 +237,16 @@ abstract class TransactionDao {
     /** Cancella una transazione creata sul telefono e non ancora inviata; restituisce le righe tolte. */
     @Query("DELETE FROM transactions WHERE localId = :localId AND syncStatus = 'pending' AND remoteId IS NULL")
     abstract suspend fun deletePending(localId: String): Int
+
+    /**
+     * Le transazioni non ancora confermate dal server che contano nel saldo mostrato: in coda o in invio.
+     * Quelle ferme (errore, da controllare, conflitto) non contano finché non sono risolte.
+     */
+    @Query("SELECT * FROM transactions WHERE syncStatus IN ('pending', 'processing')")
+    abstract fun observeUnconfirmed(): Flow<List<TransactionEntity>>
+
+    @Query("SELECT * FROM transactions WHERE syncStatus IN ('pending', 'processing')")
+    abstract suspend fun unconfirmed(): List<TransactionEntity>
 
     @Query("SELECT * FROM transactions WHERE time >= :from ORDER BY time DESC")
     abstract suspend fun since(from: Long): List<TransactionEntity>
@@ -319,8 +348,9 @@ abstract class TransactionDao {
      * - nuove → inserite;
      * - `synced` → prendono il server (mantenendo localId, localUpdatedAt e groupId) se `baseHash` è nullo o diverso;
      *   con la stessa impronta si aggiornano solo `editable` e i dati delle foto;
-     * - con una modifica locale → lasciate stare se il server è quello di partenza (`baseHash`, o null: lo
-     *   controlla l'invio) o ha già la versione del telefono; altrimenti conflitto, anche con la coda `failed`;
+     * - con una modifica locale → restano quelle del telefono, con la copia del server (`serverSnapshot`) aggiornata,
+     *   se il server è quello di partenza (`baseHash`, o null: lo controlla l'invio) o ha già la versione del
+     *   telefono; altrimenti conflitto, anche con la coda `failed`;
      * - in conflitto → si aggiorna solo la copia del server;
      * - le altre (create in coda o ferme) → lasciate stare.
      *
@@ -352,7 +382,10 @@ abstract class TransactionDao {
                 existing.localChange != null -> {
                     val unchanged = existing.baseHash == null || serverHash == existing.baseHash
                     val arrived = serverHash == existing.contentHash()
-                    if (!unchanged && !arrived) markConflict(existing, item.toServerDto().toSnapshot())
+                    val snapshot = item.toServerDto().toSnapshot()
+                    // Altrimenti la copia del server segue il download, come il saldo dei conti: il saldo mostrato
+                    // non conta due volte una modifica già arrivata sul server (spec 3b.2 §6.1)
+                    if (!unchanged && !arrived) markConflict(existing, snapshot) else save(existing.copy(serverSnapshot = snapshot))
                 }
                 existing.syncStatus == SyncStatus.SYNCED -> when {
                     existing.baseHash != serverHash ->
@@ -389,6 +422,13 @@ abstract class OutboxDao {
 
     @Query("SELECT * FROM outbox WHERE entityId = :entityId ORDER BY id LIMIT 1")
     abstract suspend fun byEntity(entityId: String): OutboxEntity?
+
+    @Query("SELECT * FROM outbox WHERE id = :id")
+    abstract suspend fun byId(id: Long): OutboxEntity?
+
+    /** La prima riga di [op] per [entityId]: una persona può avere insieme la sua creazione (o modifica) e la sua icona. */
+    @Query("SELECT * FROM outbox WHERE entityId = :entityId AND op = :op ORDER BY id LIMIT 1")
+    abstract suspend fun byEntityOp(entityId: String, op: String): OutboxEntity?
 
     /** Righe ancora da inviare o in invio, nell'ordine di inserimento. */
     @Query("SELECT * FROM outbox WHERE status IN ('pending', 'processing') ORDER BY id")

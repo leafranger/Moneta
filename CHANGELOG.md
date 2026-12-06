@@ -7,6 +7,21 @@ Le note di ogni versione diventano il testo della release su GitHub e compaiono 
 
 ## [Non rilasciato]
 
+### Novità
+- **Scheda Debiti**: tutte le persone in un posto, con il saldo e le parole ("ti deve", "gli devi", "in pari"). Si ordinano A–Z o per saldo; la scelta resta.
+- **Pagina della persona**: lo storico dei movimenti e tre azioni. "Debito" registra che le devi qualcosa, "Credito" che ti ha restituito o che gli hai prestato, "Segna debito" una spesa pagata da lei, con categoria. Aprono il dettaglio del movimento e si possono modificare.
+- **Nuove persone**: scegli il nome, il colore, l'icona di ezBookkeeping o una tua immagine, e un saldo iniziale (il segno si cambia con "Cambia segno" nel tastierino). Si possono modificare dopo.
+- **Chip Debito in "+ Importo"**: una spesa pagata da una persona si registra con il suo nome come conto.
+- **Saldi subito aggiornati**, anche senza rete: ogni movimento cambia il saldo della persona e del conto appena lo salvi, e parte al server quando torni a casa.
+
+### Da sapere
+- Il segno del saldo: **negativo = ti deve**, positivo = gli devi. Lo stesso numero lo vedi nella bozza e nella pagina della persona.
+- Le persone non si nascondono, e i nomi sono unici (maiuscole e minuscole contano come lo stesso nome).
+- Le persone non fanno parte del patrimonio in Conti.
+- Una persona nuova ha l'icona "persona" e il colore bianco, finché non li cambi. Un colore non valido si mostra bianco.
+- Il saldo iniziale di una persona nuova vale dal 1° gennaio 2000, così puoi segnare anche debiti e crediti con una data passata. Nello storico compare senza data.
+- Provata solo dai test: sul telefono non è ancora stata provata.
+
 ## [0.3.6] - 2026-12-06
 
 ### Correzioni

@@ -116,6 +116,11 @@ class ShellStateTest {
         assertFalse(stato.atSafePoint)
         stato.overlay = Overlay.Gallery(listOf("pictures/1.jpg"), 0)
         assertTrue(stato.atSafePoint)
+        // Il foglio Debito/Credito e il modulo della persona non si perdono
+        stato.overlay = Overlay.Person("70")
+        assertFalse(stato.atSafePoint)
+        stato.overlay = Overlay.PersonEdit(null)
+        assertFalse(stato.atSafePoint)
     }
 
     @Test
