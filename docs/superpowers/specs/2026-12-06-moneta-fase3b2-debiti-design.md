@@ -88,13 +88,13 @@ Esempi di etichetta: "Alberto · −10,00 € · ti deve 10,00 €", "Nicola · 
  oggi   Credito · Cash            +5,00
  ieri   Gelato · Debito · Cash    −3,50
  12/11  Cinema · Svago            +8,00
- 01/11  Saldo iniziale           −20,00
+        Saldo iniziale           −20,00
 ```
 
 - Intestazione: icona e colore della persona, saldo grande con parole e colore (§3).
 - **Matita**: modifica (§5.5).
 - **Storico**: tutti i movimenti con il conto della persona come origine o destinazione, dal più recente.
-  - Ogni riga mostra data, titolo (l'articolo o la nota se c'è, altrimenti "Debito"/"Credito"/la categoria/"Saldo iniziale"), il conto dell'utente coinvolto e l'**effetto sul saldo mostrato**, con il segno della convenzione §3.
+  - Ogni riga mostra data (non per il saldo iniziale, che ha una data convenzionale, §6), titolo ("Debito"/"Credito", preceduti dall'articolo o dalla nota se c'è, es. "Gelato · Debito"; per gli altri movimenti l'articolo o la nota, altrimenti la categoria; "Saldo iniziale"), il conto dell'utente coinvolto e l'**effetto sul saldo mostrato**, con il segno della convenzione §3.
   - Tocco su una riga: il dettaglio del movimento già esistente in Movimenti (modifica, eliminazione, stato di invio).
   - I movimenti ancora in coda mostrano lo stato come in Movimenti.
 
@@ -152,10 +152,10 @@ Le persone **non entrano** nell'elenco dei conti di "+ Importo": lì restano sol
 
 - **Persona = conto ezBookkeeping di categoria 6 (Credito)**, come nella 3b.1. Nessun dato solo locale: colore, icona e nome stanno sul server.
 - **`AccountEntity`** acquista `icon`, `iconType` e `color`, letti dal server a ogni sincronizzazione (oggi si scartano). Serve la migrazione del database **6 → 7**.
-- **Creazione**: si riusa `createPerson` del `LocalWriter` e l'operazione `create_account` della coda, estese con colore, icona e saldo iniziale. Il saldo iniziale va in `AccountCreateDto.balance` (con il segno del server, §3) e `balanceTime` = ora della creazione. Sul telefono il saldo locale parte subito con quel valore.
+- **Creazione**: si riusa `createPerson` del `LocalWriter` e l'operazione `create_account` della coda, estese con colore, icona e saldo iniziale. Il saldo iniziale va in `AccountCreateDto.balance` (con il segno del server, §3) e `balanceTime` = 2000-01-01 00:00 UTC (946684800): il server rifiuta ogni movimento del conto con una data uguale o precedente al saldo iniziale (errore 205028), e con l'ora della creazione un movimento con una data passata non partirebbe mai. Se succede comunque, l'errore si mostra in italiano ("Il movimento è prima del saldo iniziale della persona"). Sul telefono il saldo locale parte subito con quel valore.
 - **Modifica**: una nuova operazione in coda, per esempio `update_account`, verso `accounts/modify.json`, con una nuova chiamata in `EzbClient`. **Da verificare sul server v2.2.0:** i campi obbligatori di `AccountModifyRequest`. Probabilmente bisogna rimandare anche categoria, valuta e commento, quindi leggere prima il conto. Se il server cambia il conto nel frattempo, vince l'ultima modifica inviata. *Scelta di Claude.*
 - **Movimenti Debito e Credito**: trasferimenti normali (stessa valuta) scritti con il `LocalWriter` e inviati dalla coda esistente. "Segna debito" è un'uscita normale.
-- **Saldo iniziale nello storico**: ezBookkeeping registra il saldo iniziale come movimento di tipo "modifica saldo" (`TxType.MODIFY_BALANCE`). Nello storico compare come "Saldo iniziale" e non si modifica (oggi `canEdit` lo esclude già). Il builder verifica che la sincronizzazione lo porti sul telefono.
+- **Saldo iniziale nello storico**: ezBookkeeping registra il saldo iniziale come movimento di tipo "modifica saldo" (`TxType.MODIFY_BALANCE`). Nello storico compare come "Saldo iniziale", senza data, e non si modifica (oggi `canEdit` lo esclude già). Il builder verifica che la sincronizzazione lo porti sul telefono.
 
 ### 6.1 Saldo con i movimenti in coda (decisione dell'utente)
 
@@ -163,7 +163,7 @@ Oggi il telefono non aggiorna i saldi: `LocalWriter` non tocca `AccountEntity.ba
 
 - **saldo mostrato = saldo del server + effetto dei movimenti non ancora confermati dal server**: quelli nuovi in coda, le modifiche in coda (si toglie il vecchio effetto e si aggiunge il nuovo) e le eliminazioni in coda (si toglie l'effetto). Per una persona nuova in attesa il saldo del server è il saldo iniziale.
 - Il saldo si **calcola**, non si scrive in `balanceCents`: una sincronizzazione lo sovrascriverebbe prima che la coda parta. Quando il server conferma un movimento, il suo effetto passa dal calcolo al saldo del server, senza contarlo due volte.
-- Vale per **tutti i conti**, non solo per le persone: i saldi e il patrimonio della scheda Conti, i totali e l'ordine della scheda Debiti. Un solo calcolo condiviso.
+- Vale per **tutti i conti**, non solo per le persone: i saldi e il patrimonio della scheda Conti, i saldi e l'ordine della scheda Debiti. Un solo calcolo condiviso.
 - I movimenti in errore definitivo o in conflitto non si contano finché non sono risolti. *Scelta di Claude.*
 
 ## 7. Vincoli
@@ -183,17 +183,18 @@ Oggi il telefono non aggiorna i saldi: `LocalWriter` non tocca `AccountEntity.ba
 
 ## 9. Come si prova (Realme GT 2)
 
-1. Debiti mostra tutte le persone (anche quelle della bozza) con segno, parole e colori giusti. I totali in alto tornano.
+1. Debiti mostra tutte le persone (anche quelle della bozza) con segno, parole e colori giusti.
 2. Ordine A–Z e Saldo: Saldo mette in cima chi deve di più all'utente. La scelta resta dopo il riavvio.
 3. Alberto a −10 €. "Credito" 5 € in Cash, **senza rete**: subito saldo −5 € e Cash +5 €. A casa parte. Sul server c'è il trasferimento Alberto → Cash di 5 €, e dopo la sincronizzazione i saldi restano quelli, senza contarli due volte.
-4. Alberto a +10 € (gli devo). "Debito" 3,50 € con nota "gelato": saldo +6,50 €. Nello storico "Gelato".
+4. Alberto a +10 € (gli devo). "Debito" 3,50 € con nota "gelato": saldo +6,50 €. Nello storico "Gelato · Debito".
 5. "Segna debito" cinema 8 € Svago: spesa in Svago con conto Alberto, saldo +8 €. Nelle uscite la spesa compare.
 6. Un "Credito" che porta il saldo a 0: la persona si attenua e dice "in pari".
 7. Nuova persona con colore personalizzato, icona di ezBookkeeping e saldo iniziale −20, in modalità aereo: compare subito a −20 € con "ti deve 20,00 €". A casa parte. Sul server il conto Credito ha saldo 20 € e il colore e l'icona scelti. Un'altra persona con icona personalizzata: l'icona si vede in Moneta e nella web UI.
 8. Modifica nome, colore e icona: si vede subito e arriva sul server. Un nome già usato da un'altra persona non si salva.
 9. "Alberto" esiste già: una nuova persona "alberto" non si può creare; "Alberto B." sì.
-10. In "+ Importo" le persone si scelgono come conto di un'uscita e nei trasferimenti, non nelle entrate.
+10. In "+ Importo" una persona si sceglie solo nelle uscite, con il chip Debito (diventa il conto della spesa); nelle entrate e nei trasferimenti il chip non c'è. Passando a Entrata o Trasferimento la persona si toglie e torna il conto predefinito.
 11. Il patrimonio in Conti non cambia per via delle persone, e la scheda Conti non mostra più il gruppo "Persone".
 12. Un movimento dello storico si apre nel dettaglio e si modifica. Il saldo iniziale non si modifica.
 13. Uno scontrino diviso in cui l'utente ha pagato per Nicola: il riepilogo della bozza dice "Nicola · −5,00 € · ti deve 5,00 €", e dopo la conferma la scheda di Nicola mostra lo stesso numero.
 14. Una spesa da Cash modificata o eliminata senza rete: il saldo di Cash in Conti si aggiorna subito.
+15. Nuova persona con saldo iniziale −20, poi un Debito con la data di una settimana fa: arriva sul server senza errori, e nello storico il saldo iniziale non ha data.
