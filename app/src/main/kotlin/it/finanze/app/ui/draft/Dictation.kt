@@ -51,6 +51,8 @@ data class DictationUi(
  * La dettatura tieni-premuto: finché il dito è giù (o l'ascolto è bloccato) il testo detto si accoda e,
  * se Android chiude l'ascolto a metà frase, l'ascolto riparte. Usa [onDevice] se c'è; se manca o non sa
  * l'italiano passa a [standard], che chiede il consenso perché la voce esce dal telefono.
+ * Con [startWithStandard] (il ripiego è già avvenuto in passato) si parte da [standard] senza provare [onDevice].
+ * [onFellBack] e [onOnlineAccepted] avvisano del ripiego e del consenso, per ricordarli alla volta dopo.
  * I comandi vanno chiamati dal thread principale, come arrivano gli eventi degli engine. [after] esegue un'azione dopo
  * i millisecondi dati, sullo stesso thread.
  */
@@ -58,13 +60,16 @@ class Dictation(
     private val onDevice: (() -> SpeechEngine)?,
     private val standard: (() -> SpeechEngine)?,
     private var onlineAccepted: Boolean = false,
+    startWithStandard: Boolean = false,
+    private val onFellBack: () -> Unit = {},
+    private val onOnlineAccepted: () -> Unit = {},
     private val after: (Long, () -> Unit) -> Unit = { ms, action -> Handler(Looper.getMainLooper()).postDelayed(action, ms) },
 ) {
     private val state = MutableStateFlow(DictationUi())
     val ui: StateFlow<DictationUi> = state.asStateFlow()
 
     /** Vero dopo il ripiego (o se sul telefono non c'è): da qui in poi si usa [standard]. */
-    private var useStandard = onDevice == null
+    private var useStandard = onDevice == null || (startWithStandard && standard != null)
     private var engine: SpeechEngine? = null
     private var engineIsStandard = false
 
@@ -157,6 +162,7 @@ class Dictation(
             return
         }
         onlineAccepted = true
+        onOnlineAccepted()
         // Il dito si è alzato per rispondere: si riprende senza rifare il gesto, con "Stop" per finire
         if (resume) state.update { it.copy(locked = true) }
         if (holding) listen()
@@ -279,6 +285,7 @@ class Dictation(
             code == SpeechRecognizer.ERROR_CLIENT && afterStop && holding -> listen()
             canFallBack(code, afterStop, first) -> {
                 useStandard = true
+                onFellBack()
                 if (!onlineAccepted) {
                     state.update { it.copy(listening = false, askOnline = holding) }
                 } else if (holding) {

@@ -158,6 +158,20 @@ class InsertViewModel(
     /** Secondi in cui si può annullare un salvataggio. */
     val undoSeconds: Int get() = prefs.undoSeconds
 
+    /** La dettatura online è già stata accettata: il foglio della frase non la chiede più. */
+    val dictationOnlineAccepted: Boolean get() = prefs.dictationOnlineAccepted
+
+    /** Il riconoscimento sul telefono non va: la dettatura parte da quello di serie. */
+    val onDeviceDictationFails: Boolean get() = prefs.onDeviceDictationFails
+
+    fun rememberDictationOnline() {
+        prefs.dictationOnlineAccepted = true
+    }
+
+    fun rememberOnDeviceDictationFails() {
+        prefs.onDeviceDictationFails = true
+    }
+
     private val tx = db.transactionDao()
     private val giorno = adesso.map { intervalli(it / 1000, zone) }.distinctUntilChanged()
 

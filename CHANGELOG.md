@@ -7,6 +7,9 @@ Le note di ogni versione diventano il testo della release su GitHub e compaiono 
 
 ## [Non rilasciato]
 
+### Correzioni
+- "Dettatura online" si chiede una volta sola: dalla volta dopo la dettatura parte subito, senza riprovare quella del telefono che non sa l'italiano.
+
 ## [0.3.5] - 2026-12-06
 
 ### Novità

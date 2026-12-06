@@ -132,6 +132,22 @@ class UserPrefs(private val prefs: SharedPreferences) {
             _changes.value++
         }
 
+    /** L'utente ha accettato la dettatura online (la voce passa dal servizio di Google): non si chiede più. */
+    var dictationOnlineAccepted: Boolean
+        get() = prefs.getBoolean(KEY_DICTATION_ONLINE, false)
+        set(value) {
+            prefs.edit().putBoolean(KEY_DICTATION_ONLINE, value).apply()
+            _changes.value++
+        }
+
+    /** Il riconoscimento vocale sul telefono non va (manca l'italiano): la dettatura parte da quello di serie. */
+    var onDeviceDictationFails: Boolean
+        get() = prefs.getBoolean(KEY_ON_DEVICE_DICTATION_FAILS, false)
+        set(value) {
+            prefs.edit().putBoolean(KEY_ON_DEVICE_DICTATION_FAILS, value).apply()
+            _changes.value++
+        }
+
     companion object {
         const val ENGINE_PHONE = "phone"
         const val ENGINE_GEMINI = "gemini"
@@ -142,6 +158,8 @@ class UserPrefs(private val prefs: SharedPreferences) {
         private const val KEY_OLLAMA_HEADER = "ollama_header_name"
         private const val KEY_OLLAMA_VISION = "ollama_vision"
         private const val KEY_ENGINE = "draft_engine"
+        private const val KEY_DICTATION_ONLINE = "dictation_online_accepted"
+        private const val KEY_ON_DEVICE_DICTATION_FAILS = "on_device_dictation_fails"
         private const val KEY_GEMINI_WARNING = "gemini_warning_accepted"
         private const val KEY_RELEASES = "update_releases_json"
         private const val KEY_LAST_CHECK = "update_last_check"

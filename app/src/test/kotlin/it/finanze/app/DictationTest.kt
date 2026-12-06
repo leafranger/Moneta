@@ -344,6 +344,64 @@ class DictationTest {
     }
 
     @Test
+    fun ripiegoGiaAvvenutoParteDalServizioDiSerieSenzaChiedere() {
+        val d = Dictation(
+            onDevice = { telefono },
+            standard = { serie },
+            onlineAccepted = true,
+            startWithStandard = true,
+            after = { ms, action -> rimandate += ms to action },
+        )
+        d.press()
+        assertFalse(d.ui.value.askOnline)
+        assertEquals(1, serie.starts)
+        assertEquals(0, telefono.starts)
+        assertTrue(d.ui.value.listening)
+    }
+
+    @Test
+    fun ripiegoGiaAvvenutoSenzaConsensoChiedeSubito() {
+        var consensi = 0
+        val d = Dictation(
+            onDevice = { telefono },
+            standard = { serie },
+            startWithStandard = true,
+            onOnlineAccepted = { consensi++ },
+            after = { ms, action -> rimandate += ms to action },
+        )
+        d.press()
+        assertTrue(d.ui.value.askOnline)
+        assertEquals(0, telefono.starts)
+        d.answerOnline(true)
+        assertEquals(1, consensi)
+        assertEquals(1, serie.starts)
+    }
+
+    @Test
+    fun ripiegoEConsensoVengonoComunicati() {
+        var ripieghi = 0
+        var consensi = 0
+        val d = Dictation(
+            onDevice = { telefono },
+            standard = { serie },
+            onFellBack = { ripieghi++ },
+            onOnlineAccepted = { consensi++ },
+            after = { ms, action -> rimandate += ms to action },
+        )
+        d.press()
+        telefono.emit(SpeechEvent.Error(13))
+        assertEquals(1, ripieghi)
+        assertEquals(0, consensi)
+        d.answerOnline(true)
+        assertEquals(1, consensi)
+        // Un rifiuto non è un consenso
+        val e = Dictation(onDevice = null, standard = { serie }, onOnlineAccepted = { consensi++ }, after = { _, _ -> })
+        e.press()
+        e.answerOnline(false)
+        assertEquals(1, consensi)
+    }
+
+    @Test
     fun chiudiDistruggeGliEngine() {
         val d = dettatura()
         d.press()
