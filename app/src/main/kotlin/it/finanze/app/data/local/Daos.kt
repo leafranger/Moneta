@@ -208,6 +208,15 @@ abstract class TransactionDao {
     )
     abstract fun observeVisible(limit: Int): Flow<List<TransactionEntity>>
 
+    /** Come [observeVisible], solo le transazioni che usano il conto come origine o destinazione, tutte: lo storico di una persona. */
+    @Query(
+        "SELECT * FROM transactions t WHERE (t.sourceAccountId = :accountId OR t.destinationAccountId = :accountId) " +
+            "AND (t.localChange IS NULL OR t.localChange != 'delete' " +
+            "OR EXISTS (SELECT 1 FROM outbox o WHERE o.entityId = t.localId AND o.status IN ('failed', 'conflict'))) " +
+            "ORDER BY t.time DESC",
+    )
+    abstract fun observeVisibleWithAccount(accountId: String): Flow<List<TransactionEntity>>
+
     @Query("SELECT * FROM transactions WHERE time BETWEEN :from AND :to ORDER BY time DESC")
     abstract fun observeBetween(from: Long, to: Long): Flow<List<TransactionEntity>>
 

@@ -90,7 +90,7 @@ fun DebtsTab(
 
 /** Colore del saldo mostrato: ti deve lime, gli devi arancio, in pari neutro. Sempre con le parole accanto. */
 @Composable
-private fun coloreSaldo(shown: Long): Color = when {
+internal fun balanceColor(shown: Long): Color = when {
     shown < 0 -> MaterialTheme.colorScheme.secondary
     shown > 0 -> MonetaColors.DebtText
     else -> MaterialTheme.colorScheme.onSurfaceVariant
@@ -113,7 +113,7 @@ private fun RigaPersona(riga: PersonRow, onClick: () -> Unit) {
         Spacer(Modifier.width(12.dp))
         Text(riga.name, style = MaterialTheme.typography.bodyLarge, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
         Column(horizontalAlignment = Alignment.End, modifier = Modifier.padding(start = 10.dp)) {
-            val colore = coloreSaldo(riga.shownCents)
+            val colore = balanceColor(riga.shownCents)
             Text(
                 formatCents(riga.shownCents, signed = true),
                 style = AmountStyle.copy(fontSize = MaterialTheme.typography.bodyLarge.fontSize),

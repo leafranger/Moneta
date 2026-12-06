@@ -193,6 +193,25 @@ internal data class Scelte(
     val fotoPercorsi: List<String> = emptyList(),
 )
 
+/**
+ * I conti dell'utente che ricevono movimenti: non nascosti, senza sotto-conti (i padri non ne ricevono), niente persone
+ * tranne quelle in [tenuti].
+ */
+internal fun userAccounts(conti: List<AccountEntity>, tenuti: Set<String> = emptySet()): List<AccountEntity> {
+    val padri = conti.map { it.parentId }.toSet()
+    return conti.filter { !it.hidden && it.id !in padri && (it.category != PERSON_ACCOUNT_CATEGORY || it.id in tenuti) }
+}
+
+/**
+ * Il conto predefinito fra [usable]: quello scelto nelle preferenze ([preferred]), altrimenti il più usato come origine
+ * in [recent] (gli ultimi 90 giorni); null se nessuno dei due c'è.
+ */
+internal fun defaultAccountId(preferred: String?, usable: Set<String>, recent: List<TransactionEntity>): String? =
+    preferred?.takeIf { it in usable } ?: recent
+        .filter { it.sourceAccountId in usable }
+        .groupingBy { it.sourceAccountId }.eachCount()
+        .maxByOrNull { it.value }?.key
+
 /** Dati letti una volta all'apertura (vedi [leggiDati]). [storico] sono gli ultimi 90 giorni, dal più recente. */
 internal class Dati(
     conti: List<AccountEntity>,
@@ -210,9 +229,7 @@ internal class Dati(
 ) {
     val vuoto = conti.isEmpty() || categorie.isEmpty()
 
-    // I conti padre (con sotto-conti) non ricevono transazioni; le persone si muovono solo dalla bozza fino alla 3b.2
-    private val padri = conti.map { it.parentId }.toSet()
-    val contiUsabili = conti.filter { !it.hidden && it.id !in padri && (it.category != PERSON_ACCOUNT_CATEGORY || it.id in tenuti) }.map { Option(it.id, it.name) }
+    val contiUsabili = userAccounts(conti, tenuti).map { Option(it.id, it.name) }
     private val nomeConto = contiUsabili.associate { it.id to it.name }
     private val valuta = conti.associate { it.id to it.currency }
     private val categoriaPerId = categorie.associateBy { it.id }
@@ -305,11 +322,7 @@ internal class Dati(
     fun luoghi(): List<PlaceChip> = idLuoghi.mapNotNull(::chipLuogo)
 
     /** Conto predefinito nelle preferenze, altrimenti il più usato negli ultimi 90 giorni. */
-    fun contoPredefinito(): String? =
-        predefinito?.takeIf { it in nomeConto } ?: storico
-            .filter { it.sourceAccountId in nomeConto }
-            .groupingBy { it.sourceAccountId }.eachCount()
-            .maxByOrNull { it.value }?.key
+    fun contoPredefinito(): String? = defaultAccountId(predefinito, nomeConto.keys, storico)
 
     /** Ultima categoria di uscita usata nel negozio [luogo]. */
     fun categoriaDelLuogo(luogo: String): String? = storico

@@ -183,6 +183,14 @@ class LocalWriter(
     }
 
     /**
+     * Cancella un'icona salvata con [stagePendingIcon] e poi non usata (il modulo chiuso senza salvare, un'altra immagine
+     * scelta al suo posto). Solo le icone in attesa: ogni altro percorso si ignora.
+     */
+    fun discardPendingIcon(path: String) {
+        if (path.startsWith(PENDING_ICON_PREFIX)) deletePhoto(path)
+    }
+
+    /**
      * Crea una persona sul telefono (spec 3b.2 §5.4): conto Credito `pending` con la sua riga `create_account`.
      * [initialShownCents] è il saldo iniziale come lo vede l'utente (negativo = ti deve): il conto parte con il segno
      * del server, cioè l'opposto (§3).

@@ -210,30 +210,40 @@ fun TransactionsScreen(
     }
 
     daEliminare?.let { d ->
-        val row = d.row
-        AlertDialog(
-            onDismissRequest = { daEliminare = null },
-            title = { Text("Eliminare «${row.title}»?") },
-            text = {
-                // Con esito sconosciuto la spesa potrebbe essere già sul server: non è persa
-                val forseSulServer = row.status == RowStatus.REVIEW || row.maybeOnServer
-                val coda = when {
-                    row.tx.remoteId != null -> " Verrà cancellata anche dal server."
-                    forseSulServer -> " Se è già sul server, tornerà con la prossima sincronizzazione."
-                    else -> ""
-                }
-                Text("${row.amountText} · ${d.whenText}.$coda")
+        DeleteDialog(
+            d,
+            onConfirm = {
+                vm.delete(d.row.tx.localId)
+                daEliminare = null
+                selectedId = null
             },
-            confirmButton = {
-                TextButton(onClick = {
-                    vm.delete(row.tx.localId)
-                    daEliminare = null
-                    selectedId = null
-                }) { Text("Elimina", color = TxKind.EXPENSE.colors().text) }
-            },
-            dismissButton = { TextButton(onClick = { daEliminare = null }) { Text("Annulla") } },
+            onDismiss = { daEliminare = null },
         )
     }
+}
+
+/** Conferma dell'eliminazione di [d], con quello che succede sul server. */
+@Composable
+internal fun DeleteDialog(d: TxDetail, onConfirm: () -> Unit, onDismiss: () -> Unit) {
+    val row = d.row
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Eliminare «${row.title}»?") },
+        text = {
+            // Con esito sconosciuto la spesa potrebbe essere già sul server: non è persa
+            val forseSulServer = row.status == RowStatus.REVIEW || row.maybeOnServer
+            val coda = when {
+                row.tx.remoteId != null -> " Verrà cancellata anche dal server."
+                forseSulServer -> " Se è già sul server, tornerà con la prossima sincronizzazione."
+                else -> ""
+            }
+            Text("${row.amountText} · ${d.whenText}.$coda")
+        },
+        confirmButton = {
+            TextButton(onClick = onConfirm) { Text("Elimina", color = TxKind.EXPENSE.colors().text) }
+        },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("Annulla") } },
+    )
 }
 
 /** Colore dell'importo: quello del tipo del movimento, il colore del testo se il tipo è sconosciuto. */
@@ -294,7 +304,7 @@ private fun TxRowItem(row: TxRow, onClick: () -> Unit) {
 
 /** "in coda", "errore", "da controllare" o "conflitto"; niente se la riga è a posto. */
 @Composable
-private fun StatusLabel(status: RowStatus) {
+internal fun StatusLabel(status: RowStatus) {
     val (testo, colore) = when (status) {
         RowStatus.OK -> return
         RowStatus.PENDING -> "in coda" to MonetaColors.Waiting
@@ -327,7 +337,7 @@ private fun InfoRow(icon: ImageVector, label: String, content: @Composable () ->
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
-private fun DetailSheet(
+internal fun DetailSheet(
     d: TxDetail,
     onDismiss: () -> Unit,
     onEdit: () -> Unit,
