@@ -80,7 +80,7 @@ fun mismatchText(cents: Long): String =
     if (cents > 0) "Mancano ${formatCents(cents)} al totale dello scontrino" else "Le righe superano il totale di ${formatCents(cents)}"
 
 /** Nome e saldo dell'etichetta del piano ("Nicola → Credito 5,00 €"), per colorarli a parte. */
-fun personParts(p: PersonBalance): Pair<String, String> = p.label().split(" → ", limit = 2).let { it[0] to it[1] }
+fun personParts(p: PersonBalance): Pair<String, String> = p.label().split(" · ", limit = 2).let { it[0] to it[1] }
 
 /** Giorno e ora della spesa: "oggi 9:38", "ieri 21:05", "1 dic 9:38". */
 fun whenText(timeMs: Long, nowMs: Long, zone: ZoneId): String {
@@ -292,13 +292,13 @@ private fun withUnknown(prefix: String, value: String?): AnnotatedString = build
     if (value != null) append(value) else withStyle(SpanStyle(color = MonetaColors.DebtText)) { append(UNKNOWN) }
 }
 
-/** "Nicola → Credito 5,00 €" con il credito in lime e il debito in arancio. */
+/** "Nicola · −5,00 € · ti deve 5,00 €" con il credito in lime e il debito in arancio. */
 @Composable
 private fun PersonRow(p: PersonBalance) {
     val (name, balance) = personParts(p)
     Row(Modifier.padding(top = 6.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
         Text(name, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
-        Text("→", fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        Text("·", fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
         Text(balance, fontSize = 13.sp, color = if (p.cents < 0) MonetaColors.DebtText else MaterialTheme.colorScheme.secondary)
     }
 }

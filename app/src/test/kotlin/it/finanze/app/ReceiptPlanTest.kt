@@ -58,7 +58,7 @@ class ReceiptPlanTest {
             listOf("Tu · Panino crudo, Acqua naturale · 5,50 €", "Nicola · Spritz · 5,00 €", "Luca · Caffè · 1,20 €"),
             plan.segments.map { it.label() },
         )
-        assertEquals("Nicola → Credito 5,00 €", plan.people[0].label())
+        assertEquals("Nicola · −5,00 € · ti deve 5,00 €", plan.people[0].label())
     }
 
     @Test
@@ -70,7 +70,7 @@ class ReceiptPlanTest {
         assertEquals(PersonOrAccount.Account("acc-nicola"), plan.txs[0].fromAccount)
         assertEquals(0L, plan.outOfPocketCents)
         assertEquals(listOf(PersonBalance("Nicola", -120)), plan.people)
-        assertEquals("Nicola → Debito 1,20 €", plan.people[0].label())
+        assertEquals("Nicola · +1,20 € · gli devi 1,20 €", plan.people[0].label())
     }
 
     @Test
