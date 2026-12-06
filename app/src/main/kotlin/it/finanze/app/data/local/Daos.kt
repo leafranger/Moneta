@@ -33,6 +33,9 @@ abstract class AccountDao {
     @Query("SELECT * FROM accounts ORDER BY category, displayOrder")
     abstract fun observeAll(): Flow<List<AccountEntity>>
 
+    @Query("SELECT * FROM accounts ORDER BY category, displayOrder")
+    abstract suspend fun all(): List<AccountEntity>
+
     @Query("SELECT * FROM accounts WHERE id = :id")
     abstract suspend fun byId(id: String): AccountEntity?
 
@@ -44,6 +47,10 @@ abstract class AccountDao {
 
     @Query("DELETE FROM accounts WHERE id = :id")
     abstract suspend fun delete(id: String)
+
+    /** Aggiunge [delta] centesimi al saldo salvato: l'effetto di un movimento appena confermato dal server. */
+    @Query("UPDATE accounts SET balanceCents = balanceCents + :delta WHERE id = :id")
+    abstract suspend fun addToBalance(id: String, delta: Long)
 }
 
 @Dao
@@ -219,6 +226,16 @@ abstract class TransactionDao {
     @Query("DELETE FROM transactions WHERE localId = :localId AND syncStatus = 'pending' AND remoteId IS NULL")
     abstract suspend fun deletePending(localId: String): Int
 
+    /**
+     * Le transazioni non ancora confermate dal server che contano nel saldo mostrato: in coda o in invio.
+     * Quelle ferme (errore, da controllare, conflitto) non contano finché non sono risolte.
+     */
+    @Query("SELECT * FROM transactions WHERE syncStatus IN ('pending', 'processing')")
+    abstract fun observeUnconfirmed(): Flow<List<TransactionEntity>>
+
+    @Query("SELECT * FROM transactions WHERE syncStatus IN ('pending', 'processing')")
+    abstract suspend fun unconfirmed(): List<TransactionEntity>
+
     @Query("SELECT * FROM transactions WHERE time >= :from ORDER BY time DESC")
     abstract suspend fun since(from: Long): List<TransactionEntity>
 
@@ -319,8 +336,9 @@ abstract class TransactionDao {
      * - nuove → inserite;
      * - `synced` → prendono il server (mantenendo localId, localUpdatedAt e groupId) se `baseHash` è nullo o diverso;
      *   con la stessa impronta si aggiornano solo `editable` e i dati delle foto;
-     * - con una modifica locale → lasciate stare se il server è quello di partenza (`baseHash`, o null: lo
-     *   controlla l'invio) o ha già la versione del telefono; altrimenti conflitto, anche con la coda `failed`;
+     * - con una modifica locale → restano quelle del telefono, con la copia del server (`serverSnapshot`) aggiornata,
+     *   se il server è quello di partenza (`baseHash`, o null: lo controlla l'invio) o ha già la versione del
+     *   telefono; altrimenti conflitto, anche con la coda `failed`;
      * - in conflitto → si aggiorna solo la copia del server;
      * - le altre (create in coda o ferme) → lasciate stare.
      *
@@ -352,7 +370,10 @@ abstract class TransactionDao {
                 existing.localChange != null -> {
                     val unchanged = existing.baseHash == null || serverHash == existing.baseHash
                     val arrived = serverHash == existing.contentHash()
-                    if (!unchanged && !arrived) markConflict(existing, item.toServerDto().toSnapshot())
+                    val snapshot = item.toServerDto().toSnapshot()
+                    // Altrimenti la copia del server segue il download, come il saldo dei conti: il saldo mostrato
+                    // non conta due volte una modifica già arrivata sul server (spec 3b.2 §6.1)
+                    if (!unchanged && !arrived) markConflict(existing, snapshot) else save(existing.copy(serverSnapshot = snapshot))
                 }
                 existing.syncStatus == SyncStatus.SYNCED -> when {
                     existing.baseHash != serverHash ->

@@ -11,6 +11,7 @@ import it.finanze.app.data.local.OutboxStatus
 import it.finanze.app.data.local.SyncStatus
 import it.finanze.app.data.local.TransactionEdit
 import it.finanze.app.data.local.TransactionEntity
+import it.finanze.app.data.local.serverVersion
 import it.finanze.app.data.remote.EzbRemoteSource
 import it.finanze.app.data.remote.RemoteSource
 import it.finanze.app.sync.PullSync
@@ -301,7 +302,8 @@ class PullSyncTest {
         val r = db.transactionDao().byLocalId(id)!!
         assertEquals(SyncStatus.PENDING, r.syncStatus)
         assertFalse(r.serverDeleted)
-        assertNull(r.serverSnapshot)
+        // La copia del server segue il download: serve al saldo mostrato
+        assertEquals("9", r.serverVersion()!!.id)
         assertEquals(OutboxStatus.PENDING, db.outboxDao().byEntity(id)!!.status)
     }
 

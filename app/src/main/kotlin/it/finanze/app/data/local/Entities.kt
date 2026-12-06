@@ -114,7 +114,10 @@ data class TransactionEntity(
     val editable: Boolean = true,
     /** Modifica del telefono non ancora confermata: uno di [LocalChange]; null se la riga è quella del server. */
     val localChange: String? = null,
-    /** JSON del TransactionDto visto dal server al momento del conflitto. */
+    /**
+     * JSON del TransactionDto visto dal server: con una modifica o eliminazione locale in coda è la versione che il
+     * saldo del server già conta (serve al saldo mostrato), in conflitto quella vista al momento del conflitto.
+     */
     val serverSnapshot: String? = null,
     /** Conflitto: il server ha cancellato la transazione. */
     val serverDeleted: Boolean = false,

@@ -24,6 +24,7 @@ import it.finanze.app.data.remote.toCreateDto
 import it.finanze.app.data.remote.toEntity
 import it.finanze.app.data.remote.toModifyDto
 import it.finanze.app.data.remote.toSnapshot
+import it.finanze.app.domain.pendingDeltas
 import it.finanze.ezb.EzbException
 import it.finanze.ezb.dto.AccountCreateDto
 import it.finanze.ezb.dto.AccountDto
@@ -547,6 +548,7 @@ class PushSync(
      * da sé le spese già partite o con esito sconosciuto invece di scaricarne una copia.
      */
     private suspend fun link(row: OutboxEntity, tx: TransactionEntity, dto: TransactionDto) = db.withTransaction {
+        settle(tx)
         db.transactionDao().deleteSyncedByRemoteIds(listOf(dto.id))
         db.transactionDao().save(tx.copy(remoteId = dto.id, syncStatus = SyncStatus.SYNCED, baseHash = dto.baseHash()))
         db.outboxDao().delete(row.id)
@@ -558,6 +560,7 @@ class PushSync(
      * e tag compresi), mentre la risposta di modify.json potrebbe non avere le foto.
      */
     private suspend fun confirmModify(row: OutboxEntity, tx: TransactionEntity) = db.withTransaction {
+        settle(tx)
         db.transactionDao().save(
             tx.copy(
                 syncStatus = SyncStatus.SYNCED, baseHash = tx.contentHash(), localChange = null,
@@ -569,8 +572,19 @@ class PushSync(
 
     /** La transazione non è più sul server: si toglie dal telefono con la sua riga di coda. */
     private suspend fun removeDeleted(row: OutboxEntity, tx: TransactionEntity) = db.withTransaction {
+        settle(tx)
         db.transactionDao().deleteByLocalId(tx.localId)
         db.outboxDao().delete(row.id)
+    }
+
+    /**
+     * Il server ha confermato [tx] (creazione, modifica o eliminazione): il suo effetto passa dal calcolo del saldo
+     * mostrato ([pendingDeltas]) al saldo salvato del conto, nella stessa transazione del database che toglie la riga
+     * dalla coda. Così il saldo mostrato non cambia e il pull successivo, che riscrive i saldi del server, non conta
+     * il movimento due volte (spec 3b.2 §6.1). Va chiamata con la riga com'era in coda, prima di cambiarla.
+     */
+    private suspend fun settle(tx: TransactionEntity) {
+        for ((accountId, delta) in pendingDeltas(listOf(tx))) db.accountDao().addToBalance(accountId, delta)
     }
 
     /**

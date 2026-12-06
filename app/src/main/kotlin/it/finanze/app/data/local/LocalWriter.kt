@@ -4,6 +4,8 @@ import it.finanze.ezb.dto.TxType
 import androidx.room.withTransaction
 import it.finanze.app.data.remote.applyServer
 import it.finanze.app.data.remote.baseHash
+import it.finanze.app.data.remote.toServerDto
+import it.finanze.app.data.remote.toSnapshot
 import it.finanze.app.domain.Places
 import it.finanze.app.domain.categoryTypeFor
 import it.finanze.app.draft.Draft
@@ -380,7 +382,9 @@ class LocalWriter(
                 if (out != null && failed) requeueFailed(db, row, out, now)
                 db.transactionDao().save(if (failed) updated.copy(syncStatus = SyncStatus.PENDING) else updated)
             } else {
-                db.transactionDao().save(updated.copy(localChange = LocalChange.MODIFY, syncStatus = SyncStatus.PENDING))
+                db.transactionDao().save(
+                    updated.copy(localChange = LocalChange.MODIFY, syncStatus = SyncStatus.PENDING, serverSnapshot = serverCopy(row)),
+                )
                 enqueueChange(db, localId, out, OutboxOp.MODIFY_TRANSACTION, now)
             }
             EditResult.OK
@@ -404,7 +408,10 @@ class LocalWriter(
             } else {
                 val now = clock()
                 db.transactionDao().save(
-                    row.copy(localChange = LocalChange.DELETE, syncStatus = SyncStatus.PENDING, localUpdatedAt = now),
+                    row.copy(
+                        localChange = LocalChange.DELETE, syncStatus = SyncStatus.PENDING, localUpdatedAt = now,
+                        serverSnapshot = serverCopy(row),
+                    ),
                 )
                 enqueueChange(db, localId, out, OutboxOp.DELETE_TRANSACTION, now)
             }
@@ -415,7 +422,8 @@ class LocalWriter(
     /**
      * "Annulla la modifica" / "Annulla l'eliminazione": toglie la riga di coda e la modifica locale.
      * La riga resta `synced` con `baseHash = null`: il download successivo la riporta alla versione
-     * del server. False se non c'è una modifica locale o se è in invio.
+     * del server. Fino ad allora la copia del server resta: una nuova modifica parte da lì.
+     * False se non c'è una modifica locale o se è in invio.
      */
     suspend fun revertChange(localId: String): Boolean {
         val db = db() ?: return false
@@ -428,7 +436,7 @@ class LocalWriter(
             db.transactionDao().save(
                 row.copy(
                     localChange = null, baseHash = null, syncStatus = SyncStatus.SYNCED,
-                    serverSnapshot = null, serverDeleted = false, localUpdatedAt = clock(),
+                    serverDeleted = false, localUpdatedAt = clock(),
                 ),
             )
             true
@@ -453,10 +461,10 @@ class LocalWriter(
                 server != null -> {
                     db.outboxDao().update(requeued(out, now).copy(ambiguousSince = null))
                     val dalServer = row.applyServer(server)
+                    // La copia del server resta: è la versione che il saldo del server conta
                     db.transactionDao().save(
                         row.copy(
-                            baseHash = server.baseHash(), syncStatus = SyncStatus.PENDING,
-                            serverSnapshot = null, localUpdatedAt = now,
+                            baseHash = server.baseHash(), syncStatus = SyncStatus.PENDING, localUpdatedAt = now,
                             pictures = dalServer.pictures, geoLatitude = dalServer.geoLatitude,
                             geoLongitude = dalServer.geoLongitude, editable = dalServer.editable,
                         ),
@@ -534,6 +542,13 @@ class LocalWriter(
             true
         }
     }
+
+    /**
+     * La versione del server da cui parte una modifica o un'eliminazione (per il saldo mostrato): quella già
+     * conservata o, se la riga non ha modifiche locali, la riga stessa.
+     */
+    private fun serverCopy(row: TransactionEntity): String? =
+        row.serverSnapshot ?: if (row.localChange == null && !row.serverDeleted) row.toServerDto().toSnapshot() else null
 
     /** Perché la transazione non si può toccare ora; null se si può. */
     private fun blocked(row: TransactionEntity, out: OutboxEntity?, forModify: Boolean): EditResult? = when {

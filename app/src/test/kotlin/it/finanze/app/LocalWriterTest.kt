@@ -23,6 +23,7 @@ import it.finanze.app.data.local.TagEntity
 import it.finanze.app.data.local.SyncStatus
 import it.finanze.app.data.local.TransactionEdit
 import it.finanze.app.data.local.TransactionEntity
+import it.finanze.app.data.local.serverVersion
 import it.finanze.app.data.remote.baseHash
 import it.finanze.app.data.remote.toSnapshot
 import it.finanze.ezb.dto.TransactionDto
@@ -465,7 +466,7 @@ class LocalWriterTest {
         db.transactionDao().insertLocal(
             TransactionEntity(
                 "S1", "77", type, "5", 1000, 60, "2", null, 100, null, false, "a", "x",
-                stato, "h", 0, pictures = "[{\"id\":\"p\"}]", geoLatitude = 45.0, geoLongitude = 9.0,
+                stato, "h", 0, pictures = "[{\"pictureId\":\"p\"}]", geoLatitude = 45.0, geoLongitude = 9.0,
                 editable = editable,
             ),
         )
@@ -489,7 +490,7 @@ class LocalWriterTest {
         assertEquals("pane", tx.comment)
         assertEquals(777L, tx.localUpdatedAt)
         // Foto, posizione, editable e impronta del server restano
-        assertEquals("[{\"id\":\"p\"}]", tx.pictures)
+        assertEquals("[{\"pictureId\":\"p\"}]", tx.pictures)
         assertEquals(45.0, tx.geoLatitude!!, 0.0)
         assertEquals(9.0, tx.geoLongitude!!, 0.0)
         assertTrue(tx.editable)
@@ -519,6 +520,18 @@ class LocalWriterTest {
         val tx = db.transactionDao().byLocalId("S1")!!
         assertEquals(LocalChange.DELETE, tx.localChange)
         assertEquals(SyncStatus.PENDING, tx.syncStatus)
+    }
+
+    @Test
+    fun modificaEdEliminazioneTengonoLaVersioneDelServer() = runBlocking {
+        sulServer()
+        writer.modify("S1", modifica)
+        writer.modify("S1", modifica.copy(sourceAmount = 950))
+        val dopoLeModifiche = db.transactionDao().byLocalId("S1")!!.serverVersion()!!
+        assertEquals(100L, dopoLeModifiche.sourceAmount)
+        assertEquals("2", dopoLeModifiche.sourceAccountId)
+        writer.delete("S1")
+        assertEquals(100L, db.transactionDao().byLocalId("S1")!!.serverVersion()!!.sourceAmount)
     }
 
     @Test
@@ -727,7 +740,8 @@ class LocalWriterTest {
         val tx = db.transactionDao().byLocalId("S1")!!
         assertEquals(deiServer.baseHash(), tx.baseHash)
         assertEquals(SyncStatus.PENDING, tx.syncStatus)
-        assertNull(tx.serverSnapshot)
+        // La versione del server resta: serve al saldo mostrato
+        assertEquals(2000L, tx.serverVersion()!!.sourceAmount)
         assertEquals(LocalChange.MODIFY, tx.localChange)
         assertEquals(900L, tx.sourceAmount)
         assertEquals(OutboxStatus.PENDING, riga("S1").status)

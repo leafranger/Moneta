@@ -4,6 +4,7 @@ import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import it.finanze.app.FakeServer.Behaviour
+import it.finanze.app.data.local.AccountEntity
 import it.finanze.app.data.local.FinanzeDatabase
 import it.finanze.app.data.local.EditResult
 import it.finanze.app.data.local.LOCAL_ACCOUNT_PREFIX
@@ -20,6 +21,7 @@ import it.finanze.app.data.local.OutboxStatus
 import it.finanze.app.data.local.SyncStatus
 import it.finanze.app.data.local.TransactionEdit
 import it.finanze.app.data.local.TransactionEntity
+import it.finanze.app.data.local.observeAccountsWithPending
 import it.finanze.app.data.remote.baseHash
 import it.finanze.app.data.remote.toCreateDto
 import it.finanze.app.data.remote.toEntity
@@ -27,6 +29,7 @@ import it.finanze.app.sync.PullSync
 import it.finanze.app.sync.PushSync
 import it.finanze.app.sync.SyncState
 import it.finanze.ezb.EzbException
+import it.finanze.ezb.dto.AccountDto
 import it.finanze.ezb.dto.GeoLocationDto
 import it.finanze.ezb.dto.PictureDto
 import it.finanze.ezb.dto.TagDto
@@ -1200,5 +1203,122 @@ class PushSyncTest {
         assertEquals(SyncStatus.FAILED, riga(id).syncStatus)
         // In errore torna in Movimenti, con Riprova e Annulla l'eliminazione
         assertTrue(db.transactionDao().observeVisible(10).first().any { it.localId == id })
+    }
+
+    // --- Saldi con i movimenti in coda (fase 3b.2) ---
+
+    private suspend fun conto(id: String, nome: String, saldo: Long) =
+        db.accountDao().insertLocal(AccountEntity(id, "0", nome, 1, "EUR", saldo, true, false, false, 0))
+
+    /** Saldo mostrato del conto [id]: quello del server più i movimenti in coda. */
+    private suspend fun mostrato(id: String) = observeAccountsWithPending(db).first().single { it.id == id }.balanceCents
+
+    /** Saldo salvato sul telefono, senza i movimenti in coda. */
+    private suspend fun salvato(id: String) = db.accountDao().byId(id)!!.balanceCents
+
+    @Test
+    fun confermaSpostaLEffettoNelSaldo() = runBlocking {
+        conto("2", "Cash", 10_000)
+        writer().save(spesa.copy(amountCents = 350))
+        assertEquals(9_650L, mostrato("2"))
+
+        assertEquals(SyncState.Done(now), sync().push())
+
+        // Senza pull: l'effetto è passato dal calcolo al saldo salvato, una volta sola
+        assertEquals(9_650L, mostrato("2"))
+        assertEquals(9_650L, salvato("2"))
+    }
+
+    @Test
+    fun modificaConfermataNonContaDueVolte() = runBlocking {
+        // Il saldo del server conta già la spesa da 12,50
+        conto("2", "Cash", 10_000)
+        val id = sincronizzata()
+        modifica(id, 900)
+        assertEquals(10_350L, mostrato("2"))
+
+        assertEquals(SyncState.Done(now), sync().push())
+
+        assertEquals(10_350L, mostrato("2"))
+        assertEquals(10_350L, salvato("2"))
+    }
+
+    @Test
+    fun eliminazioneConfermataNonContaDueVolte() = runBlocking {
+        conto("2", "Cash", 10_000)
+        val id = sincronizzata()
+        elimina(id)
+        assertEquals(11_250L, mostrato("2"))
+
+        assertEquals(SyncState.Done(now), sync().push())
+
+        assertEquals(11_250L, mostrato("2"))
+        assertEquals(11_250L, salvato("2"))
+    }
+
+    @Test
+    fun modificaCheCambiaContoSpostaIlSaldo() = runBlocking {
+        conto("2", "Cash", 10_000)
+        conto("3", "PostePay", 5_000)
+        val id = sincronizzata()
+        val r = riga(id)
+        val edit = TransactionEdit(
+            type = r.type, categoryId = r.categoryId, sourceAccountId = "3", destinationAccountId = null,
+            sourceAmount = 1200, destinationAmount = null, time = r.time, utcOffset = r.utcOffset,
+            tagIds = emptyList(), comment = r.comment, hideAmount = false,
+        )
+        assertEquals(EditResult.OK, writer().modify(id, edit))
+        // Il vecchio effetto torna su Cash, il nuovo va su PostePay
+        assertEquals(11_250L, mostrato("2"))
+        assertEquals(3_800L, mostrato("3"))
+
+        assertEquals(SyncState.Done(now), sync().push())
+
+        assertEquals("3", server.transactions.single().sourceAccountId)
+        assertEquals(11_250L, mostrato("2"))
+        assertEquals(3_800L, mostrato("3"))
+        assertEquals(11_250L, salvato("2"))
+        assertEquals(3_800L, salvato("3"))
+    }
+
+    @Test
+    fun modificaArrivataPrimaDelPullNonContaDueVolte() = runBlocking {
+        server.onModify = { if (server.modifyCalls == 1) Behaviour.SaveThenTimeout else Behaviour.Ok }
+        conto("2", "Cash", 10_000)
+        server.accounts += AccountDto(id = "2", name = "Cash", category = 1, type = 1, currency = "EUR", balance = "10000", isAsset = true)
+        val id = sincronizzata()
+        modifica(id, 900)
+        assertEquals(SyncState.Offline, sync().push())
+
+        // Il server ha già la modifica e il suo saldo la conta: il pull non deve farla contare due volte
+        server.accounts[0] = server.accounts[0].copy(balance = "10350")
+        now += 20
+        assertEquals(SyncState.Done(now), PullSync(db, server, clock = { now }).pull())
+        assertEquals(10_350L, mostrato("2"))
+
+        now += 30
+        assertEquals(SyncState.Done(now), sync().push())
+
+        assertEquals(SyncStatus.SYNCED, riga(id).syncStatus)
+        assertEquals(10_350L, mostrato("2"))
+        assertEquals(10_350L, salvato("2"))
+    }
+
+    @Test
+    fun personaCreataSulTelefonoTieneIlSaldoColNuovoId() = runBlocking {
+        scontrino(photo = null)
+        val locale = db.accountDao().observeAll().first().single { it.id.startsWith(LOCAL_ACCOUNT_PREFIX) }.id
+        // Lo spritz di Nicola pagato dall'utente: 5,00 dai Contanti alla persona
+        assertEquals(500L, mostrato(locale))
+        val contanti = mostrato("2")
+        assertEquals(3_950L, contanti)
+
+        assertEquals(SyncState.Done(now), sync().push())
+
+        val nicola = server.accounts.single().id
+        assertEquals(500L, mostrato(nicola))
+        assertEquals(500L, salvato(nicola))
+        assertEquals(contanti, mostrato("2"))
+        assertEquals(contanti, salvato("2"))
     }
 }

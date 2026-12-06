@@ -32,6 +32,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import it.finanze.app.data.local.FinanzeDatabase
+import it.finanze.app.data.local.observeAccountsWithPending
 import it.finanze.app.domain.AccountShare
 import it.finanze.app.domain.AccountsSummary
 import it.finanze.app.domain.PersonAccount
@@ -61,7 +62,7 @@ private fun seriesColor(index: Int): Color = MonetaColors.Series.getOrElse(index
 @Composable
 fun AccountsScreen(db: FinanzeDatabase, onOpenMenu: () -> Unit, modifier: Modifier = Modifier) {
     val riepilogo by remember(db) {
-        db.accountDao().observeAll().map { summarize(it) }.catch { emit(summarize(emptyList())) }
+        observeAccountsWithPending(db).map { summarize(it) }.catch { emit(summarize(emptyList())) }
     }.collectAsState(initial = summarize(emptyList()))
 
     Column(modifier.fillMaxSize()) {
