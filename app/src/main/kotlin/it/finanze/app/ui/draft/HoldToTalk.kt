@@ -46,6 +46,7 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.onClick
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
@@ -137,7 +138,20 @@ fun HoldToTalk(
                 modifier = Modifier
                     .size(56.dp)
                     .scale(grow)
-                    .semantics { contentDescription = if (ui.locked) "Stop" else "Tieni premuto per parlare" }
+                    .semantics {
+                        contentDescription = if (ui.locked) "Stop" else "Tieni premuto per parlare"
+                        // Con TalkBack non si tiene premuto: un tocco ascolta bloccato, il successivo ferma
+                        onClick(label = if (ui.locked) "Stop" else "Parla") {
+                            if (locked) {
+                                stop()
+                            } else {
+                                press()
+                                lock()
+                                release()
+                            }
+                            true
+                        }
+                    }
                     .pointerInput(Unit) {
                         val cancelPx = CANCEL_DISTANCE.toPx()
                         awaitEachGesture {

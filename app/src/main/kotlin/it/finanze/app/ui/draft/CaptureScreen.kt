@@ -21,7 +21,6 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
@@ -192,38 +191,38 @@ private fun Camera(onPhoto: (ByteArray) -> Unit, onGallery: () -> Unit, unreadab
                 style = MaterialTheme.typography.bodyMedium,
             )
             Box(Modifier.fillMaxWidth()) {
-            Button(
-                onClick = {
-                    capturing = true
-                    capture.takePicture(
-                        ContextCompat.getMainExecutor(context),
-                        object : ImageCapture.OnImageCapturedCallback() {
-                            override fun onCaptureSuccess(image: ImageProxy) {
-                                // Conversione, scala e JPEG fuori dal thread principale
-                                scope.launch {
-                                    val bytes = withContext(Dispatchers.Default) {
-                                        try {
-                                            compressForDraft(image.toBitmap(), image.imageInfo.rotationDegrees)
-                                        } finally {
-                                            image.close()
+                Button(
+                    onClick = {
+                        capturing = true
+                        capture.takePicture(
+                            ContextCompat.getMainExecutor(context),
+                            object : ImageCapture.OnImageCapturedCallback() {
+                                override fun onCaptureSuccess(image: ImageProxy) {
+                                    // Conversione, scala e JPEG fuori dal thread principale
+                                    scope.launch {
+                                        val bytes = withContext(Dispatchers.Default) {
+                                            try {
+                                                compressForDraft(image.toBitmap(), image.imageInfo.rotationDegrees)
+                                            } finally {
+                                                image.close()
+                                            }
                                         }
+                                        onPhoto(bytes)
                                     }
-                                    onPhoto(bytes)
                                 }
-                            }
 
-                            override fun onError(exception: ImageCaptureException) {
-                                failed = true
-                                capturing = false
-                            }
-                        },
-                    )
-                },
-                enabled = !failed && !capturing,
-                shape = CircleShape,
-                modifier = Modifier.size(72.dp).align(Alignment.Center),
-            ) {}
-            GalleryButton(onGallery, Modifier.align(Alignment.CenterStart).padding(start = 24.dp))
+                                override fun onError(exception: ImageCaptureException) {
+                                    failed = true
+                                    capturing = false
+                                }
+                            },
+                        )
+                    },
+                    enabled = !failed && !capturing,
+                    shape = CircleShape,
+                    modifier = Modifier.size(72.dp).align(Alignment.Center),
+                ) {}
+                GalleryButton(onGallery, Modifier.align(Alignment.CenterStart).padding(start = 24.dp))
             }
             if (unreadable) UnreadableNote()
         }
