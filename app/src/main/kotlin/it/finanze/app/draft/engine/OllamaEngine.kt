@@ -18,6 +18,8 @@ import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.put
 import kotlinx.serialization.json.putJsonArray
 import kotlinx.serialization.json.putJsonObject
+import it.finanze.ezb.EzbConfigs
+import it.finanze.ezb.LanDns
 import okhttp3.Call
 import okhttp3.Callback
 import okhttp3.HttpUrl
@@ -177,8 +179,12 @@ class OllamaEngine(
 
         private val JSON_TYPE = "application/json".toMediaType()
 
-        /** Al primo uso Ollama carica il modello in memoria: lettura e chiamata hanno tempi lunghi. */
+        /**
+         * Al primo uso Ollama carica il modello in memoria: lettura e chiamata hanno tempi lunghi. Il nome del server di
+         * casa si risolve all'indirizzo di casa, come per ezBookkeeping, così il PC si raggiunge anche dal Wi-Fi di casa.
+         */
         fun defaultClient(): OkHttpClient = OkHttpClient.Builder()
+            .dns(LanDns(EzbConfigs.LAN_HOST, EzbConfigs.LAN_ADDRESS))
             .connectTimeout(15, TimeUnit.SECONDS)
             .readTimeout(300, TimeUnit.SECONDS)
             .callTimeout(330, TimeUnit.SECONDS)

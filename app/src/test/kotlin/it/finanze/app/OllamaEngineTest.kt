@@ -20,6 +20,8 @@ import kotlinx.serialization.json.int
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
+import it.finanze.ezb.EzbConfigs
+import it.finanze.ezb.LanDns
 import okhttp3.OkHttpClient
 import okhttp3.mockwebserver.MockResponse
 import okhttp3.mockwebserver.MockWebServer
@@ -215,6 +217,16 @@ class OllamaEngineTest {
         assertEquals("Manca l'indirizzo", ollamaUrlProblem(" "))
         assertEquals("Indirizzo non valido", ollamaUrlProblem("dominio.it"))
         assertEquals("Serve un indirizzo https://", ollamaUrlProblem("http://192.168.1.20"))
+    }
+
+    @Test
+    fun serverDiCasaRisoltoAllIndirizzoDiCasa() {
+        val dns = OllamaEngine.defaultClient().dns
+        // Sul PC di sviluppo il DNS normale può già dare l'indirizzo di casa: si verifica anche che sia il resolver di casa
+        assertTrue(dns is LanDns)
+        assertEquals(listOf(EzbConfigs.LAN_ADDRESS), dns.lookup(EzbConfigs.LAN_HOST))
+        // Gli altri nomi restano al DNS normale
+        assertFalse(dns.lookup("localhost").contains(EzbConfigs.LAN_ADDRESS))
     }
 
     @Test
