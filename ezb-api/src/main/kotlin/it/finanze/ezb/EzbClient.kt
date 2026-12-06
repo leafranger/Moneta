@@ -2,6 +2,7 @@ package it.finanze.ezb
 
 import it.finanze.ezb.dto.AccountCreateDto
 import it.finanze.ezb.dto.AccountDto
+import it.finanze.ezb.dto.AccountModifyDto
 import it.finanze.ezb.dto.CategoryDto
 import it.finanze.ezb.dto.EzbJson
 import it.finanze.ezb.dto.PictureDto
@@ -109,6 +110,14 @@ class EzbClient(config: EzbConfig, logger: ((String) -> Unit)? = null) {
     /** Crea un conto, es. il conto credito/debito di una persona. */
     suspend fun addAccount(req: AccountCreateDto): AccountDto =
         http.postJson("accounts/add.json", encode(AccountCreateDto.serializer(), req), AccountDto.serializer())
+
+    /** Un conto (`accounts/get.json`), con l'icona e il colore del server. */
+    suspend fun account(id: String): AccountDto =
+        http.get("accounts/get.json", mapOf("id" to id), AccountDto.serializer())
+
+    /** Modifica nome, icona, colore, commento e visibilità di un conto; il saldo non si cambia da qui. */
+    suspend fun modifyAccount(req: AccountModifyDto): AccountDto =
+        http.postJson("accounts/modify.json", encode(AccountModifyDto.serializer(), req), AccountDto.serializer())
 
     /**
      * Carica la foto di uno scontrino con il token API (campo multipart `picture`). L'app carica con la sessione:

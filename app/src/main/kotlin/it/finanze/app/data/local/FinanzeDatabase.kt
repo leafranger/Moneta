@@ -15,7 +15,7 @@ import net.zetetic.database.sqlcipher.SupportOpenHelperFactory
         TemplateEntity::class, TransactionEntity::class, MetadataEntity::class, OutboxEntity::class,
         CachedImageEntity::class, DraftEntity::class, ReceiptLineEntity::class, PendingPictureEntity::class,
     ],
-    version = 6,
+    version = 7,
     exportSchema = true,
 )
 abstract class FinanzeDatabase : RoomDatabase() {
@@ -117,7 +117,18 @@ abstract class FinanzeDatabase : RoomDatabase() {
             }
         }
 
-        private val MIGRATIONS = arrayOf(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6)
+        /** Versione 7 (fase 3b.2): icona, tipo di icona e colore dei conti (vuoti finché il pull non li porta). */
+        val MIGRATION_6_7 = object : Migration(6, 7) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE accounts ADD COLUMN icon TEXT NOT NULL DEFAULT ''")
+                db.execSQL("ALTER TABLE accounts ADD COLUMN iconType INTEGER NOT NULL DEFAULT 0")
+                db.execSQL("ALTER TABLE accounts ADD COLUMN color TEXT NOT NULL DEFAULT ''")
+            }
+        }
+
+        private val MIGRATIONS = arrayOf(
+            MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6, MIGRATION_6_7,
+        )
 
         /**
          * Con [passphrase] apre il database cifrato con SQLCipher sul file [FILE_NAME].

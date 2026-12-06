@@ -203,6 +203,29 @@ class MigrationTest {
         db.close()
     }
 
+    @Test
+    fun da6a7AggiungeIconaEColoreDeiConti() {
+        helper.createDatabase(DB, 6).apply {
+            execSQL("INSERT INTO accounts VALUES ('2', '0', 'Contanti', 1, 'EUR', 5000, 1, 0, 0, 1, 0)")
+            close()
+        }
+
+        val db = helper.runMigrationsAndValidate(
+            DB, 7, true, FinanzeDatabase.MIGRATION_1_2, FinanzeDatabase.MIGRATION_2_3, FinanzeDatabase.MIGRATION_3_4,
+            FinanzeDatabase.MIGRATION_4_5, FinanzeDatabase.MIGRATION_5_6, FinanzeDatabase.MIGRATION_6_7,
+        )
+
+        db.query("SELECT name, balanceCents, icon, iconType, color FROM accounts WHERE id = '2'").use { c ->
+            assertTrue(c.moveToFirst())
+            assertEquals("Contanti", c.getString(0))
+            assertEquals(5000L, c.getLong(1))
+            assertEquals("", c.getString(2))
+            assertEquals(0, c.getInt(3))
+            assertEquals("", c.getString(4))
+        }
+        db.close()
+    }
+
     private companion object {
         const val DB = "migrazione-test.db"
     }

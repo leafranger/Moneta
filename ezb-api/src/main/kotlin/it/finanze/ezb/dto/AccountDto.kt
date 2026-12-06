@@ -28,7 +28,13 @@ data class AccountDto(
     val subAccounts: List<AccountDto> = emptyList(),
 )
 
-/** Richiesta di `accounts/add.json` (`AccountCreateRequest`, v2.2.0). Anche qui `clientSessionId` evita duplicati. */
+/**
+ * Richiesta di `accounts/add.json` (`AccountCreateRequest`, v2.2.0). Anche qui `clientSessionId` evita duplicati.
+ *
+ * Verificato sul sorgente v2.2.0 (`AccountCreateHandler`, `pkg/api/accounts.go`): con un conto singolo e `balance`
+ * diverso da 0, `balanceTime` deve essere > 0 (`ErrAccountBalanceTimeNotSet`); con `balance` 0 si può lasciare 0.
+ * `iconType` = 1 è accettato (`isAccountsIconTypeValid`) solo se l'icona personalizzata esiste ed è dell'utente.
+ */
 @Serializable
 data class AccountCreateDto(
     val name: String,
@@ -43,4 +49,23 @@ data class AccountCreateDto(
     val comment: String = "",
     val subAccounts: List<AccountCreateDto> = emptyList(),
     val clientSessionId: String,
+)
+
+/**
+ * Richiesta di `accounts/modify.json` (`AccountModifyRequest`, v2.2.0). Obbligatori `id`, `name` (max 64), `category`,
+ * `icon` (almeno 1), `iconType` (0-1), `color` (6 cifre esadecimali), `comment` (max 255) e `hidden` (non è un
+ * puntatore: va rimandato com'è). Il saldo non si modifica da qui (`ErrNotSupportedChangeBalance`) e la valuta si omette:
+ * per questo mancano `balance`, `balanceTime` e `currency`. `clientSessionId` non è letto da questo endpoint.
+ */
+@Serializable
+data class AccountModifyDto(
+    val id: String,
+    val name: String,
+    val category: Int,
+    val icon: String,
+    val iconType: Int = 0,
+    val color: String,
+    val comment: String = "",
+    val hidden: Boolean,
+    val clientSessionId: String = "",
 )

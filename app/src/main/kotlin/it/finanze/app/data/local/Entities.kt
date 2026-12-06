@@ -21,6 +21,12 @@ data class AccountEntity(
     val displayOrder: Int,
     /** true per le persone create sul telefono e non ancora sul server (id con prefisso [LOCAL_ACCOUNT_PREFIX]). */
     val pending: Boolean = false,
+    /** Id dell'icona di ezBookkeeping (o dell'immagine, se [iconType] = 1); vuoto se non noto. */
+    val icon: String = "",
+    /** 0 = icona di ezBookkeeping, 1 = icona personalizzata. */
+    val iconType: Int = 0,
+    /** Colore esadecimale senza #; vuoto se non noto (si mostra bianco). */
+    val color: String = "",
 )
 
 @Entity(tableName = "categories")
@@ -166,6 +172,8 @@ object OutboxOp {
     const val DELETE_TRANSACTION = "delete_transaction"
     const val CREATE_ACCOUNT = "create_account"
     const val UPLOAD_PICTURE = "upload_picture"
+    const val UPDATE_ACCOUNT = "update_account"
+    const val UPLOAD_ICON = "upload_icon"
 }
 
 object OutboxStatus {
