@@ -161,7 +161,10 @@ data class OutboxEntity(
     val ambiguousSince: Long? = null,
     /** Esiti sconosciuti consecutivi non dovuti alla rete. */
     val transientFailures: Int = 0,
-    /** Solo per create_transaction e create_account; null = si usa [entityId]. */
+    /**
+     * Solo per create_transaction e create_account; null = si usa [entityId]. Per upload_icon è il percorso
+     * dell'immagine in attesa nell'archivio (`icons/pending-<uuid>.png`).
+     */
     val clientSessionId: String? = null,
     val lastError: String? = null,
     val createdAt: Long,

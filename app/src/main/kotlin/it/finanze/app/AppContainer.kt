@@ -205,7 +205,12 @@ class AppContainer(private val context: Context, scope: CoroutineScope) {
         }
     }
 
-    val writer = LocalWriter(db = ::database, clock = { System.currentTimeMillis() / 1000 }, deletePhoto = { images.delete(it) })
+    val writer = LocalWriter(
+        db = ::database,
+        clock = { System.currentTimeMillis() / 1000 },
+        deletePhoto = { images.delete(it) },
+        saveImage = { path, bytes -> images.write(path, bytes) },
+    )
     private var token: String? = null
     private var runner: SyncRunner? = null
 
@@ -250,10 +255,14 @@ class AppContainer(private val context: Context, scope: CoroutineScope) {
         )
     }
 
-    /** Foto degli scontrini dall'archivio delle immagini, caricate con la sessione (spec 3b.1 §7.3). */
+    /**
+     * Foto degli scontrini (spec 3b.1 §7.3) e icone personalizzate delle persone (spec 3b.2 §5.4) dall'archivio delle
+     * immagini, caricate con la sessione.
+     */
     private val receiptPictures = object : PictureUploads {
         override fun read(path: String) = images.read(path)
         override fun delete(path: String) = images.delete(path)
+        override fun write(path: String, bytes: ByteArray) = images.write(path, bytes)
         override fun sessionToken() = sessions.token()
         override fun sessionRejected(token: String) {
             sessions.markExpired(token)

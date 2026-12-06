@@ -8,6 +8,7 @@ import it.finanze.ezb.dto.AccountCreateDto
 import it.finanze.ezb.dto.AccountDto
 import it.finanze.ezb.dto.AccountModifyDto
 import it.finanze.ezb.dto.CategoryDto
+import it.finanze.ezb.dto.CustomIconDto
 import it.finanze.ezb.dto.PictureDto
 import it.finanze.ezb.dto.TagDto
 import it.finanze.ezb.dto.TagGroupDto
@@ -42,6 +43,12 @@ interface RemoteSource {
      * [clientSessionId] evita una seconda copia se l'invio si ripete. Fatti sull'endpoint: [EzbSessionClient.uploadPicture].
      */
     suspend fun uploadPicture(bytes: ByteArray, name: String, mime: String, sessionToken: String, clientSessionId: String): PictureDto
+
+    /**
+     * Carica l'icona personalizzata [png] di una persona con la sessione della 3a ([sessionToken]). [clientSessionId]
+     * evita una seconda copia se l'invio si ripete. Fatti sull'endpoint: [EzbSessionClient.uploadCustomIcon].
+     */
+    suspend fun uploadCustomIcon(png: ByteArray, sessionToken: String, clientSessionId: String): CustomIconDto
 }
 
 /** Quello che l'invio scrive sul server. Nei test si sostituisce con un server finto. */
@@ -81,4 +88,6 @@ class EzbRemoteSource(private val client: EzbClient) : RemoteSource, RemoteWrite
     override suspend fun modifyAccount(req: AccountModifyDto) = client.modifyAccount(req)
     override suspend fun uploadPicture(bytes: ByteArray, name: String, mime: String, sessionToken: String, clientSessionId: String) =
         EzbSessionClient(EzbConfigs.lan(sessionToken)).uploadPicture(bytes, name, mime, clientSessionId)
+    override suspend fun uploadCustomIcon(png: ByteArray, sessionToken: String, clientSessionId: String) =
+        EzbSessionClient(EzbConfigs.lan(sessionToken)).uploadCustomIcon(png, clientSessionId)
 }

@@ -414,6 +414,13 @@ abstract class OutboxDao {
     @Query("SELECT * FROM outbox WHERE entityId = :entityId ORDER BY id LIMIT 1")
     abstract suspend fun byEntity(entityId: String): OutboxEntity?
 
+    @Query("SELECT * FROM outbox WHERE id = :id")
+    abstract suspend fun byId(id: Long): OutboxEntity?
+
+    /** La prima riga di [op] per [entityId]: una persona può avere insieme la sua creazione (o modifica) e la sua icona. */
+    @Query("SELECT * FROM outbox WHERE entityId = :entityId AND op = :op ORDER BY id LIMIT 1")
+    abstract suspend fun byEntityOp(entityId: String, op: String): OutboxEntity?
+
     /** Righe ancora da inviare o in invio, nell'ordine di inserimento. */
     @Query("SELECT * FROM outbox WHERE status IN ('pending', 'processing') ORDER BY id")
     abstract suspend fun active(): List<OutboxEntity>

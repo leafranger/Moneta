@@ -6,6 +6,9 @@ import androidx.test.ext.junit.runners.AndroidJUnit4
 import it.finanze.app.FakeServer.Behaviour
 import it.finanze.app.data.local.AccountEntity
 import it.finanze.app.data.local.FinanzeDatabase
+import it.finanze.app.data.local.ImageKind
+import it.finanze.app.domain.EzbIcons
+import it.finanze.app.images.pendingIcon
 import it.finanze.app.data.local.EditResult
 import it.finanze.app.data.local.LOCAL_ACCOUNT_PREFIX
 import it.finanze.app.data.local.PictureStatus
@@ -46,6 +49,7 @@ import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.json.Json
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
@@ -96,6 +100,9 @@ class PushSyncTest {
         override fun sessionToken() = token
         override fun sessionRejected(token: String) {
             rejected += token
+        }
+        override fun write(path: String, bytes: ByteArray) {
+            files[path] = bytes
         }
     }
 
@@ -1503,5 +1510,159 @@ class PushSyncTest {
         assertEquals(SyncState.Done(now), sync().push())
 
         assertEquals(listOf("persona", "modifica", "spesa"), ordine)
+    }
+
+    private val png = byteArrayOf(9, 8, 7)
+
+    /** Un writer che salva e cancella le immagini nell'archivio finto [foto]. */
+    private fun writer(foto: FakePictures) =
+        LocalWriter(db = { db }, clock = { now }, saveImage = { p, b -> foto.files[p] = b }, deletePhoto = { foto.files.remove(it) })
+
+    /** Ugo, nuovo, con un'icona personalizzata scelta senza rete; restituisce il suo id e il percorso dell'immagine. */
+    private suspend fun ugoConIcona(foto: FakePictures): Pair<String, String> {
+        val w = writer(foto)
+        val path = w.stagePendingIcon(png)
+        val id = (w.createPerson(PersonData("Ugo"), pendingIconPath = path) as PersonResult.Saved).id
+        return id to path
+    }
+
+    @Test
+    fun iconaPrimaDellaPersona() = runBlocking {
+        val foto = FakePictures(token = "sess")
+        val (_, path) = ugoConIcona(foto)
+        val ordine = mutableListOf<String>()
+        server.onUploadIcon = { ordine += "custom_icons/upload.json"; Behaviour.Ok }
+        server.onAddAccount = { ordine += "accounts/add.json"; Behaviour.Ok }
+
+        assertEquals(SyncState.Done(now), sync(foto).push())
+
+        assertEquals(listOf("custom_icons/upload.json", "accounts/add.json"), ordine)
+        val icona = server.iconUploads.single()
+        assertEquals("sess", icona.token)
+        assertTrue(icona.png.contentEquals(png))
+        val corpo = Json { encodeDefaults = true }.encodeToString(AccountCreateDto.serializer(), server.accountRequests.single())
+        assertTrue(corpo, corpo.contains("\"iconType\":1"))
+        assertTrue(corpo, corpo.contains("\"icon\":\"${icona.id}\""))
+        // Sul telefono la persona ha l'icona del server, l'immagine è al suo posto e quella in attesa non c'è più
+        val ugo = db.accountDao().byId(server.accounts.single().id)!!
+        assertEquals(icona.id, ugo.icon)
+        assertEquals(1, ugo.iconType)
+        val salvata = EzbIcons.customIconPath(icona.id)
+        assertTrue(foto.files[salvata]!!.contentEquals(png))
+        assertEquals(listOf(salvata), db.cachedImageDao().all(ImageKind.ICON).map { it.path })
+        assertFalse(foto.files.containsKey(path))
+        assertEquals(0, db.outboxDao().countActive())
+        assertNull(db.metadataDao().get(MetaKeys.LAST_PUSH_ERROR))
+    }
+
+    @Test
+    fun iconaSenzaSessioneAspetta() = runBlocking {
+        val foto = FakePictures(token = null)
+        val (ugo, path) = ugoConIcona(foto)
+
+        assertEquals(SyncState.Done(now), sync(foto).push())
+
+        // Nessun errore: la persona aspetta l'icona, l'icona aspetta la sessione
+        assertTrue(server.iconUploads.isEmpty())
+        assertTrue(server.accountRequests.isEmpty())
+        val righe = db.outboxDao().active()
+        assertEquals(setOf(OutboxOp.CREATE_ACCOUNT, OutboxOp.UPLOAD_ICON), righe.map { it.op }.toSet())
+        assertTrue(righe.all { it.status == OutboxStatus.PENDING && it.entityId == ugo })
+        assertEquals(pendingIcon(path), db.accountDao().byId(ugo)!!.icon)
+        assertTrue(foto.files.containsKey(path))
+        assertNull(db.metadataDao().get(MetaKeys.LAST_PUSH_ERROR))
+
+        // Con la sessione partono tutte e due, prima l'icona
+        foto.token = "sess"
+        assertEquals(SyncState.Done(now), sync(foto).push())
+        assertEquals(server.iconUploads.single().id, server.accountRequests.single().icon)
+        assertEquals(0, db.outboxDao().countActive())
+    }
+
+    @Test
+    fun iconaSenzaReteNonSiPerde() = runBlocking {
+        val foto = FakePictures(token = "sess")
+        val (_, path) = ugoConIcona(foto)
+        server.onUploadIcon = { Behaviour.Timeout }
+
+        repeat(PushSync.MAX_ICON_ATTEMPTS + 1) { assertEquals(SyncState.Done(now), sync(foto).push()) }
+
+        // La rete assente non conta come tentativo: l'immagine e la persona restano in coda
+        assertTrue(server.accountRequests.isEmpty())
+        assertEquals(OutboxStatus.PENDING, db.outboxDao().active().single { it.op == OutboxOp.UPLOAD_ICON }.status)
+        assertTrue(foto.files.containsKey(path))
+        server.onUploadIcon = { Behaviour.Ok }
+        assertEquals(SyncState.Done(now), sync(foto).push())
+        assertEquals(1, server.accountRequests.single().iconType)
+        assertEquals(0, db.outboxDao().countActive())
+    }
+
+    @Test
+    fun iconaRifiutataLaPersonaParteComunque() = runBlocking {
+        val foto = FakePictures(token = "sess")
+        val (_, path) = ugoConIcona(foto)
+        server.onUploadIcon = { Behaviour.Throw(EzbException.Api(200001, "immagine non valida", 400)) }
+
+        assertEquals(SyncState.Done(now), sync(foto).push())
+
+        // L'icona non arriverà: la persona parte con l'icona predefinita, e "pending:" non arriva mai al server
+        val richiesta = server.accountRequests.single()
+        assertEquals("900", richiesta.icon)
+        assertEquals(0, richiesta.iconType)
+        assertFalse(foto.files.containsKey(path))
+        assertEquals(0, db.outboxDao().countActive())
+        assertEquals(
+            "Persona «Ugo»: icona non caricata: immagine non valida (codice 200001)",
+            db.metadataDao().get(MetaKeys.LAST_PUSH_ERROR),
+        )
+    }
+
+    @Test
+    fun iconaNuovaDiUnaPersonaSulServer() = runBlocking {
+        val foto = FakePictures(token = null)
+        albertoSulServer()
+        val w = writer(foto)
+        val path = w.stagePendingIcon(png)
+        assertEquals(PersonResult.Saved("70"), w.updatePerson("70", PersonData("Alberto"), pendingIconPath = path))
+
+        // Senza sessione la modifica aspetta, e il download non toglie l'immagine in attesa
+        assertEquals(SyncState.Done(now), sync(foto).push())
+        assertEquals(SyncState.Done(now), PullSync(db, server, clock = { now }).pull())
+        assertTrue(server.accountModifyRequests.isEmpty())
+        assertEquals(pendingIcon(path), db.accountDao().byId("70")!!.icon)
+        assertEquals(1, db.accountDao().byId("70")!!.iconType)
+
+        foto.token = "sess"
+        assertEquals(SyncState.Done(now), sync(foto).push())
+        val richiesta = server.accountModifyRequests.single()
+        assertEquals(server.iconUploads.single().id, richiesta.icon)
+        assertEquals(1, richiesta.iconType)
+        assertEquals(0, db.outboxDao().countActive())
+    }
+
+    @Test
+    fun iconaSceltaDuranteLaCreazioneSegueLaPersona() = runBlocking {
+        val foto = FakePictures(token = "sess")
+        val w = writer(foto)
+        val locale = (w.createPerson(PersonData("Ugo")) as PersonResult.Saved).id
+        var path = ""
+        // Mentre la creazione viaggia, l'utente sceglie un'icona personalizzata
+        server.onAddAccount = {
+            path = w.stagePendingIcon(png)
+            w.updatePerson(locale, PersonData("Ugo"), pendingIconPath = path)
+            Behaviour.Ok
+        }
+
+        assertEquals(SyncState.Done(now), sync(foto).push())
+        assertEquals(SyncState.Done(now), sync(foto).push())
+
+        // L'icona segue la persona sul suo nuovo id e arriva come modifica
+        val ugo = server.accounts.single()
+        val icona = server.iconUploads.single()
+        assertEquals(icona.id, ugo.icon)
+        assertEquals(1, ugo.iconType)
+        assertEquals(icona.id, db.accountDao().byId(ugo.id)!!.icon)
+        assertFalse(foto.files.containsKey(path))
+        assertEquals(0, db.outboxDao().countActive())
     }
 }

@@ -114,7 +114,7 @@ class PullSync(
      * modifica non arriva: altrimenti l'invio successivo rimanderebbe al server i suoi valori vecchi.
      */
     private suspend fun keepLocalEdits(accounts: List<AccountEntity>): List<AccountEntity> = accounts.map { a ->
-        if (db.outboxDao().byEntity(a.id)?.op != OutboxOp.UPDATE_ACCOUNT) return@map a
+        if (db.outboxDao().byEntityOp(a.id, OutboxOp.UPDATE_ACCOUNT) == null) return@map a
         val local = db.accountDao().byId(a.id) ?: return@map a
         a.copy(name = local.name, icon = local.icon, iconType = local.iconType, color = local.color)
     }

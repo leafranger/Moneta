@@ -13,8 +13,13 @@ import it.finanze.app.draft.Kind
 import it.finanze.app.draft.PersonOrAccount
 import it.finanze.app.draft.ReceiptPlan
 import it.finanze.app.draft.engine.foldText
+import it.finanze.app.images.PENDING_ICON_PREFIX
+import it.finanze.app.images.pendingIcon
+import it.finanze.app.images.pendingIconPathOf
 import it.finanze.app.sync.sameTagName
 import it.finanze.ezb.dto.TransactionDto
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import kotlinx.serialization.builtins.ListSerializer
 import kotlinx.serialization.builtins.serializer
 import kotlinx.serialization.json.Json
@@ -110,8 +115,10 @@ class LocalWriter(
     private val db: () -> FinanzeDatabase?,
     private val newId: () -> String = { UUID.randomUUID().toString() },
     private val clock: () -> Long,
-    /** Cancella un file dall'archivio delle immagini (la foto di uno scontrino annullato). */
+    /** Cancella un file dall'archivio delle immagini (la foto di uno scontrino annullato, un'icona in attesa scartata). */
     private val deletePhoto: (String) -> Unit = {},
+    /** Scrive un file nell'archivio delle immagini, cifrato (l'icona personalizzata di una persona). */
+    private val saveImage: (String, ByteArray) -> Unit = { _, _ -> error("Archivio delle immagini non disponibile") },
 ) {
 
     /**
@@ -165,19 +172,50 @@ class LocalWriter(
     }
 
     /**
+     * Salva nell'archivio delle immagini, cifrata come le foto, l'icona personalizzata [png] scelta per una persona
+     * (già pronta con `iconPng`) e restituisce il suo percorso (`icons/pending-<uuid>.png`), da passare come
+     * `pendingIconPath` a [createPerson] o [updatePerson]. Lancia IllegalStateException se l'archivio è chiuso.
+     */
+    suspend fun stagePendingIcon(png: ByteArray): String {
+        val path = PENDING_ICON_PREFIX + newId() + ".png"
+        withContext(Dispatchers.IO) { saveImage(path, png) }
+        return path
+    }
+
+    /**
      * Crea una persona sul telefono (spec 3b.2 §5.4): conto Credito `pending` con la sua riga `create_account`.
      * [initialShownCents] è il saldo iniziale come lo vede l'utente (negativo = ti deve): il conto parte con il segno
      * del server, cioè l'opposto (§3).
-     * [pendingIconPath]: l'immagine di un'icona personalizzata da caricare; non ancora usata (arriva con il caricamento
-     * delle icone).
+     * [pendingIconPath]: l'icona personalizzata salvata con [stagePendingIcon]. Entra in coda (`upload_icon`, con il
+     * percorso nel `clientSessionId`) e la persona la indica con [pendingIcon] finché non è caricata; la creazione
+     * aspetta l'icona.
      */
     suspend fun createPerson(data: PersonData, initialShownCents: Long = 0, pendingIconPath: String? = null): PersonResult {
         val db = db() ?: return PersonResult.Failed
         if (cleanName(data.name).isEmpty()) return PersonResult.Failed
+        val look = when {
+            pendingIconPath != null -> data.copy(icon = pendingIcon(pendingIconPath), iconType = 1)
+            // Un'icona in attesa senza immagine da caricare: quella predefinita
+            pendingIconPathOf(data.icon) != null -> PersonData(data.name, color = data.color)
+            else -> data
+        }
         return db.withTransaction {
             if (nameTaken(db, data.name, exceptId = null)) return@withTransaction PersonResult.NameTaken
-            PersonResult.Saved(insertPerson(db, data, DEFAULT_CURRENCY, -initialShownCents, clock()))
+            val now = clock()
+            val id = insertPerson(db, look, DEFAULT_CURRENCY, -initialShownCents, now)
+            if (pendingIconPath != null) enqueueIcon(db, id, pendingIconPath, now)
+            PersonResult.Saved(id)
         }
+    }
+
+    /** La riga `upload_icon` dell'immagine [path] per la persona [accountId]: il percorso va nel `clientSessionId`. */
+    private suspend fun enqueueIcon(db: FinanzeDatabase, accountId: String, path: String, now: Long) {
+        db.outboxDao().insert(
+            OutboxEntity(
+                op = OutboxOp.UPLOAD_ICON, entityId = accountId, status = OutboxStatus.PENDING, clientSessionId = path,
+                createdAt = now, updatedAt = now,
+            ),
+        )
     }
 
     /**
@@ -185,20 +223,31 @@ class LocalWriter(
      * righe nuove: la sua creazione partirà con i valori nuovi (e, se era in errore, riparte). Una persona già sul
      * server ha una sola riga `update_account` attiva, creata o riusata; se è in invio resta com'è e l'invio, alla
      * fine, vede i valori cambiati e la rimette in coda.
-     * [pendingIconPath]: come in [createPerson], non ancora usata.
+     * [pendingIconPath]: come in [createPerson]; la creazione o la modifica in coda aspetta l'icona. Un'icona in
+     * attesa non più scelta (un'altra immagine o un'icona normale) esce dalla coda e la sua immagine si cancella, se
+     * non è già in invio. [data] con un'icona in attesa che non è più quella della persona (modulo aperto prima del
+     * caricamento) lascia l'icona che c'è.
      */
     suspend fun updatePerson(id: String, data: PersonData, pendingIconPath: String? = null): PersonResult {
         val db = db() ?: return PersonResult.Failed
         val name = cleanName(data.name)
         if (name.isEmpty()) return PersonResult.Failed
-        return db.withTransaction {
+        val discarded = mutableListOf<String>()
+        val result = db.withTransaction {
             val account = db.accountDao().byId(id)?.takeIf { it.category == PERSON_CATEGORY }
                 ?: return@withTransaction PersonResult.Failed
             if (nameTaken(db, name, exceptId = id)) return@withTransaction PersonResult.NameTaken
             val now = clock()
-            db.accountDao().update(account.copy(name = name, icon = data.icon, iconType = data.iconType, color = data.color))
+            val look = when {
+                pendingIconPath != null -> data.copy(icon = pendingIcon(pendingIconPath), iconType = 1)
+                pendingIconPathOf(data.icon) != null && data.icon != account.icon ->
+                    data.copy(icon = account.icon, iconType = account.iconType)
+                else -> data
+            }
+            db.accountDao().update(account.copy(name = name, icon = look.icon, iconType = look.iconType, color = look.color))
+            replaceIcon(db, id, pendingIconPathOf(look.icon).takeIf { look.iconType == 1 }, now, discarded)
             val op = if (account.pending) OutboxOp.CREATE_ACCOUNT else OutboxOp.UPDATE_ACCOUNT
-            val out = db.outboxDao().byEntity(id)?.takeIf { it.op == op }
+            val out = db.outboxDao().byEntityOp(id, op)
             when {
                 out == null && !account.pending -> enqueue(db, OutboxOp.UPDATE_ACCOUNT, id, now)
                 out?.status == OutboxStatus.FAILED -> db.outboxDao().update(requeued(out, now))
@@ -206,6 +255,31 @@ class LocalWriter(
             }
             PersonResult.Saved(id)
         }
+        // Le immagini in attesa non più scelte non servono a nessuno
+        discarded.forEach(deletePhoto)
+        return result
+    }
+
+    /**
+     * Allinea le righe `upload_icon` della persona [accountId] all'immagine in attesa [wanted] (null = nessuna). Una
+     * riga `pending` di un'altra immagine si toglie e la sua immagine va in [discarded]; una già in invio finisce da
+     * sola, e l'invio non la mette sulla persona perché la persona indica un'altra icona. Se [wanted] non è in coda,
+     * entra.
+     */
+    private suspend fun replaceIcon(
+        db: FinanzeDatabase,
+        accountId: String,
+        wanted: String?,
+        now: Long,
+        discarded: MutableList<String>,
+    ) {
+        val rows = db.outboxDao().active().filter { it.op == OutboxOp.UPLOAD_ICON && it.entityId == accountId }
+        for (row in rows) {
+            if (row.clientSessionId == wanted || row.status != OutboxStatus.PENDING) continue
+            db.outboxDao().delete(row.id)
+            row.clientSessionId?.let(discarded::add)
+        }
+        if (wanted != null && rows.none { it.clientSessionId == wanted }) enqueueIcon(db, accountId, wanted, now)
     }
 
     /**

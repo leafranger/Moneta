@@ -289,6 +289,17 @@ class ImageSyncTest {
     }
 
     @Test
+    fun iconeInAttesaNonSiCancellano() = runBlocking {
+        remote.icons = listOf(icona("1"))
+        // Icona scelta per una persona e non ancora caricata: non ha riga nell'indice
+        store.write("icons/pending-a.png", byteArrayOf(1, 2, 3))
+
+        sync().run()
+
+        assertTrue("icons/pending-a.png" in file())
+    }
+
+    @Test
     fun interruzione() = runBlocking {
         conFoto("10", 5, "a", "b")
         conFoto("11", 6, "c")

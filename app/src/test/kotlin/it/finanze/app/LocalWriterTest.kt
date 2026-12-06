@@ -1024,4 +1024,51 @@ class LocalWriterTest {
         assertEquals(OutboxStatus.PENDING, dopo.status)
         assertEquals(0, dopo.transientFailures)
     }
+
+    @Test
+    fun iconaPersonalizzataInCoda() = runBlocking {
+        val salvate = mutableMapOf<String, ByteArray>()
+        val cancellate = mutableListOf<String>()
+        var seq = 0
+        val w = LocalWriter(
+            db = { db }, newId = { "id${++seq}" }, clock = { 777 },
+            saveImage = { p, b -> salvate[p] = b }, deletePhoto = { cancellate += it },
+        )
+        val prima = w.stagePendingIcon(byteArrayOf(1))
+        assertEquals("icons/pending-id1.png", prima)
+        assertTrue(salvate.getValue(prima).contentEquals(byteArrayOf(1)))
+
+        val ugo = (w.createPerson(PersonData("Ugo"), pendingIconPath = prima) as PersonResult.Saved).id
+
+        // La riga del conto indica l'immagine in attesa; la coda ha il percorso nel clientSessionId
+        val conto = db.accountDao().byId(ugo)!!
+        assertEquals("pending:$prima", conto.icon)
+        assertEquals(1, conto.iconType)
+        val icona = db.outboxDao().active().single { it.op == OutboxOp.UPLOAD_ICON }
+        assertEquals(ugo, icona.entityId)
+        assertEquals(prima, icona.clientSessionId)
+
+        // Cambia solo il nome: l'icona in attesa resta
+        w.updatePerson(ugo, PersonData("Ugo B.", icon = conto.icon, iconType = 1))
+        assertEquals(prima, db.outboxDao().active().single { it.op == OutboxOp.UPLOAD_ICON }.clientSessionId)
+        assertTrue(cancellate.isEmpty())
+
+        // Un'altra immagine prende il posto della prima
+        val seconda = w.stagePendingIcon(byteArrayOf(2))
+        w.updatePerson(ugo, PersonData("Ugo B."), pendingIconPath = seconda)
+        assertEquals(seconda, db.outboxDao().active().single { it.op == OutboxOp.UPLOAD_ICON }.clientSessionId)
+        assertEquals("pending:$seconda", db.accountDao().byId(ugo)!!.icon)
+        assertEquals(listOf(prima), cancellate)
+
+        // Un'icona di ezBookkeeping la toglie dalla coda
+        w.updatePerson(ugo, PersonData("Ugo B.", icon = "901"))
+        assertEquals(listOf(OutboxOp.CREATE_ACCOUNT), db.outboxDao().active().map { it.op })
+        assertEquals(listOf(prima, seconda), cancellate)
+        assertEquals("901", db.accountDao().byId(ugo)!!.icon)
+
+        // Un'icona in attesa ormai sparita (modulo aperto da prima) non si salva: resta quella che c'è
+        w.updatePerson(ugo, PersonData("Ugo B.", icon = "pending:$seconda", iconType = 1))
+        assertEquals("901", db.accountDao().byId(ugo)!!.icon)
+        assertEquals(0, db.accountDao().byId(ugo)!!.iconType)
+    }
 }

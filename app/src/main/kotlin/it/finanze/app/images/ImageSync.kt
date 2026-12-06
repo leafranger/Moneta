@@ -192,7 +192,8 @@ class ImageSync(
                 dao.delete(path)
             }
             val kept = rows.map { it.path }.toSet() - gone.toSet()
-            val files = store.paths(kind)
+            // Le icone in attesa di caricamento (PushSync) non hanno riga e restano
+            val files = store.paths(kind).filterNot { it.startsWith(PENDING_ICON_PREFIX) && it.endsWith(".png") }.toSet()
             (files - kept).forEach(store::delete)
             (kept - files).forEach { dao.delete(it) }
             return gone.size
