@@ -7,6 +7,8 @@ Le note di ogni versione diventano il testo della release su GitHub e compaiono 
 
 ## [Non rilasciato]
 
+## [0.3.5] - 2026-12-06
+
 ### Novità
 - **Foto dalla galleria**: in Foto, "Galleria" ti fa scegliere uno scontrino già fotografato.
 - **Dettatura come nei messaggi**: tieni premuto il microfono per parlare e lascia per fermare; scorri in su per bloccarlo e tocca Stop quando hai finito, scorri a sinistra per annullare.
