@@ -4,6 +4,8 @@ import android.content.Context
 import android.content.Intent
 import android.os.Build
 import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
 import android.speech.RecognitionListener
 import android.speech.RecognizerIntent
 import android.speech.SpeechRecognizer
@@ -49,12 +51,14 @@ data class DictationUi(
  * La dettatura tieni-premuto: finché il dito è giù (o l'ascolto è bloccato) il testo detto si accoda e,
  * se Android chiude l'ascolto a metà frase, l'ascolto riparte. Usa [onDevice] se c'è; se manca o non sa
  * l'italiano passa a [standard], che chiede il consenso perché la voce esce dal telefono.
- * I comandi vanno chiamati dal thread principale, come arrivano gli eventi degli engine.
+ * I comandi vanno chiamati dal thread principale, come arrivano gli eventi degli engine. [after] esegue un'azione dopo
+ * i millisecondi dati, sullo stesso thread.
  */
 class Dictation(
     private val onDevice: (() -> SpeechEngine)?,
     private val standard: (() -> SpeechEngine)?,
     private var onlineAccepted: Boolean = false,
+    private val after: (Long, () -> Unit) -> Unit = { ms, action -> Handler(Looper.getMainLooper()).postDelayed(action, ms) },
 ) {
     private val state = MutableStateFlow(DictationUi())
     val ui: StateFlow<DictationUi> = state.asStateFlow()
@@ -70,6 +74,11 @@ class Dictation(
     private var ready = false
     /** Fermato da noi al rilascio: l'errore che segue chiude e basta. */
     private var stopping = false
+    /** Ascolti aperti in questa pressione: il ripiego per un errore del client vale solo al primo. */
+    private var startsThisPress = 0
+    private var firstOfPress = false
+    /** Riavvii di fila per un errore del client senza che il microfono si apra. */
+    private var clientRetries = 0
 
     private var pressed = false
     private var textAtPress = ""
@@ -88,6 +97,8 @@ class Dictation(
         pressed = true
         pendingMessage = null
         resumeAfterConsent = false
+        startsThisPress = 0
+        clientRetries = 0
         state.update { it.copy(message = null, locked = false) }
         if (active && stopping) {
             // L'ascolto di prima si sta chiudendo: il suo Final/Error riapre l'ascolto, visto che il dito è giù
@@ -184,7 +195,18 @@ class Dictation(
             stopping = true
             engine?.stop()
             state.update { it.copy(listening = false) }
+            // Se il risultato non arriva, il campo non resta bloccato
+            val mine = session
+            after(STOP_TIMEOUT_MS) { if (mine == session && stopping) giveUpAfterStop() }
         }
+    }
+
+    private fun giveUpAfterStop() {
+        engine?.cancel()
+        endSession()
+        takePendingTextAtPress()
+        state.update { it.copy(partial = "") }
+        if (holding) listen() else state.update { it.copy(listening = false) }
     }
 
     private fun currentEngine(): SpeechEngine? {
@@ -199,6 +221,7 @@ class Dictation(
     private fun listen() {
         val e = currentEngine() ?: return
         val mine = ++session
+        firstOfPress = startsThisPress++ == 0
         active = true
         ready = false
         stopping = false
@@ -221,9 +244,13 @@ class Dictation(
 
     private fun onEvent(event: SpeechEvent) {
         when (event) {
-            SpeechEvent.Ready -> ready = true
+            SpeechEvent.Ready -> {
+                ready = true
+                clientRetries = 0
+            }
             is SpeechEvent.Partial -> {
                 ready = true
+                clientRetries = 0
                 state.update { it.copy(partial = event.text) }
             }
             is SpeechEvent.Final -> {
@@ -242,6 +269,7 @@ class Dictation(
 
     private fun onError(code: Int) {
         val afterStop = stopping
+        val first = firstOfPress
         endSession()
         takePendingTextAtPress()
         state.update { it.copy(partial = "") }
@@ -249,7 +277,7 @@ class Dictation(
             code in NOTHING_HEARD && holding -> listen()
             // Chiuso dal nostro stop mentre il dito è tornato giù: si riapre, non è un guasto
             code == SpeechRecognizer.ERROR_CLIENT && afterStop && holding -> listen()
-            code in LANGUAGE_MISSING && !useStandard && standard != null && !afterStop -> {
+            canFallBack(code, afterStop, first) -> {
                 useStandard = true
                 if (!onlineAccepted) {
                     state.update { it.copy(listening = false, askOnline = holding) }
@@ -258,6 +286,11 @@ class Dictation(
                 } else {
                     state.update { it.copy(listening = false) }
                 }
+            }
+            // Il client si è chiuso a metà dettatura (non al primo avvio): si riapre, senza cambiare riconoscimento
+            code == SpeechRecognizer.ERROR_CLIENT && !afterStop && holding && clientRetries < MAX_CLIENT_RETRIES -> {
+                clientRetries++
+                listen()
             }
             else -> {
                 val msg = errorMessage(code, afterStop)
@@ -271,6 +304,17 @@ class Dictation(
         }
     }
 
+    /**
+     * Sul riconoscimento del telefono, con quello di serie disponibile, ogni guasto porta al ripiego: tranne nessuna
+     * parola, rete e permesso del microfono. L'errore del client solo al primo avvio della pressione e non dopo il nostro stop.
+     */
+    private fun canFallBack(code: Int, afterStop: Boolean, first: Boolean): Boolean = when {
+        useStandard || standard == null -> false
+        code in NO_FALLBACK -> false
+        code == SpeechRecognizer.ERROR_CLIENT -> first && !afterStop
+        else -> true
+    }
+
     private fun errorMessage(code: Int, afterStop: Boolean): String? = when (code) {
         in NOTHING_HEARD -> if (state.value.text == textAtPress) "Non ho sentito nulla. Riprova." else null
         SpeechRecognizer.ERROR_NETWORK, SpeechRecognizer.ERROR_NETWORK_TIMEOUT -> "Senza rete la dettatura non funziona."
@@ -282,12 +326,15 @@ class Dictation(
 
     private companion object {
         val NOTHING_HEARD = setOf(SpeechRecognizer.ERROR_NO_MATCH, SpeechRecognizer.ERROR_SPEECH_TIMEOUT)
-        /** Il riconoscimento sul telefono non ha l'italiano (o non parte): si ripiega su quello di serie. */
-        val LANGUAGE_MISSING = setOf(
-            SpeechRecognizer.ERROR_LANGUAGE_NOT_SUPPORTED,
-            SpeechRecognizer.ERROR_LANGUAGE_UNAVAILABLE,
-            SpeechRecognizer.ERROR_CLIENT,
+        /** Errori che il servizio di serie non risolverebbe: niente ripiego. */
+        val NO_FALLBACK = NOTHING_HEARD + setOf(
+            SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS,
+            SpeechRecognizer.ERROR_NETWORK,
+            SpeechRecognizer.ERROR_NETWORK_TIMEOUT,
         )
+        /** Dopo lo stop, quanto si aspetta il risultato prima di lasciar perdere. */
+        const val STOP_TIMEOUT_MS = 4_000L
+        const val MAX_CLIENT_RETRIES = 2
     }
 }
 

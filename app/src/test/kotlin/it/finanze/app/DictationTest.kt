@@ -31,9 +31,125 @@ private class FakeSpeechEngine : SpeechEngine {
 class DictationTest {
     private val telefono = FakeSpeechEngine()
     private val serie = FakeSpeechEngine()
+    /** Azioni rimandate: il test le esegue quando vuole, come se il tempo fosse passato. */
+    private val rimandate = mutableListOf<Pair<Long, () -> Unit>>()
 
     private fun dettatura(conTelefono: Boolean = true) =
-        Dictation(onDevice = if (conTelefono) ({ telefono }) else null, standard = { serie })
+        Dictation(
+            onDevice = if (conTelefono) ({ telefono }) else null,
+            standard = { serie },
+            after = { ms, action -> rimandate += ms to action },
+        )
+
+    private fun passaIlTempo() {
+        val ora = rimandate.toList()
+        rimandate.clear()
+        ora.forEach { it.second() }
+    }
+
+    @Test
+    fun altroErroreSulTelefonoPassaAlServizioDiSerie() {
+        val d = dettatura()
+        d.press()
+        telefono.emit(SpeechEvent.Ready)
+        telefono.emit(SpeechEvent.Error(11))
+        assertTrue(d.ui.value.askOnline)
+        assertNull(d.ui.value.message)
+        d.answerOnline(true)
+        assertEquals(1, serie.starts)
+        // Dopo il ripiego un guasto è un guasto
+        serie.emit(SpeechEvent.Ready)
+        serie.emit(SpeechEvent.Error(11))
+        d.release()
+        assertEquals("La dettatura non è riuscita.", d.ui.value.message)
+    }
+
+    @Test
+    fun linguaMancanteDopoIlRilascioRipiegaSenzaErrore() {
+        val d = dettatura()
+        d.press()
+        telefono.emit(SpeechEvent.Ready)
+        d.release()
+        telefono.emit(SpeechEvent.Error(13))
+        assertNull(d.ui.value.message)
+        assertFalse(d.ui.value.listening)
+        // La pressione dopo usa il servizio di serie, col consenso
+        d.press()
+        assertTrue(d.ui.value.askOnline)
+        d.answerOnline(true)
+        assertEquals(1, serie.starts)
+        assertEquals(1, telefono.starts)
+    }
+
+    @Test
+    fun permessoMancanteNonRipiega() {
+        val d = dettatura()
+        d.press()
+        telefono.emit(SpeechEvent.Error(9))
+        d.release()
+        assertEquals("Serve il permesso del microfono.", d.ui.value.message)
+        assertFalse(d.ui.value.askOnline)
+        d.press()
+        assertEquals(2, telefono.starts)
+        assertEquals(0, serie.starts)
+    }
+
+    @Test
+    fun erroreDelClientAMetaDettaturaRiparteSenzaRipiego() {
+        val d = dettatura()
+        d.press()
+        telefono.emit(SpeechEvent.Ready)
+        telefono.emit(SpeechEvent.Final("spritz"))
+        // L'ascolto riaperto dopo la frase si chiude col client: si riapre, niente dialogo
+        telefono.emit(SpeechEvent.Error(5))
+        assertFalse(d.ui.value.askOnline)
+        assertNull(d.ui.value.message)
+        assertTrue(d.ui.value.listening)
+        assertEquals(3, telefono.starts)
+        assertEquals(0, serie.starts)
+        assertEquals("spritz", d.ui.value.text)
+    }
+
+    @Test
+    fun erroreDelClientAlPrimoAvvioRipiega() {
+        val d = dettatura()
+        d.press()
+        telefono.emit(SpeechEvent.Error(5))
+        assertTrue(d.ui.value.askOnline)
+    }
+
+    @Test
+    fun risultatoCheNonArrivaDopoLoStopSbloccaIlCampo() {
+        val d = dettatura()
+        d.setText("caffè")
+        d.press()
+        telefono.emit(SpeechEvent.Ready)
+        telefono.emit(SpeechEvent.Partial("e brioche"))
+        d.release()
+        assertEquals("e brioche", d.ui.value.partial)
+        passaIlTempo()
+        assertEquals("", d.ui.value.partial)
+        assertFalse(d.ui.value.listening)
+        assertEquals(1, telefono.cancels)
+        // Un risultato in ritardo non arriva più
+        telefono.emit(SpeechEvent.Final("e brioche"))
+        assertEquals("caffè", d.ui.value.text)
+    }
+
+    @Test
+    fun risultatoInTempoNonVieneAnnullato() {
+        val d = dettatura()
+        d.press()
+        telefono.emit(SpeechEvent.Ready)
+        d.release()
+        telefono.emit(SpeechEvent.Final("pizza"))
+        d.press()
+        telefono.emit(SpeechEvent.Ready)
+        passaIlTempo()
+        assertEquals(0, telefono.cancels)
+        assertEquals("pizza", d.ui.value.text)
+        assertTrue(d.ui.value.listening)
+    }
 
     @Test
     fun rilascioFermaEAccodaIlTesto() {
