@@ -65,6 +65,25 @@ class DraftFormTest {
         assertTrue(bozza.draft.uncertain.isEmpty())
     }
 
+    @Test fun ieriAccesoSeLOraECadeIeri() {
+        // 6 dicembre 2026, 09:30 a Roma (in millisecondi)
+        val adesso = 1_796_545_800_000L
+        fun ieri(time: Long?) = draftFormUi(receiptDraft().copy(time = time), scelte, now = { adesso }, zone = roma).yesterday
+        val bozza = Bozza(receiptDraft())
+        bozza.azioni(now = { adesso }, zone = roma).onYesterday()
+        assertTrue(ieri(bozza.draft.time))
+        val ora = 3_600_000L
+        val minuto = 60_000L
+        // 5 dicembre alle 23:50 e alle 00:10: sempre ieri
+        assertTrue(ieri(adesso - 9 * ora - 40 * minuto))
+        assertTrue(ieri(adesso - 33 * ora - 20 * minuto))
+        // 6 dicembre alle 00:10: oggi
+        assertFalse(ieri(adesso - 9 * ora - 20 * minuto))
+        assertFalse(ieri(adesso))
+        assertFalse(ieri(adesso - 2 * 86_400_000L))
+        assertFalse(ieri(null))
+    }
+
     @Test fun categoriaDellElencoConNome() {
         val ui = draftFormUi(receiptDraft().copy(categoryId = "caffe"), scelte)
         assertEquals("caffe", ui.categoryId)

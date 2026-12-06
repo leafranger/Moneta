@@ -22,9 +22,15 @@ private fun Draft.numeroTag(): Int = tagIds.size + if (place != null) 1 else 0
 
 /**
  * La bozza come stato del modulo. [Draft.time] è in millisecondi, [AmountUi.time] in secondi. Categoria e conto si
- * mostrano solo se sono fra le scelte; i campi che il modulo della bozza non usa restano neutri.
+ * mostrano solo se sono fra le scelte; i campi che il modulo della bozza non usa restano neutri. "Ieri" è acceso se l'ora
+ * della bozza cade il giorno prima di [now], nel fuso [zone].
  */
-fun draftFormUi(draft: Draft, choices: AmountChoices): AmountUi {
+fun draftFormUi(
+    draft: Draft,
+    choices: AmountChoices,
+    now: () -> Long = System::currentTimeMillis,
+    zone: ZoneId = ZoneId.systemDefault(),
+): AmountUi {
     val nodo = choices.tree.firstNotNullOfOrNull { p -> p.children.firstOrNull { it.id == draft.categoryId }?.let { it to p.name } }
     val conto = choices.accounts.firstOrNull { it.id == draft.accountId }
     return AmountUi(
@@ -45,7 +51,7 @@ fun draftFormUi(draft: Draft, choices: AmountChoices): AmountUi {
         accountName = conto?.name,
         destinationAccountId = null,
         time = draft.time?.div(1000),
-        yesterday = false,
+        yesterday = draft.time?.let { cadeIeri(it, now(), zone) } ?: false,
         canSave = true,
         missingData = false,
         editing = true,
@@ -57,6 +63,10 @@ fun draftFormUi(draft: Draft, choices: AmountChoices): AmountUi {
         tagLimitReached = draft.numeroTag() >= MAX_TAG,
     )
 }
+
+/** Vero se [ms] cade nel giorno prima di [nowMs], nel fuso [zone]: accende "Ieri". */
+private fun cadeIeri(ms: Long, nowMs: Long, zone: ZoneId): Boolean =
+    Instant.ofEpochMilli(ms).atZone(zone).toLocalDate() == Instant.ofEpochMilli(nowMs).atZone(zone).toLocalDate().minusDays(1)
 
 /** Categoria scelta nel selettore. */
 fun Draft.withCategory(id: String): Draft = copy(categoryId = id, uncertain = uncertain - DraftField.CATEGORY)

@@ -87,7 +87,7 @@ fun DraftModifyScreen(
         .distinctBy { it.accountId ?: "nuova:" + it.name }
     val azioni = draftFormActions(onEdit, onOpenCategory = { selettore = true }, onOpenPlace = { ricerca = true }, zone = zone)
     // Senza un conto scelto la conferma usa quello predefinito: si mostra quello, come nel riepilogo
-    val formUi = draftFormUi(draft.copy(accountId = draft.accountId ?: ui.catalog?.defaultAccountId), choices)
+    val formUi = draftFormUi(draft.copy(accountId = draft.accountId ?: ui.catalog?.defaultAccountId), choices, zone = zone)
 
     Column(modifier.fillMaxSize().navigationBarsPadding()) {
         MonetaTopBar("Modifica bozza", TopBarNav.BACK, onDone) {
