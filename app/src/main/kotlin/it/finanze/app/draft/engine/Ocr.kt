@@ -54,7 +54,7 @@ internal fun mergeRows(parts: List<OcrLine>): List<OcrLine> {
     } + loose
 }
 
-private val ExifInterface.rotationDegrees: Int
+internal val ExifInterface.rotationDegrees: Int
     get() = when (getAttributeInt(ExifInterface.TAG_ORIENTATION, ExifInterface.ORIENTATION_NORMAL)) {
         ExifInterface.ORIENTATION_ROTATE_90 -> 90
         ExifInterface.ORIENTATION_ROTATE_180 -> 180

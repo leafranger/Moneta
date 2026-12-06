@@ -81,15 +81,14 @@ import it.finanze.app.ui.components.SaveSnackbarState
 import it.finanze.app.ui.components.EDGE_ZONE
 import it.finanze.app.ui.components.TxKind
 import it.finanze.app.ui.components.inEdgeZone
-import it.finanze.app.ui.draft.DraftEditScreen
+import it.finanze.app.ui.draft.DraftModifyScreen
 import it.finanze.app.ui.draft.DraftScreen
-import it.finanze.app.domain.CategoryNode
-import it.finanze.app.domain.buildTree
-import it.finanze.app.domain.categoryTypeFor
+import it.finanze.app.ui.amount.AmountChoices
+import it.finanze.app.ui.amount.amountChoicesFlow
+import java.time.ZoneId
 import it.finanze.app.ui.settings.ModelSettings
 import it.finanze.app.ui.settings.ModelViewModel
 import androidx.compose.runtime.produceState
-import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import it.finanze.app.ui.draft.DraftStart
@@ -466,13 +465,9 @@ private fun Shell(
                     }
                     val statoBozza by bozza.ui.collectAsState()
                     var modifica by rememberSaveable { mutableStateOf(false) }
-                    val albero by produceState(emptyList<CategoryNode>(), db) {
-                        value = try {
-                            buildTree(db.categoryDao().observeAll().first(), categoryTypeFor(TxKind.EXPENSE.code))
-                        } catch (_: IllegalStateException) {
-                            emptyList()
-                        }
-                    }
+                    val sceltePerModifica by remember(db) {
+                        amountChoicesFlow(db, TxKind.EXPENSE).catch { emit(AmountChoices()) }
+                    }.collectAsState(initial = AmountChoices())
                     val bozzaPronta = statoBozza.draft
                     // Una bozza ripresa non ha la foto nell'avvio: si legge dall'archivio
                     val percorsoFoto = bozzaPronta?.photoPath.takeIf { pagina.start.photo == null }
@@ -482,12 +477,12 @@ private fun Shell(
                     BackHandler(enabled = modifica) { modifica = false }
                     Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
                         if (modifica && bozzaPronta != null) {
-                            DraftEditScreen(
-                                draft = bozzaPronta,
-                                catalog = statoBozza.catalog,
-                                categoryTree = albero,
-                                onChange = bozza::edit,
-                                onBack = { modifica = false },
+                            DraftModifyScreen(
+                                ui = statoBozza,
+                                choices = sceltePerModifica,
+                                zone = ZoneId.systemDefault(),
+                                onEdit = bozza::edit,
+                                onDone = { modifica = false },
                                 modifier = Modifier.safeDrawingPadding(),
                             )
                         } else DraftScreen(

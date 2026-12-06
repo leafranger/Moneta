@@ -171,7 +171,7 @@ fun InsertScreen(
         ) { CaptureScreen(onPhoto = vm::photoTaken, onClose = vm::closeInput) }
         InsertInput.PHRASE, InsertInput.VOICE -> PhraseSheet(
             hasPhoto = scatto != null,
-            startVoice = ingresso == InsertInput.VOICE,
+            highlightVoice = ingresso == InsertInput.VOICE,
             onAnalyze = { frase ->
                 val start = DraftStart(scatto, frase)
                 vm.closeInput()

@@ -10,7 +10,6 @@ import it.finanze.app.data.local.CategoryEntity
 import it.finanze.app.data.local.EditResult
 import it.finanze.app.data.local.FinanzeDatabase
 import it.finanze.app.data.local.LocalWriter
-import it.finanze.app.data.local.MetaKeys
 import it.finanze.app.data.local.NewPlace
 import it.finanze.app.data.local.NewTransaction
 import it.finanze.app.data.local.TagEntity
@@ -41,7 +40,6 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
-import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
@@ -116,7 +114,8 @@ data class TagSection(val groupId: String, val name: String, val tags: List<Opti
  * Elenchi per i Dettagli, per il selettore di categoria (albero e recenti del tipo scelto) e per
  * la ricerca fra i negozi. [placeGroupId] è il gruppo Luogo (null se manca: allora non si possono
  * creare negozi nuovi). [tagSections] sono i tag da scegliere, per gruppo (Luogo escluso: è il negozio);
- * [destinationCurrencyDiffers] è vero per un trasferimento tra conti di valuta diversa.
+ * [destinationCurrencyDiffers] è vero per un trasferimento tra conti di valuta diversa. [placeUses] sono le volte che
+ * ogni negozio (per id del tag) è stato usato negli ultimi 90 giorni; un negozio assente non è stato usato.
  */
 data class AmountChoices(
     val accounts: List<Option> = emptyList(),
@@ -126,6 +125,7 @@ data class AmountChoices(
     val placeGroupId: String? = null,
     val tagSections: List<TagSection> = emptyList(),
     val destinationCurrencyDiffers: Boolean = false,
+    val placeUses: Map<String, Int> = emptyMap(),
 )
 
 /** Testo della conferma dopo il salvataggio: l'articolo, se c'è, altrimenti la categoria ("Caffè · 2,50 €"). */
@@ -169,7 +169,7 @@ private fun offsetMinuti(zone: ZoneId, epochSeconds: Long): Int =
  * quelli che il modulo non mostra e che restano. [arrivo] è l'importo di arrivo digitato. [fuso] in
  * minuti: null = quello del telefono all'ora salvata; con [fusoAuto] segue l'ora scelta (Europe/Rome).
  */
-private data class Scelte(
+internal data class Scelte(
     val kind: TxKind,
     val input: AmountInput = AmountInput(),
     val luogo: String? = null,
@@ -193,8 +193,8 @@ private data class Scelte(
     val fotoPercorsi: List<String> = emptyList(),
 )
 
-/** Dati letti una volta all'apertura. [storico] sono gli ultimi 90 giorni, dal più recente. */
-private class Dati(
+/** Dati letti una volta all'apertura (vedi [leggiDati]). [storico] sono gli ultimi 90 giorni, dal più recente. */
+internal class Dati(
     conti: List<AccountEntity>,
     private val categorie: List<CategoryEntity>,
     tag: List<TagEntity>,
@@ -228,6 +228,12 @@ private class Dati(
             listOfNotNull(sezione(NESSUN_GRUPPO, ALTRI_TAG))
     }
     private val idTagSezioni: Set<String> = sezioniTag.flatMap { s -> s.tags.map { it.id } }.toSet()
+
+    /** Elenchi del modulo per il tipo [kind]: conti usabili, albero e recenti, negozi, gruppo Luogo, sezioni dei tag. */
+    fun choices(kind: TxKind): AmountChoices = AmountChoices(
+        contiUsabili, albero(kind), recenti(kind), luoghi(), gruppoLuogo, sezioniTag,
+        placeUses = idLuoghi.associateWith(::usiLuogo).filterValues { it > 0 },
+    )
 
     /** Trasferimento tra conti di valuta diversa: serve l'importo di arrivo. */
     fun valuteDiverse(s: Scelte): Boolean {
@@ -460,10 +466,7 @@ class AmountViewModel(
         if (d == null) {
             AmountChoices()
         } else {
-            AmountChoices(
-                d.contiUsabili, d.albero(s.kind), d.recenti(s.kind), d.luoghi(), d.gruppoLuogo,
-                d.sezioniTag, d.valuteDiverse(s),
-            )
+            d.choices(s.kind).copy(destinationCurrencyDiffers = d.valuteDiverse(s))
         }
     }.stateIn(viewModelScope, SharingStarted.Eagerly, AmountChoices())
 
@@ -481,27 +484,13 @@ class AmountViewModel(
     }
 
     private suspend fun carica(db: FinanzeDatabase, prefill: QuickEntry?, editLocalId: String?) {
-        val dalle = apertura - Places.GIORNI_FINESTRA * 86_400L
-        val gruppi = db.tagDao().observeGroups().first()
         val riga = editLocalId?.let { db.transactionDao().byLocalId(it) }
         // Senza la riga non si applicano i valori della creazione: la pagina si chiude
         if (editLocalId != null && riga == null) {
             nonTrovata.value = true
             return
         }
-        val d = Dati(
-            conti = db.accountDao().observeAll().first(),
-            categorie = db.categoryDao().observeAll().first(),
-            tag = db.tagDao().observeAll().first(),
-            gruppi = gruppi,
-            gruppoLuogo = Places.groupId(gruppi),
-            storico = db.transactionDao().since(dalle).filter { it.time <= apertura },
-            predefinito = db.metadataDao().get(MetaKeys.DEFAULT_ACCOUNT),
-            ora = Instant.ofEpochSecond(apertura).atZone(zone).hour,
-            zone = zone,
-            adesso = apertura,
-            tenuti = setOfNotNull(riga?.sourceAccountId, riga?.destinationAccountId),
-        )
+        val d = leggiDati(db, apertura, zone, tenuti = setOfNotNull(riga?.sourceAccountId, riga?.destinationAccountId))
         // Ciò che è stato digitato nel frattempo resta
         scelte.update { s ->
             if (riga != null) return@update d.daRiga(riga)
