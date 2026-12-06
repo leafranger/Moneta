@@ -274,7 +274,7 @@ class LocalWriter(
             // Una persona nuova che c'è già (creata da uno scontrino precedente o arrivata dal server) si riusa
             val known = db.accountDao().inCategory(PERSON_CATEGORY).associate { foldText(it.name) to it.id }.toMutableMap()
             val newPeople = plan.newPeople.associateWith { name ->
-                known.getOrPut(foldText(name)) { insertPerson(db, PersonData(name), currency, 0, now) }
+                known.getOrPut(foldText(name)) { insertPerson(db, PersonData(name), currency, 0, now, fromReceipt = true) }
             }
             val people = PersonTags(db, now)
             // Negozio nuovo: tag locale nel gruppo Luogo con la sua create_tag, come nel modulo; solo se una spesa lo usa
@@ -377,10 +377,18 @@ class LocalWriter(
 
     /**
      * Crea il conto Credito locale di una persona nuova con la sua riga `create_account`; restituisce l'id.
-     * [balanceCents] è il saldo iniziale con il segno del server.
+     * [balanceCents] è il saldo iniziale con il segno del server. Con [fromReceipt] la crea uno scontrino: l'id ha il
+     * prefisso [RECEIPT_PERSON_PREFIX], e annullare lo scontrino la toglie se nessun'altra transazione la usa.
      */
-    private suspend fun insertPerson(db: FinanzeDatabase, data: PersonData, currency: String, balanceCents: Long, now: Long): String {
-        val id = LOCAL_ACCOUNT_PREFIX + newId()
+    private suspend fun insertPerson(
+        db: FinanzeDatabase,
+        data: PersonData,
+        currency: String,
+        balanceCents: Long,
+        now: Long,
+        fromReceipt: Boolean = false,
+    ): String {
+        val id = (if (fromReceipt) RECEIPT_PERSON_PREFIX else LOCAL_ACCOUNT_PREFIX) + newId()
         db.accountDao().insertLocal(
             AccountEntity(
                 id = id, parentId = "0", name = cleanName(data.name), category = PERSON_CATEGORY,
@@ -732,9 +740,9 @@ class LocalWriter(
         listOfNotNull(tx.sourceAccountId, tx.destinationAccountId).filter { it.startsWith(LOCAL_ACCOUNT_PREFIX) }.distinct()
 
     /**
-     * Cancella la spesa, la sua riga di coda e i tag locali rimasti senza uso; false se non si può. Le persone locali
-     * rimaste senza uso si tolgono solo con una transazione di uno scontrino, che le ha create: una persona creata
-     * dall'utente resta.
+     * Cancella la spesa, la sua riga di coda e i tag locali rimasti senza uso; false se non si può. Delle persone
+     * locali rimaste senza uso si tolgono solo quelle create da uno scontrino ([RECEIPT_PERSON_PREFIX]): una persona
+     * creata dall'utente resta, anche se uno scontrino l'ha riusata.
      */
     private suspend fun removeLocal(db: FinanzeDatabase, tx: TransactionEntity): Boolean {
         val out = db.outboxDao().byEntity(tx.localId)
@@ -748,7 +756,7 @@ class LocalWriter(
             if (tagOut != null) db.outboxDao().delete(tagOut.id)
             db.tagDao().delete(tagId)
         }
-        for (accountId in if (tx.groupId != null) localAccountIds(tx) else emptyList()) {
+        for (accountId in localAccountIds(tx).filter { it.startsWith(RECEIPT_PERSON_PREFIX) }) {
             if (db.transactionDao().withAccount(accountId).isNotEmpty()) continue
             val accountOut = db.outboxDao().byEntity(accountId)
             if (accountOut?.status == OutboxStatus.PROCESSING) continue
@@ -761,6 +769,9 @@ class LocalWriter(
     private companion object {
         /** Conto di tipo Credito: una persona (spec 3b.1 §5.4). */
         const val PERSON_CATEGORY = 6
+
+        /** Prefisso dell'id locale di una persona creata da uno scontrino (resta un [LOCAL_ACCOUNT_PREFIX]). */
+        const val RECEIPT_PERSON_PREFIX = LOCAL_ACCOUNT_PREFIX + "r-"
 
         /** Gruppo di tag delle persone con cui si era. */
         const val WITH_WHOM_GROUP = "Con chi"

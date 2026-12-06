@@ -943,6 +943,30 @@ class LocalWriterTest {
     }
 
     @Test
+    fun annullaUnoScontrinoNonCancellaLaPersonaCreataAMano() = runBlocking {
+        db.seedReceipt()
+        var seq = 0
+        val w = LocalWriter(db = { db }, newId = { "id${++seq}" }, clock = { 777 })
+        // Senza rete: Ugo, creato a mano, ti deve 20 €; la bozza lo nomina come persona nuova, poi per id
+        val ugo = (w.createPerson(PersonData("Ugo"), initialShownCents = -2000) as PersonResult.Saved).id
+        val perNome = receiptDraft(photo = null, nicola = PersonRef(null, " ugo "))
+        val perId = receiptDraft(photo = null, nicola = PersonRef(ugo, "Ugo")).copy(id = "D2")
+        val g1 = w.saveReceipt(planReceipt(perNome, "2"), perNome, 1000, 60)!!
+        val g2 = w.saveReceipt(planReceipt(perId, "2"), perId, 2000, 60)!!
+        for (g in listOf(g1, g2)) assertEquals(ugo, db.transactionDao().inGroup(g).single { it.type == 4 }.destinationAccountId)
+
+        assertTrue(w.undoReceipt(g1))
+        assertTrue(w.undoReceipt(g2))
+
+        // Ugo resta, con il suo saldo iniziale e la sua creazione in coda
+        val dopo = db.accountDao().byId(ugo)!!
+        assertEquals("Ugo", dopo.name)
+        assertEquals(2000L, dopo.balanceCents)
+        assertEquals(OutboxOp.CREATE_ACCOUNT, db.outboxDao().byEntity(ugo)!!.op)
+        assertEquals(1, db.accountDao().inCategory(6).size)
+    }
+
+    @Test
     fun modificaDiPersonaInCodaNonAccoda() = runBlocking {
         val w = persone("p1")
         val id = (w.createPerson(PersonData("Ugo"), initialShownCents = 500) as PersonResult.Saved).id
