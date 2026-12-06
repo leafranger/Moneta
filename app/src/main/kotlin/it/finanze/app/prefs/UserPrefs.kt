@@ -1,6 +1,7 @@
 package it.finanze.app.prefs
 
 import android.content.SharedPreferences
+import it.finanze.app.domain.PeopleOrder
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -148,7 +149,16 @@ class UserPrefs(private val prefs: SharedPreferences) {
             _changes.value++
         }
 
+    /** Ordine dell'elenco della scheda Debiti; di serie per saldo. */
+    var peopleOrder: PeopleOrder
+        get() = prefs.getString(KEY_PEOPLE_ORDER, null)?.let { n -> PeopleOrder.entries.firstOrNull { it.name == n } } ?: PeopleOrder.BALANCE
+        set(value) {
+            prefs.edit().putString(KEY_PEOPLE_ORDER, value.name).apply()
+            _changes.value++
+        }
+
     companion object {
+        private const val KEY_PEOPLE_ORDER = "people_order"
         const val ENGINE_PHONE = "phone"
         const val ENGINE_GEMINI = "gemini"
         const val ENGINE_OLLAMA = "ollama"

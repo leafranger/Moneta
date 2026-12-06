@@ -398,7 +398,11 @@ private fun Shell(
                             onOpened = { apriDettaglio = null },
                         )
                         Tab.ANALYSIS -> AnalysisPlaceholder(onOpenMenu = apriMenu)
-                        Tab.ACCOUNTS -> AccountsScreen(db, onOpenMenu = apriMenu)
+                        Tab.ACCOUNTS -> AccountsScreen(
+                            db, container.prefs, onOpenMenu = apriMenu,
+                            onOpenPerson = {}, // la pagina della persona arriva con il Task 6
+                            onNewPerson = {},
+                        )
                     }
                 }
             }

@@ -1,7 +1,6 @@
 package it.finanze.app
 
 import it.finanze.app.data.local.AccountEntity
-import it.finanze.app.domain.PersonAccount
 import it.finanze.app.domain.summarize
 import org.junit.Assert.assertEquals
 import org.junit.Test
@@ -56,6 +55,7 @@ class AccountsSummaryTest {
     }
 
     @Test fun personeEscluse() {
+        // Le persone non sono più nel riepilogo dei conti: stanno nella scheda Debiti
         // Il server dà isAsset = true anche ai conti di tipo Credito: si riconoscono dalla categoria
         val nicola = conto("Nicola", 500).copy(category = 6)
         val giulia = conto("Giulia", -120, order = 1).copy(category = 6)
@@ -64,7 +64,6 @@ class AccountsSummaryTest {
         assertEquals(187_350L, s.netWorthCents)
         assertEquals(listOf("Cash", "PostePay", "PayPal"), s.accounts.map { it.name })
         assertEquals(100, s.accounts.sumOf { it.percent })
-        assertEquals(listOf(PersonAccount("Nicola", "Nicola", 500), PersonAccount("Giulia", "Giulia", -120)), s.people)
     }
 
     @Test fun nessunConto() {

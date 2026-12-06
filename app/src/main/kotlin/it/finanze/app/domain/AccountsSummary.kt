@@ -4,12 +4,9 @@ import it.finanze.app.data.local.AccountEntity
 
 /**
  * Riepilogo della scheda Conti: patrimonio (debiti esclusi) e quota di ogni conto. Le persone (conti di tipo Credito)
- * stanno in [people], fuori dal patrimonio.
+ * non ci sono: stanno nella scheda Debiti (vedi [people]).
  */
-data class AccountsSummary(val netWorthCents: Long, val accounts: List<AccountShare>, val people: List<PersonAccount> = emptyList())
-
-/** Una persona con il suo saldo: positivo se deve dei soldi all'utente, negativo se l'utente ne deve a lei. */
-data class PersonAccount(val id: String, val name: String, val balanceCents: Long)
+data class AccountsSummary(val netWorthCents: Long, val accounts: List<AccountShare>)
 
 /** Categoria dei conti di tipo Credito: in Moneta sono le persone. Il server li segna comunque come attività. */
 const val PERSON_ACCOUNT_CATEGORY = 6
@@ -43,6 +40,5 @@ fun summarize(accounts: List<AccountEntity>): AccountsSummary {
     return AccountsSummary(
         netWorthCents = visibili.sumOf { it.balanceCents },
         accounts = visibili.mapIndexed { i, a -> AccountShare(a.id, a.name, a.balanceCents, quote[i], i) },
-        people = accounts.filter { !it.hidden && it.category == PERSON_ACCOUNT_CATEGORY }.map { PersonAccount(it.id, it.name, it.balanceCents) },
     )
 }

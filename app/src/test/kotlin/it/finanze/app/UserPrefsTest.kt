@@ -2,6 +2,7 @@ package it.finanze.app
 
 import android.content.Context
 import androidx.test.core.app.ApplicationProvider
+import it.finanze.app.domain.PeopleOrder
 import it.finanze.app.prefs.UserPrefs
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -116,5 +117,13 @@ class UserPrefsTest {
         val prima = p.changes.value
         p.reducedMotion = true
         assertTrue(p.changes.value != prima)
+    }
+
+    @Test
+    fun ordineDellePersoneSiRicordaESiPartePerSaldo() {
+        val p = nuove()
+        assertEquals(PeopleOrder.BALANCE, p.peopleOrder)
+        p.peopleOrder = PeopleOrder.ALPHA
+        assertEquals(PeopleOrder.ALPHA, nuove().peopleOrder)
     }
 }

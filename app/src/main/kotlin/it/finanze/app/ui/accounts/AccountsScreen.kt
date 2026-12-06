@@ -24,6 +24,10 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -35,7 +39,6 @@ import it.finanze.app.data.local.FinanzeDatabase
 import it.finanze.app.data.local.observeAccountsWithPending
 import it.finanze.app.domain.AccountShare
 import it.finanze.app.domain.AccountsSummary
-import it.finanze.app.domain.PersonAccount
 import it.finanze.app.domain.summarize
 import it.finanze.app.ui.components.AnimatedAmount
 import it.finanze.app.ui.components.EmptyState
@@ -44,31 +47,49 @@ import it.finanze.app.ui.components.TopBarNav
 import it.finanze.app.ui.components.PillTab
 import it.finanze.app.ui.components.PillTabs
 import it.finanze.app.ui.formatCents
+import it.finanze.app.prefs.UserPrefs
 import it.finanze.app.ui.theme.AmountStyle
 import it.finanze.app.ui.theme.MonetaColors
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.map
 
-// Debiti e Ricorrenze arrivano nelle fasi successive
-private val SCHEDE = listOf(PillTab("Conti"), PillTab("Debiti", enabled = false), PillTab("Ricorrenze", enabled = false))
+// Ricorrenze arriva in una fase successiva
+private val SCHEDE = listOf(PillTab("Conti"), PillTab("Debiti"), PillTab("Ricorrenze", enabled = false))
 
 /** Colore della serie per la posizione [index]; oltre il quinto conto il grigio "Altro". */
 private fun seriesColor(index: Int): Color = MonetaColors.Series.getOrElse(index) { MonetaColors.Other }
 
 /**
- * Scheda Conti: patrimonio (debiti esclusi), barra di composizione ed elenco dei conti con quota
- * e saldo. L'andamento a 6 mesi arriva in fase 4.
+ * Conti: pillole Conti | Debiti. Conti mostra patrimonio (debiti esclusi), barra di composizione ed elenco dei conti
+ * con quota e saldo (l'andamento a 6 mesi arriva in fase 4); Debiti l'elenco delle persone.
  */
 @Composable
-fun AccountsScreen(db: FinanzeDatabase, onOpenMenu: () -> Unit, modifier: Modifier = Modifier) {
-    val riepilogo by remember(db) {
-        observeAccountsWithPending(db).map { summarize(it) }.catch { emit(summarize(emptyList())) }
-    }.collectAsState(initial = summarize(emptyList()))
+fun AccountsScreen(
+    db: FinanzeDatabase,
+    prefs: UserPrefs,
+    onOpenMenu: () -> Unit,
+    onOpenPerson: (String) -> Unit,
+    onNewPerson: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val conti by remember(db) {
+        observeAccountsWithPending(db).catch { emit(emptyList()) }
+    }.collectAsState(initial = emptyList())
+    val riepilogo = remember(conti) { summarize(conti) }
+    var scheda by rememberSaveable { mutableIntStateOf(0) }
+    var ordine by remember { mutableStateOf(prefs.peopleOrder) }
 
     Column(modifier.fillMaxSize()) {
         MonetaTopBar("Conti", TopBarNav.MENU, onOpenMenu)
-        PillTabs(SCHEDE, selected = 0, modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp))
-        if (riepilogo.accounts.isEmpty() && riepilogo.people.isEmpty()) {
+        PillTabs(SCHEDE, selected = scheda, modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp), onSelect = { scheda = it })
+        if (scheda == 1) {
+            DebtsTab(
+                conti, ordine,
+                onOrder = { ordine = it; prefs.peopleOrder = it },
+                onOpenPerson = onOpenPerson, onNewPerson = onNewPerson,
+                modifier = Modifier.weight(1f),
+            )
+        } else if (riepilogo.accounts.isEmpty()) {
             Box(Modifier.weight(1f).fillMaxWidth().padding(horizontal = 16.dp), contentAlignment = Alignment.Center) {
                 EmptyState(
                     Icons.Rounded.AccountBalance,
@@ -97,17 +118,6 @@ private fun Conti(riepilogo: AccountsSummary, modifier: Modifier = Modifier) {
             }
         }
         items(riepilogo.accounts, key = { it.id }) { RigaConto(it) }
-        if (riepilogo.people.isNotEmpty()) {
-            item(key = "persone") {
-                Text(
-                    "Persone",
-                    style = MaterialTheme.typography.labelMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.padding(top = 16.dp, bottom = 4.dp),
-                )
-            }
-            items(riepilogo.people, key = { "persona:" + it.id }) { RigaPersona(it) }
-        }
         item(key = "fondo") { Spacer(Modifier.height(16.dp)) }
     }
 }
@@ -127,32 +137,6 @@ private fun Composizione(conti: List<AccountShare>, modifier: Modifier = Modifie
                     .background(seriesColor(c.colorIndex)),
             )
         }
-    }
-}
-
-/** Una persona con il suo saldo: credito in lime, debito in arancio. */
-@Composable
-private fun RigaPersona(persona: PersonAccount) {
-    Row(
-        Modifier
-            .fillMaxWidth()
-            .heightIn(min = 48.dp)
-            .clip(RoundedCornerShape(14.dp))
-            .background(MaterialTheme.colorScheme.surfaceContainer)
-            .padding(horizontal = 12.dp, vertical = 11.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Text(persona.name, style = MaterialTheme.typography.bodyLarge, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
-        Text(
-            formatCents(persona.balanceCents, signed = persona.balanceCents < 0),
-            style = AmountStyle.copy(fontSize = MaterialTheme.typography.bodyLarge.fontSize),
-            color = when {
-                persona.balanceCents > 0 -> MaterialTheme.colorScheme.secondary
-                persona.balanceCents < 0 -> MonetaColors.DebtText
-                else -> MaterialTheme.colorScheme.onSurface
-            },
-            modifier = Modifier.padding(start = 10.dp),
-        )
     }
 }
 
