@@ -15,9 +15,12 @@ import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
 import org.junit.runner.RunWith
+import org.robolectric.annotation.GraphicsMode
 import java.io.File
 
+// Decoder nativo: come sul telefono, decodeStream con inJustDecodeBounds restituisce null e i byte casuali non si leggono
 @RunWith(AndroidJUnit4::class)
+@GraphicsMode(GraphicsMode.Mode.NATIVE)
 class PickedImageTest {
     @get:Rule val tmp = TemporaryFolder()
     private val resolver get() = ApplicationProvider.getApplicationContext<android.content.Context>().contentResolver
@@ -56,8 +59,10 @@ class PickedImageTest {
 
     @Test
     fun fileIlleggibileDaNull() = runBlocking {
-        // Il decoder di Robolectric (modalita' legacy) non rifiuta mai i byte casuali: qui si prova un file che non si apre.
-        // Il ramo "decodifica fallita" (outWidth <= 0) e' coperto solo da codice, non da test.
+        // Un file che non si apre
         assertNull(loadPickedImage(resolver, Uri.fromFile(File(tmp.root, "non-esiste.jpg"))))
+        // Un file che si apre ma non è un'immagine
+        val rumore = File(tmp.root, "rumore.jpg").apply { writeBytes(kotlin.random.Random(7).nextBytes(4096)) }
+        assertNull(loadPickedImage(resolver, Uri.fromFile(rumore)))
     }
 }

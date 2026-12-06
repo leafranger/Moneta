@@ -16,7 +16,9 @@ import kotlinx.coroutines.withContext
 suspend fun loadPickedImage(resolver: ContentResolver, uri: Uri): ByteArray? = withContext(Dispatchers.Default) {
     try {
         val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-        resolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it, null, bounds) } ?: return@withContext null
+        // Con inJustDecodeBounds decodeStream restituisce sempre null: le misure arrivano in bounds
+        val stream = resolver.openInputStream(uri) ?: return@withContext null
+        stream.use { BitmapFactory.decodeStream(it, null, bounds) }
         if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return@withContext null
         val options = BitmapFactory.Options().apply {
             inSampleSize = sampleSizeFor(bounds.outWidth, bounds.outHeight, DRAFT_PHOTO_MAX_SIDE)
