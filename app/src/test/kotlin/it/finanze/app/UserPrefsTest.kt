@@ -55,6 +55,18 @@ class UserPrefsTest {
     }
 
     @Test
+    fun dettaturaRicordaConsensoERipiego() {
+        val p = nuove()
+        assertFalse(p.dictationOnlineAccepted)
+        assertFalse(p.onDeviceDictationFails)
+        p.dictationOnlineAccepted = true
+        p.onDeviceDictationFails = true
+        val q = nuove()
+        assertTrue(q.dictationOnlineAccepted)
+        assertTrue(q.onDeviceDictationFails)
+    }
+
+    @Test
     fun giorniFoto() {
         val p = nuove()
         assertEquals(60, p.photoRetentionDays)

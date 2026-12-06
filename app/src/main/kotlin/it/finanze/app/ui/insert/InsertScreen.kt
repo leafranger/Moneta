@@ -172,6 +172,10 @@ fun InsertScreen(
         InsertInput.PHRASE, InsertInput.VOICE -> PhraseSheet(
             hasPhoto = scatto != null,
             highlightVoice = ingresso == InsertInput.VOICE,
+            onlineAccepted = vm.dictationOnlineAccepted,
+            onDeviceFails = vm.onDeviceDictationFails,
+            onOnlineAccepted = vm::rememberDictationOnline,
+            onOnDeviceFailed = vm::rememberOnDeviceDictationFails,
             onAnalyze = { frase ->
                 val start = DraftStart(scatto, frase)
                 vm.closeInput()

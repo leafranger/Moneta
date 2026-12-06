@@ -1,6 +1,7 @@
 package it.finanze.app.ui.draft
 
 import it.finanze.app.draft.Draft
+import it.finanze.app.draft.DraftField
 import it.finanze.app.draft.DraftLine
 import it.finanze.app.draft.LineRole
 import it.finanze.app.draft.PersonRef
@@ -20,6 +21,9 @@ fun Draft.withPaidBy(idx: Int, person: PersonRef?): Draft =
 /** Ruolo e persone della riga [idx], come scelti dal menu del ruolo. */
 fun Draft.withRole(idx: Int, choice: RoleChoice): Draft =
     copy(lines = lines.mapIndexed { i, l -> if (i == idx) l.copy(role = choice.role, people = choice.people, shares = choice.shares) else l })
+
+/** Il totale dello scontrino corretto a mano (null = nessun totale, nessun confronto con le righe): non è più incerto. */
+fun Draft.withReceiptTotal(cents: Long?): Draft = copy(receiptTotalCents = cents, uncertain = uncertain - DraftField.TOTAL)
 
 /** Una riga vuota in fondo, dell'utente. */
 fun Draft.addLine(): Draft = copy(lines = lines + DraftLine("", null, LineRole.MINE))

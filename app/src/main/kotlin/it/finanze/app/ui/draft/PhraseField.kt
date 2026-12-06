@@ -36,12 +36,22 @@ import it.finanze.app.ui.theme.LocalReducedMotion
 /**
  * Foglio con il campo della frase ("Chi ha preso cosa? Facoltativo" se c'è già la foto), il microfono da tenere
  * premuto e "Analizza". La dettatura prova prima il riconoscimento sul telefono; se manca o non sa l'italiano
- * passa a quello di serie, dopo il consenso ("Dettatura online"). Con [highlightVoice] (da "Voce") il microfono
- * è in evidenza.
+ * passa a quello di serie, dopo il consenso ("Dettatura online"). Consenso ([onlineAccepted]) e ripiego
+ * ([onDeviceFails]) si ricordano fra un foglio e l'altro: [onOnlineAccepted] e [onOnDeviceFailed] li salvano, così la
+ * domanda compare una volta sola. Con [highlightVoice] (da "Voce") il microfono è in evidenza.
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun PhraseSheet(hasPhoto: Boolean, highlightVoice: Boolean, onAnalyze: (String) -> Unit, onDismiss: () -> Unit) {
+fun PhraseSheet(
+    hasPhoto: Boolean,
+    highlightVoice: Boolean,
+    onAnalyze: (String) -> Unit,
+    onDismiss: () -> Unit,
+    onlineAccepted: Boolean = false,
+    onDeviceFails: Boolean = false,
+    onOnlineAccepted: () -> Unit = {},
+    onOnDeviceFailed: () -> Unit = {},
+) {
     val context = LocalContext.current
     var saved by rememberSaveable { mutableStateOf("") }
     val hasDictation = remember { SpeechRecognizer.isRecognitionAvailable(context) || onDeviceDictationAvailable(context) }
@@ -49,6 +59,10 @@ fun PhraseSheet(hasPhoto: Boolean, highlightVoice: Boolean, onAnalyze: (String) 
         Dictation(
             onDevice = if (onDeviceDictationAvailable(context)) ({ AndroidSpeechEngine(context, onDevice = true) }) else null,
             standard = if (SpeechRecognizer.isRecognitionAvailable(context)) ({ AndroidSpeechEngine(context, onDevice = false) }) else null,
+            onlineAccepted = onlineAccepted,
+            startWithStandard = onDeviceFails,
+            onFellBack = onOnDeviceFailed,
+            onOnlineAccepted = onOnlineAccepted,
         ).also { it.setText(saved) }
     }
     DisposableEffect(dictation) { onDispose { dictation.close() } }

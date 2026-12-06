@@ -7,6 +7,14 @@ Le note di ogni versione diventano il testo della release su GitHub e compaiono 
 
 ## [Non rilasciato]
 
+### Correzioni
+- "Dettatura online" si chiede una volta sola: dalla volta dopo la dettatura parte subito, senza riprovare quella del telefono che non sa l'italiano.
+- Con il microfono bloccato la dettatura aspetta pause più lunghe prima di chiudersi, così suona meno spesso. Su alcuni telefoni il suono a ogni pausa resta.
+- "Le righe superano il totale" non resta più per sempre: in Modifica bozza, sotto le righe, "Totale scontrino" si corregge dal tastierino o si toglie con "Togli".
+
+### Da sapere
+- Il PC di casa si può raggiungere anche dal Wi-Fi di casa, con l'indirizzo del server di casa seguito da /ollama.
+
 ## [0.3.5] - 2026-12-06
 
 ### Novità
