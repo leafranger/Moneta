@@ -9,6 +9,7 @@ Le note di ogni versione diventano il testo della release su GitHub e compaiono 
 
 ### Correzioni
 - "Dettatura online" si chiede una volta sola: dalla volta dopo la dettatura parte subito, senza riprovare quella del telefono che non sa l'italiano.
+- Con il microfono bloccato la dettatura aspetta pause più lunghe prima di chiudersi, così suona meno spesso. Su alcuni telefoni il suono a ogni pausa resta.
 
 ## [0.3.5] - 2026-12-06
 

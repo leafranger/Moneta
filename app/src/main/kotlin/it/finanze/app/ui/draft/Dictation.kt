@@ -360,6 +360,24 @@ fun nextHoldPhase(phase: HoldPhase, dragUpPx: Float, dragLeftPx: Float, lockPx: 
 fun onDeviceDictationAvailable(context: Context): Boolean =
     Build.VERSION.SDK_INT >= 33 && SpeechRecognizer.isOnDeviceRecognitionAvailable(context)
 
+/**
+ * La richiesta di un ascolto in italiano, con i risultati parziali; con [onDevice] preferisce il riconoscimento senza
+ * rete. Chiede pause lunghe prima di chiudere l'ascolto, perché a ogni chiusura e riapertura il sistema suona: alcuni
+ * servizi le ignorano.
+ */
+fun dictationIntent(onDevice: Boolean): Intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
+    putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
+    putExtra(RecognizerIntent.EXTRA_LANGUAGE, Locale.ITALIAN.toLanguageTag())
+    putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
+    putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS, SILENCE_MS)
+    putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_POSSIBLY_COMPLETE_SILENCE_LENGTH_MILLIS, SILENCE_MS)
+    putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_MINIMUM_LENGTH_MILLIS, MINIMUM_LISTEN_MS)
+    if (onDevice) putExtra(RecognizerIntent.EXTRA_PREFER_OFFLINE, true)
+}
+
+private const val SILENCE_MS = 5_000L
+private const val MINIMUM_LISTEN_MS = 10_000L
+
 /** [SpeechEngine] sopra `SpeechRecognizer`, in italiano; con [onDevice] quello sul telefono. */
 class AndroidSpeechEngine(context: Context, private val onDevice: Boolean) : SpeechEngine {
     private val recognizer: SpeechRecognizer =
@@ -382,14 +400,7 @@ class AndroidSpeechEngine(context: Context, private val onDevice: Boolean) : Spe
             override fun onEndOfSpeech() = Unit
             override fun onEvent(eventType: Int, params: Bundle?) = Unit
         })
-        recognizer.startListening(
-            Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
-                putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
-                putExtra(RecognizerIntent.EXTRA_LANGUAGE, Locale.ITALIAN.toLanguageTag())
-                putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
-                if (onDevice) putExtra(RecognizerIntent.EXTRA_PREFER_OFFLINE, true)
-            },
-        )
+        recognizer.startListening(dictationIntent(onDevice))
     }
 
     override fun stop() = recognizer.stopListening()
