@@ -183,7 +183,7 @@ class PushSync(
             return Step.Next
         } catch (e: EzbException.Api) {
             if (e.httpStatus >= 500) return retryIcon(sent, account, path, uploads, e.message.orEmpty(), round)
-            return dropIcon(sent, account, path, uploads, "${e.errorMessage} (codice ${e.errorCode})", round)
+            return dropIcon(sent, account, path, uploads, reasonOf(e), round)
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
@@ -304,7 +304,7 @@ class PushSync(
 
     /**
      * Persona nuova (spec 3b.1 §5.4, 3b.2 §6): conto Credito con icona, colore e saldo iniziale del telefono. Il saldo è
-     * già con il segno del server e vale dall'ora in cui la persona è entrata in coda (`balanceTime` serve solo con un
+     * già con il segno del server e vale dal 2000-01-01 ([INITIAL_BALANCE_TIME]: `balanceTime` serve solo con un
      * saldo diverso da 0). Lo stesso `clientSessionId` a ogni invio evita un doppione; con l'esito sconosciuto da più
      * di [AMBIGUITY_WINDOW] secondi si cerca prima un conto Credito con lo stesso nome.
      */
@@ -327,7 +327,7 @@ class PushSync(
                     name = account.name, category = PERSON_CATEGORY, icon = icon,
                     iconType = iconType, color = account.color.ifEmpty { PERSON_COLOR }, currency = account.currency,
                     balance = account.balanceCents.toString(),
-                    balanceTime = if (account.balanceCents != 0L) sent.createdAt else 0,
+                    balanceTime = if (account.balanceCents != 0L) INITIAL_BALANCE_TIME else 0,
                     clientSessionId = sent.clientSessionId ?: sent.entityId,
                 ),
             )
@@ -395,13 +395,15 @@ class PushSync(
         // Riga chiusa più indietro in questo giro (es. negozio rifiutato) o tolta nel frattempo
         val current = db.outboxDao().byEntity(row.entityId)
         if (current?.id != row.id || current.status !in ACTIVE) return Step.Next
-        val tx = db.transactionDao().byLocalId(row.entityId) ?: return Step.Next
+        val queued = db.transactionDao().byLocalId(row.entityId) ?: return Step.Next
         // "Annulla" ancora aperto: se partisse, annullarla non la toglierebbe dal server
         // createdAt è troncato al secondo: si aspetta un secondo in più, mai meno della conferma
         val hold = holdSeconds()
         if (hold > 0 && clock() - row.createdAt < hold + 1) return Step.Next
-        if (waitsForPlaces(current, tx, round) || waitsForPeople(current, tx, round)) return Step.Next
+        if (waitsForPlaces(current, queued, round) || waitsForPeople(current, queued, round)) return Step.Next
         val sent = markProcessing(row) ?: return Step.Next
+        // Si invia la riga com'è ora: [waitsForPeople] può aver riscritto l'id di una persona
+        val tx = db.transactionDao().byLocalId(row.entityId) ?: return Step.Next
         // Esito sconosciuto da troppo: l'anti-duplicato del server potrebbe averla dimenticata
         var searching = pastWindow(sent)
         val dto = try {
@@ -450,17 +452,33 @@ class PushSync(
 
     /**
      * Vero se la transazione usa una persona non ancora sul server: aspetta senza contare come errore, oppure,
-     * se la persona è stata rifiutata, la sua riga di coda [row] diventa `failed`.
+     * se la persona è stata rifiutata, la sua riga di coda [row] diventa `failed`. Un id locale di una persona che
+     * l'invio ha già creato (rimasto in una schermata aperta) si riscrive con quello del server
+     * ([MetaKeys.accountLink]) e la transazione parte; senza creazione in coda né collegamento la persona non c'è più,
+     * e [row] diventa `failed` con il motivo invece di aspettare per sempre.
      */
     private suspend fun waitsForPeople(row: OutboxEntity, tx: TransactionEntity, round: Round): Boolean {
-        val accountId = listOfNotNull(tx.sourceAccountId, tx.destinationAccountId)
-            .firstOrNull { it.startsWith(LOCAL_ACCOUNT_PREFIX) } ?: return false
-        val accountRow = db.outboxDao().byEntityOp(accountId, OutboxOp.CREATE_ACCOUNT)
-        if (accountRow?.status == OutboxStatus.FAILED) {
-            val name = db.accountDao().byId(accountId)?.name.orEmpty()
-            fail(row, "Spesa", personRejected(name, accountRow.lastError.orEmpty()), round)
+        var linked = tx
+        for (accountId in listOfNotNull(tx.sourceAccountId, tx.destinationAccountId).filter { it.startsWith(LOCAL_ACCOUNT_PREFIX) }) {
+            val accountRow = db.outboxDao().byEntityOp(accountId, OutboxOp.CREATE_ACCOUNT)
+            if (accountRow?.status == OutboxStatus.FAILED) {
+                val name = db.accountDao().byId(accountId)?.name.orEmpty()
+                fail(row, "Spesa", personRejected(name, accountRow.lastError.orEmpty()), round)
+                return true
+            }
+            if (accountRow != null) return true
+            val remoteId = db.metadataDao().get(MetaKeys.accountLink(accountId))
+            if (remoteId == null) {
+                fail(row, "Spesa", PERSON_MISSING, round)
+                return true
+            }
+            linked = linked.copy(
+                sourceAccountId = if (linked.sourceAccountId == accountId) remoteId else linked.sourceAccountId,
+                destinationAccountId = if (linked.destinationAccountId == accountId) remoteId else linked.destinationAccountId,
+            )
         }
-        return true
+        if (linked != tx) db.transactionDao().save(linked)
+        return false
     }
 
     /**
@@ -866,7 +884,7 @@ class PushSync(
             Step.Stop(SyncState.Error(message))
         }
         e is EzbException.Api -> {
-            fail(row, label, "${e.errorMessage} (codice ${e.errorCode})", round)
+            fail(row, label, reasonOf(e), round)
             Step.Next
         }
         else -> interrupted(row, e, mayHaveArrived = true)
@@ -909,6 +927,12 @@ class PushSync(
         }
     }
 
+    /** Il motivo di un rifiuto del server, per chi usa l'app: in italiano quando lo si conosce, con il codice. */
+    private fun reasonOf(e: EzbException.Api): String {
+        val message = if (e.isBeforeBalanceModification) BEFORE_INITIAL_BALANCE else e.errorMessage
+        return "$message (codice ${e.errorCode})"
+    }
+
     private fun placeRejected(name: String, reason: String) = "Negozio «$name» non accettato: $reason"
 
     private fun personRejected(name: String, reason: String) = "Persona «$name» non accettata: $reason"
@@ -935,6 +959,15 @@ class PushSync(
         const val SEARCH_MARGIN = 60L
         const val MAX_TRANSIENT = 3
         private const val MAYBE_SENT = "Potrebbe essere già sul server"
+        private const val PERSON_MISSING = "La persona del movimento non c'è più: modificalo e scegline un'altra"
+        private const val BEFORE_INITIAL_BALANCE = "Il movimento è prima del saldo iniziale della persona"
+
+        /**
+         * Data del saldo iniziale di una persona nuova: 2000-01-01 00:00 UTC. Il server (v2.2.0) rifiuta ogni movimento
+         * di quel conto con una data uguale o precedente al saldo iniziale (`ErrCannotAddTransactionBeforeBalanceModificationTransaction`):
+         * con l'ora dell'invio, un movimento con una data passata non partirebbe mai.
+         */
+        const val INITIAL_BALANCE_TIME = 946_684_800L
 
         /**
          * Conto di tipo Credito: una persona (spec 3b.1 §5.4), con icona (`900`, `user-friends`) e colore (bianco)

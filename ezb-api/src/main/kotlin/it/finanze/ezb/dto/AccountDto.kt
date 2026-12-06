@@ -33,6 +33,9 @@ data class AccountDto(
  *
  * Verificato sul sorgente v2.2.0 (`AccountCreateHandler`, `pkg/api/accounts.go`): con un conto singolo e `balance`
  * diverso da 0, `balanceTime` deve essere > 0 (`ErrAccountBalanceTimeNotSet`); con `balance` 0 si può lasciare 0.
+ * Il saldo iniziale diventa un movimento "modifica saldo" a quella data, e il server rifiuta poi ogni movimento del conto
+ * con una data uguale o precedente (`ErrCannotAddTransactionBeforeBalanceModificationTransaction`, 205028): Moneta
+ * manda il 2000-01-01 00:00 UTC (946684800), così i movimenti con una data passata restano possibili.
  * `iconType` = 1 è accettato (`isAccountsIconTypeValid`) solo se l'icona personalizzata esiste ed è dell'utente.
  */
 @Serializable

@@ -430,8 +430,8 @@ class LocalWriter(
                         categoryId = categoryId,
                         time = time,
                         utcOffset = utcOffsetMinutes,
-                        sourceAccountId = accountId(p.fromAccount, newPeople),
-                        destinationAccountId = p.toAccount?.takeIf { transfer }?.let { accountId(it, newPeople) },
+                        sourceAccountId = accountId(db, p.fromAccount, newPeople),
+                        destinationAccountId = p.toAccount?.takeIf { transfer }?.let { accountId(db, it, newPeople) },
                         sourceAmount = p.amountCents,
                         destinationAmount = p.amountCents.takeIf { transfer },
                         hideAmount = false,
@@ -489,11 +489,12 @@ class LocalWriter(
     /** Il nome della persona: una persona nuova, o un conto Credito; null per gli altri conti. */
     private suspend fun personName(db: FinanzeDatabase, p: PersonOrAccount): String? = when (p) {
         is PersonOrAccount.NewPerson -> p.name
-        is PersonOrAccount.Account -> db.accountDao().byId(p.id)?.takeIf { it.category == PERSON_CATEGORY }?.name
+        is PersonOrAccount.Account -> db.accountDao().byId(currentAccountId(db, p.id))?.takeIf { it.category == PERSON_CATEGORY }?.name
     }
 
-    private fun accountId(p: PersonOrAccount, newPeople: Map<String, String>): String = when (p) {
-        is PersonOrAccount.Account -> p.id
+    /** L'id da scrivere: una persona già portata sul server dall'invio prende il suo id del server ([currentAccountId]). */
+    private suspend fun accountId(db: FinanzeDatabase, p: PersonOrAccount, newPeople: Map<String, String>): String = when (p) {
+        is PersonOrAccount.Account -> currentAccountId(db, p.id)
         is PersonOrAccount.NewPerson -> newPeople.getValue(p.name)
     }
 
@@ -614,8 +615,9 @@ class LocalWriter(
             val updated = row.copy(
                 type = edit.type,
                 categoryId = edit.categoryId,
-                sourceAccountId = edit.sourceAccountId,
-                destinationAccountId = edit.destinationAccountId,
+                // Un id locale rimasto in mano alla schermata, se l'invio ha già creato la persona, diventa quello del server
+                sourceAccountId = currentAccountId(db, edit.sourceAccountId),
+                destinationAccountId = edit.destinationAccountId?.let { currentAccountId(db, it) },
                 sourceAmount = edit.sourceAmount,
                 destinationAmount = edit.destinationAmount,
                 time = edit.time,

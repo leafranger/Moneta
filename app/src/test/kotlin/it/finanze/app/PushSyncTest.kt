@@ -1354,12 +1354,58 @@ class PushSyncTest {
         assertTrue(corpo, corpo.contains("\"balance\":\"2000\""))
         assertEquals(0, richiesta.iconType)
         assertEquals(6, richiesta.category)
-        // Il saldo iniziale vale dall'ora della creazione sul telefono
-        assertEquals(creataAlle, richiesta.balanceTime)
+        // Il saldo iniziale vale dal 2000-01-01: i movimenti con una data precedente all'invio restano possibili
+        assertEquals(946_684_800L, richiesta.balanceTime)
+        assertTrue(creataAlle > richiesta.balanceTime)
         // Collegata: il saldo è quello del server, senza contarlo due volte
         val ugo = server.accounts.single().id
         assertEquals(2000L, mostrato(ugo))
         assertEquals("3366FF", db.accountDao().byId(ugo)!!.color)
+        assertEquals(0, db.outboxDao().countActive())
+    }
+
+    @Test
+    fun movimentoPrimaDelSaldoInizialeHaUnMotivoInItaliano() = runBlocking {
+        server.onAdd = {
+            Behaviour.Throw(EzbException.Api(205028, "cannot add transaction before balance modification transaction", 400))
+        }
+        val id = writer().save(spesa)!!
+
+        assertEquals(SyncState.Done(now), sync().push())
+
+        assertEquals(SyncStatus.FAILED, riga(id).syncStatus)
+        assertTrue(coda(id).lastError!!, coda(id).lastError!!.contains("Il movimento è prima del saldo iniziale della persona"))
+        assertTrue(db.metadataDao().get(MetaKeys.LAST_PUSH_ERROR)!!.contains("prima del saldo iniziale"))
+    }
+
+    @Test
+    fun idLocaleDiUnaPersonaGiaCollegataSiRiscriveAllInvio() = runBlocking {
+        val locale = (writer().createPerson(PersonData("Ugo")) as PersonResult.Saved).id
+        assertEquals(SyncState.Done(now), sync().push())
+        val ugo = server.accounts.single().id
+        val id = writer().save(spesa)!!
+        // Una schermata aperta prima del collegamento ha scritto l'id locale
+        db.transactionDao().save(riga(id).copy(sourceAccountId = locale))
+
+        assertEquals(SyncState.Done(now), sync().push())
+
+        assertEquals(SyncStatus.SYNCED, riga(id).syncStatus)
+        assertEquals(ugo, riga(id).sourceAccountId)
+        assertEquals(ugo, server.transactions.single().sourceAccountId)
+        assertEquals(0, db.outboxDao().countActive())
+    }
+
+    @Test
+    fun idLocaleDiUnaPersonaSparitaFallisceConIlMotivo() = runBlocking {
+        val id = writer().save(spesa)!!
+        db.transactionDao().save(riga(id).copy(sourceAccountId = LOCAL_ACCOUNT_PREFIX + "sparita"))
+
+        assertEquals(SyncState.Done(now), sync().push())
+
+        // Non resta in attesa per sempre: si ferma con un motivo e si può correggere
+        assertEquals(SyncStatus.FAILED, riga(id).syncStatus)
+        assertTrue(coda(id).lastError!!, coda(id).lastError!!.contains("persona"))
+        assertTrue(server.transactions.isEmpty())
         assertEquals(0, db.outboxDao().countActive())
     }
 

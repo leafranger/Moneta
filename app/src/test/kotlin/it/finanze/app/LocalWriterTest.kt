@@ -888,6 +888,33 @@ class LocalWriterTest {
     }
 
     @Test
+    fun modificaConIdLocaleDiUnaPersonaGiaSulServer() = runBlocking {
+        sulServer()
+        alberto()
+        db.metadataDao().put(MetaKeys.accountLink(LOCAL_ACCOUNT_PREFIX + "p1"), "70")
+
+        val edit = modifica.copy(type = 4, destinationAccountId = LOCAL_ACCOUNT_PREFIX + "p1", destinationAmount = 900)
+        assertEquals(EditResult.OK, writer.modify("S1", edit))
+
+        // L'id locale rimasto in mano alla schermata diventa quello del server
+        assertEquals("70", db.transactionDao().byLocalId("S1")!!.destinationAccountId)
+    }
+
+    @Test
+    fun scontrinoConIdLocaleDiUnaPersonaGiaSulServer() = runBlocking {
+        db.seedReceipt()
+        db.accountDao().insertLocal(AccountEntity("70", "0", "Nicola", 6, "EUR", 0, false, false, false, 1, icon = "900", color = "FFFFFF"))
+        db.metadataDao().put(MetaKeys.accountLink(LOCAL_ACCOUNT_PREFIX + "p1"), "70")
+        val draft = receiptDraft(photo = null, nicola = PersonRef(LOCAL_ACCOUNT_PREFIX + "p1", "Nicola"))
+
+        val groupId = LocalWriter(db = { db }, clock = { 777 }).saveReceipt(planReceipt(draft, "2"), draft, 1000, 60)!!
+
+        val ids = db.transactionDao().inGroup(groupId).flatMap { listOfNotNull(it.sourceAccountId, it.destinationAccountId) }
+        assertTrue(ids.toString(), ids.none { it.startsWith(LOCAL_ACCOUNT_PREFIX) })
+        assertTrue(ids.toString(), "70" in ids)
+    }
+
+    @Test
     fun debitoEUnTrasferimentoVersoLaPersona() = runBlocking {
         db.seedReceipt()
         alberto()
