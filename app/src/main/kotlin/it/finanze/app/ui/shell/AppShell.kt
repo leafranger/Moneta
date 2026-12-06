@@ -142,7 +142,7 @@ enum class Tab(val label: String, val icon: ImageVector) {
 sealed interface Overlay {
     val back: Overlay? get() = null
 
-    /** "+ Importo"; con [personId] ("Segna debito") la spesa è pagata dalla persona (Task 7). */
+    /** "+ Importo"; con [personId] ("Segna debito") la spesa è pagata dalla persona. */
     data class Amount(
         val prefill: QuickEntry?,
         val kind: TxKind,
@@ -437,7 +437,7 @@ private fun Shell(
                     // Ogni apertura di "+ Importo" parte da un ViewModel nuovo con il suo precompilato
                     ViewModelScope(stato, ShellState.PAGINA, pagina) {
                         AmountScreen(
-                            vm = viewModel(factory = AmountViewModel.factory(db, container.writer, pagina.prefill, pagina.kind)),
+                            vm = viewModel(factory = AmountViewModel.factory(db, container.writer, pagina.prefill, pagina.kind, personId = pagina.personId)),
                             onClose = { overlay = pagina.back },
                             onSaved = { localId, messaggio ->
                                 // Da "Segna debito" si torna alla pagina della persona, con la conferma lì

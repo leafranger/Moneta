@@ -67,10 +67,16 @@ class AmountViewModelTest {
     @After
     fun chiudi() = chiudiViewModelEDatabase(vms, db)
 
-    private fun vm(prefill: QuickEntry? = null, kind: TxKind = TxKind.EXPENSE, editLocalId: String? = null): AmountViewModel {
+    private fun vm(
+        prefill: QuickEntry? = null,
+        kind: TxKind = TxKind.EXPENSE,
+        editLocalId: String? = null,
+        personId: String? = null,
+    ): AmountViewModel {
         val writer = LocalWriter(db = { db }, clock = { adesso })
         return AmountViewModel(
             db, writer, clock = { adesso }, zone = roma, prefill = prefill, initialKind = kind, editLocalId = editLocalId,
+            personId = personId,
         ).also { vms += it }
     }
 
@@ -118,6 +124,103 @@ class AmountViewModelTest {
             ?: throw AssertionError("Stato atteso mai raggiunto; ultimo: ${ui.value}")
 
     private fun AmountViewModel.digita(testo: String) = testo.forEach { key(it) }
+
+    /** Una persona (conto Credito) e le sue spese pagate da lei, per i test del chip Debito. */
+    private suspend fun seminaPersone() {
+        semina()
+        db.metadataDao().put(MetaKeys.DEFAULT_ACCOUNT, "c1")
+        db.accountDao().replaceAll(
+            db.accountDao().observeAll().first() + listOf(
+                AccountEntity("p1", "0", "Alberto", 6, "EUR", 0, true, false, false, 5, icon = "900", color = "FFFFFF"),
+                AccountEntity("p2", "0", "Zeno", 6, "EUR", 0, true, false, false, 5, icon = "900", color = "FFFFFF"),
+                AccountEntity("p3", "0", "Carla", 6, "EUR", 0, true, false, false, 5, icon = "900", color = "FFFFFF"),
+            ),
+        )
+    }
+
+    @Test
+    fun personeNonSonoConti() = runTest {
+        seminaPersone()
+        val vm = vm()
+        val ui = vm.attendi { it.debtPeople.isNotEmpty() }
+        assertEquals(listOf("c1", "c2"), vm.choices.value.accounts.map { it.id })
+        assertEquals(listOf("Alberto", "Carla", "Zeno"), ui.debtPeople.map { it.name })
+        assertNull(ui.debtPersonName)
+    }
+
+    @Test
+    fun debitoUsaIlContoDellaPersona() = runTest {
+        seminaPersone()
+        val vm = vm()
+        vm.attendi { it.debtPeople.isNotEmpty() }
+        vm.digita("3")
+        vm.setCategory("spesa")
+        vm.selectDebtPerson("p1")
+        val ui = vm.attendi { it.debtPersonName == "Alberto" }
+        assertEquals("p1", ui.accountId)
+        assertEquals("Alberto", ui.accountName)
+        assertTrue(ui.canSave)
+        val localId = vm.save()!!
+        val riga = db.transactionDao().byLocalId(localId)!!
+        assertEquals("p1", riga.sourceAccountId)
+        assertEquals(300L, riga.sourceAmount)
+        // Il tag della persona nel gruppo "Con chi"
+        val tag = db.tagDao().inGroup("g2").first { it.name == "Alberto" }
+        assertTrue(tag.id in riga.tagIds.split(","))
+    }
+
+    @Test
+    fun cambioTipoTogliePersona() = runTest {
+        seminaPersone()
+        val vm = vm()
+        vm.attendi { it.debtPeople.isNotEmpty() }
+        vm.selectDebtPerson("p1")
+        vm.attendi { it.debtPersonName == "Alberto" }
+        vm.selectKind(TxKind.INCOME)
+        val ui = vm.attendi { it.kind == TxKind.INCOME }
+        assertNull(ui.debtPersonName)
+        assertEquals("c1", ui.accountId)
+        // Anche tornando alle uscite la persona non c'è più
+        vm.selectKind(TxKind.EXPENSE)
+        assertNull(vm.attendi { it.kind == TxKind.EXPENSE }.debtPersonName)
+    }
+
+    @Test
+    fun modificaSpesaDellaPersonaImpostaIlChip() = runTest {
+        seminaPersone()
+        storico(tx("m1", 3, 18, "conad", importo = 250, cat = "spesa", conto = "p1"))
+        val vm = vm(editLocalId = "m1")
+        val ui = vm.attendi { it.input.cents == 250L }
+        assertEquals("Alberto", ui.debtPersonName)
+        assertEquals("Alberto", ui.accountName)
+        assertEquals(EditResult.OK, vm.saveEdit().also { })
+        assertEquals("p1", db.transactionDao().byLocalId("m1")!!.sourceAccountId)
+        // Toglierla rimette il conto predefinito
+        vm.selectDebtPerson(null)
+        val dopo = vm.attendi { it.debtPersonName == null }
+        assertEquals("c1", dopo.accountId)
+    }
+
+    @Test
+    fun segnaDebitoApreConLaPersona() = runTest {
+        seminaPersone()
+        val vm = vm(personId = "p3")
+        assertEquals("Carla", vm.attendi { it.debtPersonName != null }.debtPersonName)
+    }
+
+    @Test
+    fun personaNuovaDalChip() = runTest {
+        seminaPersone()
+        val vm = vm()
+        vm.attendi { it.debtPeople.isNotEmpty() }
+        vm.addDebtPerson("  Nico ")
+        val ui = vm.attendi { it.debtPersonName == "Nico" }
+        assertEquals(listOf("Alberto", "Carla", "Nico", "Zeno"), ui.debtPeople.map { it.name })
+        val creata = db.accountDao().observeAll().first().first { it.name == "Nico" }
+        assertEquals("900", creata.icon)
+        assertEquals("FFFFFF", creata.color)
+        assertEquals(creata.id, ui.accountId)
+    }
 
     @Test
     fun primoNegozioPreselezionato() = runTest {

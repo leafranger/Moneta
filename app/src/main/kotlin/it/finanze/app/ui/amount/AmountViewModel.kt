@@ -21,7 +21,13 @@ import it.finanze.ezb.SignedUrls
 import it.finanze.app.domain.AmountInput
 import it.finanze.app.domain.CategoryNode
 import it.finanze.app.domain.IconKey
+import it.finanze.app.data.local.PersonData
+import it.finanze.app.data.local.PersonResult
 import it.finanze.app.domain.PERSON_ACCOUNT_CATEGORY
+import it.finanze.app.domain.PeopleOrder
+import it.finanze.app.domain.PersonRow
+import it.finanze.app.domain.people
+import it.finanze.app.draft.engine.foldText
 import it.finanze.app.domain.Items
 import it.finanze.app.domain.Places
 import it.finanze.app.domain.QuickEntry
@@ -102,6 +108,13 @@ data class AmountUi(
     val showShop: Boolean = false,
     val shopId: String? = null,
     val shopName: String? = null,
+    /** Chip Debito: la persona che ha pagato (null = nessuna; solo uscite). Con lei [accountId] è il suo conto. */
+    val debtPersonName: String? = null,
+    val debtPersonId: String? = null,
+    /** Le persone (non nascoste) da scegliere nel chip Debito, A–Z. */
+    val debtPeople: List<PersonRow> = emptyList(),
+    /** Le più usate come conto di spesa negli ultimi 90 giorni, dalla più usata. */
+    val debtRecent: List<PersonRow> = emptyList(),
 )
 
 /** Voce selezionabile nei Dettagli (un conto, un tag). */
@@ -191,11 +204,13 @@ internal data class Scelte(
     val fusoAuto: Boolean = false,
     val foto: Int = 0,
     val fotoPercorsi: List<String> = emptyList(),
+    /** Chip Debito: id della persona che ha pagato (solo uscite); l'origine della spesa è il suo conto. */
+    val debtPersonId: String? = null,
 )
 
 /**
  * I conti dell'utente che ricevono movimenti: non nascosti, senza sotto-conti (i padri non ne ricevono), niente persone
- * tranne quelle in [tenuti].
+ * tranne quelle in [tenuti]. Le persone non sono conti di "+ Importo": si scelgono dal chip Debito (spec 3b.2 §5.6).
  */
 internal fun userAccounts(conti: List<AccountEntity>, tenuti: Set<String> = emptySet()): List<AccountEntity> {
     val padri = conti.map { it.parentId }.toSet()
@@ -230,6 +245,19 @@ internal class Dati(
     val vuoto = conti.isEmpty() || categorie.isEmpty()
 
     val contiUsabili = userAccounts(conti, tenuti).map { Option(it.id, it.name) }
+    private val persone = conti.filter { it.category == PERSON_ACCOUNT_CATEGORY }
+    val idPersone: Set<String> = persone.map { it.id }.toSet()
+    private val usiPersona: Map<String, Int> = storico
+        .filter { it.type == TxKind.EXPENSE.code && it.sourceAccountId in idPersone }
+        .groupingBy { it.sourceAccountId }.eachCount()
+
+    /** Le persone non nascoste (più [extra], create dal chip) A–Z, e le più usate come conto di spesa, dalla più usata. */
+    fun persone(extra: List<AccountEntity>): Pair<List<PersonRow>, List<PersonRow>> {
+        val tutte = people(persone + extra, PeopleOrder.ALPHA)
+        val recenti = tutte.filter { (usiPersona[it.id] ?: 0) > 0 }
+            .sortedByDescending { usiPersona.getValue(it.id) }.take(MAX_CHIP)
+        return tutte to recenti
+    }
     private val nomeConto = contiUsabili.associate { it.id to it.name }
     private val valuta = conti.associate { it.id to it.currency }
     private val categoriaPerId = categorie.associateBy { it.id }
@@ -263,6 +291,10 @@ internal class Dati(
     private val suggeriti = mutableMapOf<TxKind, List<PlaceChip>>()
 
     fun nomeConto(id: String?): String? = id?.let { nomeConto[it] }
+
+    /** Il nome della persona [id] (anche nascosta, anche creata dal chip); null se non è una persona. */
+    fun nomePersona(id: String?, extra: List<AccountEntity>): String? =
+        (persone + extra).firstOrNull { it.id == id }?.name
 
     /**
      * La categoria [id] se è una figlia visibile del tipo [kind], con la principale visibile (come
@@ -432,6 +464,7 @@ internal class Dati(
             nascondi = r.hideAmount,
             arrivo = r.destinationAmount?.let(::inputDi),
             fuso = r.utcOffset,
+            debtPersonId = r.sourceAccountId.takeIf { r.type == TxKind.EXPENSE.code && it in idPersone },
             fusoAuto = r.utcOffset == offsetMinuti(FUSO_PREDEFINITO, r.time),
             foto = r.picturesList().size,
             fotoPercorsi = r.picturesList().mapNotNull { SignedUrls.path(it.originalUrl) },
@@ -446,13 +479,15 @@ internal class Dati(
  * Con [editLocalId] è il modulo di modifica di quella transazione (si salva con [saveEdit]).
  */
 class AmountViewModel(
-    db: FinanzeDatabase,
+    private val db: FinanzeDatabase,
     private val writer: LocalWriter,
     private val clock: () -> Long,
     val zone: ZoneId,
     prefill: QuickEntry?,
     initialKind: TxKind,
     private val editLocalId: String? = null,
+    /** "Segna debito": la spesa nasce pagata da questa persona. */
+    private val personId: String? = null,
 ) : ViewModel() {
 
     private val editing = editLocalId != null
@@ -466,13 +501,16 @@ class AmountViewModel(
     private val scelte = MutableStateFlow(Scelte(tipoIniziale))
     private var salvato = false
 
+    /** Persone create dal chip Debito mentre il modulo è aperto: i dati si leggono una volta sola. */
+    private val nuovePersone = MutableStateFlow<List<AccountEntity>>(emptyList())
+
     /** Ora dei suggerimenti, per l'etichetta "suggeriti per le 9:41". */
     val suggestedAt: String = ORA_MINUTI.format(Instant.ofEpochSecond(apertura).atZone(zone))
 
     /** In modifica: la riga da modificare non c'è o non si è potuta leggere. */
     private val nonTrovata = MutableStateFlow(false)
 
-    val ui: StateFlow<AmountUi> = combine(dati, scelte, nonTrovata) { d, s, n -> risolvi(d, s).copy(notFound = n) }
+    val ui: StateFlow<AmountUi> = combine(dati, scelte, nonTrovata, nuovePersone) { d, s, n, p -> risolvi(d, s, p).copy(notFound = n) }
         .stateIn(viewModelScope, SharingStarted.Eagerly, risolvi(null, scelte.value))
 
     val choices: StateFlow<AmountChoices> = combine(dati, scelte) { d, s ->
@@ -512,15 +550,21 @@ class AmountViewModel(
             } else {
                 d.predefinite(Scelte(s.kind, accountId = d.contoPredefinito(), item = s.item))
             }
-            base.copy(input = s.input, time = s.time, ieri = s.ieri, note = s.note)
+            base.copy(input = s.input, time = s.time, ieri = s.ieri, note = s.note).let { b ->
+                // "Segna debito": uscita pagata dalla persona
+                if (personId != null && b.kind == TxKind.EXPENSE) b.copy(debtPersonId = personId, accountId = personId) else b
+            }
         }
         caricate = scelte.value
         dati.value = d
     }
 
-    private fun risolvi(d: Dati?, s: Scelte): AmountUi {
+    private fun risolvi(d: Dati?, s: Scelte, extra: List<AccountEntity> = nuovePersone.value): AmountUi {
         val categoria = d?.categoria(s.categoryId, s.kind)
-        val conto = d?.nomeConto(s.accountId)?.let { s.accountId }
+        // Con il chip Debito il conto è quello della persona (che non è fra i conti usabili)
+        val nomePersona = s.debtPersonId?.takeIf { s.kind == TxKind.EXPENSE }?.let { d?.nomePersona(it, extra) }
+        val conto = if (nomePersona != null) s.debtPersonId else d?.nomeConto(s.accountId)?.let { s.accountId }
+        val (persone, recenti) = d?.persone(extra) ?: (emptyList<PersonRow>() to emptyList())
         val arrivo = d?.nomeConto(s.destinationId)?.let { s.destinationId }
         val scelto = when (s.kind) {
             TxKind.EXPENSE -> s.luogo
@@ -558,7 +602,7 @@ class AmountViewModel(
             category = nodo?.first,
             categoryParentName = nodo?.second,
             accountId = conto,
-            accountName = d?.nomeConto(conto),
+            accountName = nomePersona ?: d?.nomeConto(conto),
             destinationAccountId = arrivo,
             time = s.time,
             yesterday = s.ieri,
@@ -577,6 +621,10 @@ class AmountViewModel(
             showShop = editing && caricate?.luogo != null,
             shopId = negozio,
             shopName = negozio?.let { if (it == NEW_PLACE_ID) s.nuovoNome else d?.chip(TxKind.EXPENSE, it)?.name },
+            debtPersonName = nomePersona,
+            debtPersonId = s.debtPersonId.takeIf { nomePersona != null },
+            debtPeople = persone,
+            debtRecent = recenti,
         )
     }
 
@@ -620,7 +668,10 @@ class AmountViewModel(
             if (s.kind == k) return@update s
             if (editing) {
                 val categoria = s.categoryId?.takeIf { d?.categoria(it, k) != null }
-                return@update s.copy(kind = k, categoryId = categoria, categoriaScelta = categoria != null, limiteTag = false)
+                return@update s.copy(
+                    kind = k, categoryId = categoria, categoriaScelta = categoria != null, limiteTag = false,
+                    debtPersonId = s.debtPersonId.takeIf { k == TxKind.EXPENSE },
+                )
             }
             val nuovo = Scelte(
                 k, input = s.input, time = s.time, ieri = s.ieri, item = s.item, note = s.note,
@@ -640,6 +691,45 @@ class AmountViewModel(
             id in s.tagScelti -> s.copy(tagScelti = s.tagScelti - id, limiteTag = false)
             s.numeroTag() >= MAX_TAG -> s.copy(limiteTag = true)
             else -> s.copy(tagScelti = s.tagScelti + id, limiteTag = false)
+        }
+    }
+
+    /**
+     * Chip Debito (solo uscite): la spesa è pagata dalla persona [id] e l'origine è il suo conto; null toglie la persona
+     * e torna il conto predefinito. Un id che non è una persona è ignorato.
+     */
+    fun selectDebtPerson(id: String?) {
+        val d = dati.value ?: return
+        scelte.update { s ->
+            when {
+                s.kind != TxKind.EXPENSE -> s
+                id == null -> s.copy(
+                    debtPersonId = null,
+                    accountId = if (s.accountId == s.debtPersonId) d.contoPredefinito() else s.accountId,
+                )
+                d.nomePersona(id, nuovePersone.value) == null -> s
+                else -> s.copy(debtPersonId = id, accountId = id)
+            }
+        }
+    }
+
+    /**
+     * Crea la persona [name] con i valori predefiniti (come da "Nuova persona") e la sceglie. Se una persona con quel nome
+     * c'è già, sceglie quella.
+     */
+    fun addDebtPerson(name: String) {
+        val d = dati.value ?: return
+        viewModelScope.launch {
+            val esito = writer.createPerson(PersonData(name.trim()))
+            val id = when (esito) {
+                is PersonResult.Saved -> esito.id.also { nuova ->
+                    db.accountDao().byId(nuova)?.let { p -> nuovePersone.update { it + p } }
+                }
+                PersonResult.NameTaken -> d.persone(nuovePersone.value).first
+                    .firstOrNull { foldText(it.name) == foldText(name.trim()) }?.id
+                PersonResult.Failed -> null
+            }
+            if (id != null) selectDebtPerson(id)
         }
     }
 
@@ -769,6 +859,7 @@ class AmountViewModel(
                 newPlace = nuovoNegozio,
                 hideAmount = s.nascondi,
                 destinationAmountCents = ui.destinationInput?.cents.takeIf { s.kind == TxKind.TRANSFER },
+                personId = s.debtPersonId.takeIf { ui.debtPersonName != null },
             ),
         )
         if (localId == null) salvato = false
@@ -825,8 +916,9 @@ class AmountViewModel(
             clock: () -> Long = { System.currentTimeMillis() / 1000 },
             zone: ZoneId = ZoneId.systemDefault(),
             editLocalId: String? = null,
+            personId: String? = null,
         ): ViewModelProvider.Factory = viewModelFactory {
-            initializer { AmountViewModel(db, writer, clock, zone, prefill, initialKind, editLocalId) }
+            initializer { AmountViewModel(db, writer, clock, zone, prefill, initialKind, editLocalId, personId) }
         }
     }
 }

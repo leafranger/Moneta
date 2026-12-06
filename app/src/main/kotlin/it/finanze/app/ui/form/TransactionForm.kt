@@ -25,6 +25,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
 import androidx.compose.material.icons.rounded.CalendarMonth
 import androidx.compose.material.icons.rounded.Check
+import androidx.compose.material.icons.rounded.Person
 import androidx.compose.material.icons.rounded.Public
 import androidx.compose.material.icons.rounded.Schedule
 import androidx.compose.material.icons.rounded.Storefront
@@ -238,7 +239,19 @@ fun TransactionForm(
                     }
                 }
             } else {
-                Gruppo("Conto") { Scelte(choices.accounts, ui.accountId, actions.onAccount) }
+                if (ui.debtPersonName != null) {
+                    // Con il chip Debito il conto è quello della persona: non si apre
+                    Gruppo("Conto") {
+                        RigaScelta(
+                            icona = { CategoryIcon(Icons.Rounded.Person, null) },
+                            titolo = ui.debtPersonName,
+                            sotto = "Ha pagato lei",
+                            onClick = {},
+                        )
+                    }
+                } else {
+                    Gruppo("Conto") { Scelte(choices.accounts, ui.accountId, actions.onAccount) }
+                }
             }
         }
         if (FormRow.WHEN in rows) {

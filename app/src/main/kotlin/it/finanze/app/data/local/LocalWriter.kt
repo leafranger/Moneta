@@ -48,6 +48,11 @@ data class NewTransaction(
     val hideAmount: Boolean = false,
     /** Importo di arrivo di un trasferimento tra valute diverse; null = uguale a [amountCents]. */
     val destinationAmountCents: Long? = null,
+    /**
+     * Spesa pagata da una persona (conto Credito, anche con l'id locale): il suo conto diventa l'origine e la spesa
+     * prende il tag della persona nel gruppo "Con chi", se esiste.
+     */
+    val personId: String? = null,
 )
 
 /**
@@ -145,7 +150,22 @@ class LocalWriter(
      */
     suspend fun save(tx: NewTransaction): String? {
         val db = db() ?: return null
-        return db.withTransaction { insertTransaction(db, tx, clock()) }
+        return db.withTransaction {
+            val now = clock()
+            val person = tx.personId?.let { id ->
+                db.accountDao().byId(currentAccountId(db, id))?.takeIf { it.category == PERSON_CATEGORY }
+                    ?: return@withTransaction null
+            }
+            val full = if (person == null) {
+                tx
+            } else {
+                tx.copy(
+                    sourceAccountId = person.id,
+                    tagIds = (tx.tagIds + listOfNotNull(PersonTags(db, now).tagOf(person.name))).distinct(),
+                )
+            }
+            insertTransaction(db, full, now)
+        }
     }
 
     /** Scrive la transazione nuova [tx] e la sua riga `create_transaction`; restituisce il localId. */
