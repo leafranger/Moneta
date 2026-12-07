@@ -42,6 +42,9 @@ class FakeServer(var now: Long = 0) : RemoteSource, RemoteWriter {
 
     val accounts = mutableListOf<AccountDto>()
 
+    /** Modelli e ricorrenze sul server (`transaction/templates/list.json`). */
+    val templateList = mutableListOf<TemplateDto>()
+
     /** Richieste di creazione di conti ricevute, nell'ordine. */
     val accountRequests = mutableListOf<AccountCreateDto>()
 
@@ -77,6 +80,12 @@ class FakeServer(var now: Long = 0) : RemoteSource, RemoteWriter {
      * seconda eliminazione trova la transazione già eliminata.
      */
     var listBothLegs = false
+
+    /**
+     * Se vero, l'elenco delle transazioni di un conto le dà tutte, di qualunque conto: come il server v2.2.0 quando
+     * `account_ids` è vuoto o "0" e il filtro sparisce.
+     */
+    var listIgnoresAccount = false
 
     /** Se vero, la risposta di modify non ha le foto (come potrebbe fare modify.json v2.2.0); il server le tiene. */
     var modifyResponseWithoutPictures = false
@@ -120,7 +129,7 @@ class FakeServer(var now: Long = 0) : RemoteSource, RemoteWriter {
     override suspend fun categories() = emptyList<CategoryDto>()
     override suspend fun tags() = tags.toList()
     override suspend fun tagGroups() = tagGroups.toList()
-    override suspend fun templates(type: TemplateType) = emptyList<TemplateDto>()
+    override suspend fun templates(type: TemplateType) = templateList.filter { it.templateType == type }
 
     override suspend fun transactionsBetween(start: Long, end: Long): List<TransactionDto> {
         listCalls++
@@ -134,7 +143,7 @@ class FakeServer(var now: Long = 0) : RemoteSource, RemoteWriter {
         listCalls++
         val behaviour = onList()
         if (behaviour is Behaviour.Throw) throw behaviour.e
-        val found = transactions.filter { it.sourceAccountId == id || it.destinationAccountId == id }
+        val found = if (listIgnoresAccount) transactions.toList() else transactions.filter { it.sourceAccountId == id || it.destinationAccountId == id }
         return if (listBothLegs) found.flatMap { if (it.type == TxType.TRANSFER) listOf(it, it) else listOf(it) } else found
     }
 
@@ -190,7 +199,8 @@ class FakeServer(var now: Long = 0) : RemoteSource, RemoteWriter {
 
     /**
      * Come il server vero (DeleteAccount v2.2.0): un conto inesistente dà 204001; uno usato da transazioni diverse dalla
-     * correzione del saldo iniziale, o da più di una correzione, dà 204013.
+     * correzione del saldo iniziale, o da più di una correzione, o da un modello o una ricorrenza attiva (scheduledStatus 1),
+     * dà 204013.
      */
     override suspend fun deleteAccount(id: String): Unit = writing {
         deleteAccountCalls++
@@ -202,6 +212,11 @@ class FakeServer(var now: Long = 0) : RemoteSource, RemoteWriter {
         if (used.any { it.type != TxType.MODIFY_BALANCE } || used.size > 1) {
             throw EzbException.Api(ACCOUNT_IN_USE, "account is in use and cannot be deleted", 400)
         }
+        val template = templateList.any {
+            (it.sourceAccountId == id || it.destinationAccountId == id) &&
+                (it.templateType == TemplateType.NORMAL || it.scheduledStatus == 1)
+        }
+        if (template) throw EzbException.Api(ACCOUNT_IN_USE, "account is in use and cannot be deleted", 400)
         accounts.removeAll { it.id == id }
         if (behaviour == Behaviour.SaveThenTimeout) throw timeout()
     }

@@ -244,7 +244,7 @@ fun TransactionForm(
             } else {
                 // Con una persona del Debito nessun conto è scelto: il conto è quello della persona
                 Gruppo("Conto") {
-                    Scelte(choices.accounts, ui.accountId.takeIf { ui.debtPersonName == null }, actions.onAccount) {
+                    Scelte(contoChoices(choices.accounts), ui.accountId.takeIf { ui.debtPersonName == null }, actions.onAccount) {
                         val apriDebito = actions.onOpenDebt
                         if (ui.kind == TxKind.EXPENSE && apriDebito != null) {
                             MonetaChip(
@@ -552,3 +552,9 @@ private fun Scelte(
         finale()
     }
 }
+
+/**
+ * I conti della riga Conto (uscite, entrate): senza persone. Una spesa "Segna debito" in modifica tiene la persona fra
+ * le scelte (serve a Da / A dei trasferimenti), ma qui si vede solo nel chip "Debito · nome".
+ */
+internal fun contoChoices(accounts: List<Option>): List<Option> = accounts.filterNot { it.person }

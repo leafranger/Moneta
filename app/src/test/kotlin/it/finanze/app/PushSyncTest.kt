@@ -43,6 +43,8 @@ import it.finanze.ezb.dto.AccountDto
 import it.finanze.ezb.dto.GeoLocationDto
 import it.finanze.ezb.dto.PictureDto
 import it.finanze.ezb.dto.TagDto
+import it.finanze.ezb.dto.TemplateDto
+import it.finanze.ezb.dto.TemplateType
 import it.finanze.ezb.dto.TransactionCreateDto
 import it.finanze.ezb.dto.TransactionDto
 import it.finanze.ezb.dto.TxType
@@ -1816,10 +1818,14 @@ class PushSyncTest {
         val riga = db.outboxDao().byEntityOp("80", OutboxOp.DELETE_ACCOUNT)!!
         assertEquals(OutboxStatus.FAILED, riga.status)
         assertEquals(
-            "«Ugo» ha movimenti sul server più vecchi di quelli sul telefono: eliminala di nuovo e scegli Elimina storico.",
+            "ha movimenti sul server più vecchi di quelli sul telefono: eliminala di nuovo e scegli Elimina storico.",
             riga.lastError,
         )
-        assertTrue(db.metadataDao().get(MetaKeys.LAST_PUSH_ERROR)!!.startsWith("Persona «Ugo»: "))
+        // L'etichetta ha già il nome: il motivo non lo ripete
+        assertEquals(
+            "Persona «Ugo»: ha movimenti sul server più vecchi di quelli sul telefono: eliminala di nuovo e scegli Elimina storico.",
+            db.metadataDao().get(MetaKeys.LAST_PUSH_ERROR),
+        )
         assertTrue(server.accounts.any { it.id == "80" })
         assertEquals(0, server.deleteCalls)
         // La volta dopo il cestino propone "Elimina storico"
@@ -1855,5 +1861,103 @@ class PushSyncTest {
         assertTrue(server.accounts.none { it.id == "80" })
         assertNull(db.transactionDao().byLocalId(movimento))
         assertEquals(0, db.outboxDao().countActive())
+    }
+    @Test
+    fun purgeNonEliminaMovimentiDiAltri() = runBlocking {
+        ugoSulServer()
+        movimentoConUgo("601", time = 1_500_000_000, sulTelefono = false)
+        // Una spesa di Contanti che con Ugo non c'entra: un elenco senza filtro la restituirebbe
+        server.transactions += TransactionDto(
+            id = "650", type = TxType.EXPENSE, categoryId = "40", time = 1_600_000_000, sourceAccountId = "2", sourceAmount = 100,
+        )
+        server.listIgnoresAccount = true
+        assertEquals(PersonDeleteResult.Deleted, writer().deletePerson("80", withHistory = true))
+
+        assertEquals(SyncState.Done(now), sync().push())
+
+        assertEquals(listOf("650"), server.transactions.map { it.id })
+        assertTrue(server.accounts.none { it.id == "80" })
+        assertNull(db.accountDao().byId("80"))
+    }
+
+    /** Un modello (o una ricorrenza, con [stato]) che trasferisce da Contanti a Ugo. */
+    private fun modelloConUgo(tipo: TemplateType = TemplateType.NORMAL, stato: Int? = null) {
+        server.templateList += TemplateDto(
+            id = "t1", type = TxType.TRANSFER, sourceAccountId = "2", destinationAccountId = "80", sourceAmount = 300,
+            templateType = tipo, name = "Rata", scheduledStatus = stato,
+        )
+    }
+
+    /** La `delete_account` di Ugo è ferma per il modello, e sul server non è cambiato nulla. */
+    private suspend fun fermaPerIlModello() {
+        val riga = db.outboxDao().byEntityOp("80", OutboxOp.DELETE_ACCOUNT)!!
+        assertEquals(OutboxStatus.FAILED, riga.status)
+        assertEquals(
+            "Persona «Ugo»: è usata da un modello o una ricorrenza in ezBookkeeping: toglila da lì e riprova.",
+            db.metadataDao().get(MetaKeys.LAST_PUSH_ERROR),
+        )
+        assertEquals(0, server.deleteCalls)
+        assertEquals(0, server.deleteAccountCalls)
+        assertTrue(server.accounts.any { it.id == "80" })
+        // Non è il caso "Elimina storico": lo storico non c'entra
+        assertEquals(PersonMovements(0, olderOnServer = false), writer().personMovements("80"))
+    }
+
+    @Test
+    fun modelloBloccaSenzaPurge() = runBlocking {
+        ugoSulServer()
+        modelloConUgo()
+        assertEquals(PersonDeleteResult.Deleted, writer().deletePerson("80", withHistory = false))
+
+        assertEquals(SyncState.Done(now), sync().push())
+
+        fermaPerIlModello()
+    }
+
+    @Test
+    fun ricorrenzaBloccaAncheLaPurge() = runBlocking {
+        ugoSulServer()
+        modelloConUgo(TemplateType.SCHEDULE, stato = 1)
+        movimentoConUgo("601", time = 1_500_000_000, sulTelefono = false)
+        assertEquals(PersonDeleteResult.Deleted, writer().deletePerson("80", withHistory = true))
+
+        assertEquals(SyncState.Done(now), sync().push())
+
+        fermaPerIlModello()
+        // Lo storico sul server resta tutto
+        assertEquals(listOf("601"), server.transactions.map { it.id })
+    }
+
+    @Test
+    fun ricorrenzaScadutaNonBlocca() = runBlocking {
+        ugoSulServer()
+        modelloConUgo(TemplateType.SCHEDULE, stato = 3)
+        assertEquals(PersonDeleteResult.Deleted, writer().deletePerson("80", withHistory = false))
+
+        assertEquals(SyncState.Done(now), sync().push())
+
+        assertTrue(server.accounts.none { it.id == "80" })
+        assertNull(db.accountDao().byId("80"))
+    }
+
+    @Test
+    fun eliminazioneArrivataSenzaRispostaContaComeFatta() = runBlocking {
+        ugoSulServer()
+        assertEquals(PersonDeleteResult.Deleted, writer().deletePerson("80", withHistory = false))
+        server.onDeleteAccount = { Behaviour.SaveThenTimeout }
+
+        // Il server elimina il conto, ma la risposta non arriva
+        assertEquals(SyncState.Offline, sync().push())
+        assertTrue(server.accounts.none { it.id == "80" })
+        assertEquals(OutboxStatus.PENDING, db.outboxDao().byEntityOp("80", OutboxOp.DELETE_ACCOUNT)!!.status)
+
+        // Al nuovo tentativo il server risponde 204001: vale come fatto
+        server.onDeleteAccount = { Behaviour.Ok }
+        assertEquals(SyncState.Done(now), sync().push())
+
+        assertEquals(2, server.deleteAccountCalls)
+        assertNull(db.accountDao().byId("80"))
+        assertNull(db.outboxDao().byEntity("80"))
+        assertNull(db.metadataDao().get(MetaKeys.LAST_PUSH_ERROR))
     }
 }

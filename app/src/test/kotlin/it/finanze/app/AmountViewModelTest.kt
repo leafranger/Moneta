@@ -23,6 +23,7 @@ import it.finanze.app.ui.amount.epochAt
 import it.finanze.app.ui.amount.saveMessage
 import it.finanze.app.ui.amount.whenText
 import it.finanze.app.ui.components.TxKind
+import it.finanze.app.ui.form.contoChoices
 import java.time.LocalDate
 import java.time.ZoneId
 import java.time.ZoneOffset
@@ -143,7 +144,11 @@ class AmountViewModelTest {
         seminaPersone()
         val vm = vm()
         val ui = vm.attendi { it.debtPeople.isNotEmpty() }
-        assertEquals(listOf("c1", "c2"), vm.choices.value.accounts.map { it.id })
+        // Le scelte arrivano su un altro flusso: si aspettano loro, non solo lo stato
+        val scelte = withContext(Dispatchers.Default) {
+            withTimeoutOrNull(5_000) { vm.choices.first { it.accounts.isNotEmpty() } }
+        }!!
+        assertEquals(listOf("c1", "c2"), scelte.accounts.map { it.id })
         assertEquals(listOf("Alberto", "Carla", "Zeno"), ui.debtPeople.map { it.name })
         assertNull(ui.debtPersonName)
     }
@@ -227,6 +232,19 @@ class AmountViewModelTest {
         vm.selectDebtPerson(null)
         val dopo = vm.attendi { it.debtPersonName == null }
         assertEquals("c1", dopo.accountId)
+    }
+
+    @Test
+    fun personaInModificaSoloNelChipDebito() = runTest {
+        seminaPersone()
+        storico(tx("m1", 3, 18, "conad", importo = 250, cat = "spesa", conto = "p1"))
+        val vm = vm(editLocalId = "m1")
+        val scelte = withContext(Dispatchers.Default) {
+            withTimeoutOrNull(5_000) { vm.choices.first { s -> s.accounts.any { it.id == "p1" } } }
+        }!!
+        // Alberto resta fra le scelte (Da / A dei trasferimenti), ma la riga Conto lo mostra solo come "Debito · Alberto"
+        assertEquals(listOf("p1"), scelte.accounts.filter { it.person }.map { it.id })
+        assertEquals(listOf("c1", "c2"), contoChoices(scelte.accounts).map { it.id })
     }
 
     @Test

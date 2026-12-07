@@ -38,21 +38,34 @@ import it.finanze.ezb.dto.AccountModifyDto
 import it.finanze.ezb.dto.CustomIconDto
 import it.finanze.ezb.dto.PictureDto
 import it.finanze.ezb.dto.TagDto
+import it.finanze.ezb.dto.TemplateType
 import it.finanze.ezb.dto.TransactionDto
 import it.finanze.ezb.dto.TxType
 import java.io.IOException
 import kotlin.coroutines.cancellation.CancellationException
 
-/** Fine del motivo di [personInUseMessage]: lo riconosce [isPersonInUse]. */
+/**
+ * Fine di [PERSON_IN_USE_MESSAGE]: lo riconosce [isPersonInUse], anche nelle righe di prima, che iniziavano con il nome
+ * della persona.
+ */
 private const val IN_USE_TAIL = ": eliminala di nuovo e scegli Elimina storico."
 
 /**
- * Il motivo di una `delete_account` senza "Elimina storico" rifiutata dal server perché la persona [name] ha ancora
- * transazioni (204013): di solito più vecchie della finestra del telefono, che quindi non le conosce.
+ * Il motivo di una `delete_account` senza "Elimina storico" rifiutata dal server perché la persona ha ancora
+ * transazioni (204013): di solito più vecchie della finestra del telefono, che quindi non le conosce. Segue l'etichetta
+ * "Persona «nome»", quindi non ripete il nome.
  */
-fun personInUseMessage(name: String) = "«$name» ha movimenti sul server più vecchi di quelli sul telefono$IN_USE_TAIL"
+const val PERSON_IN_USE_MESSAGE =
+    "ha movimenti sul server più vecchi di quelli sul telefono: eliminala di nuovo e scegli Elimina storico."
 
-/** Vero se [row] è una `delete_account` ferma per [personInUseMessage]: va rifatta con "Elimina storico". */
+/**
+ * Il motivo di una `delete_account` ferma perché un modello o una ricorrenza attiva del server usa la persona: il
+ * server la rifiuterebbe (204013) anche senza storico. Non è il caso "Elimina storico" ([isPersonInUse] è falso).
+ */
+const val PERSON_IN_TEMPLATE_MESSAGE =
+    "è usata da un modello o una ricorrenza in ezBookkeeping: toglila da lì e riprova."
+
+/** Vero se [row] è una `delete_account` ferma per [PERSON_IN_USE_MESSAGE]: va rifatta con "Elimina storico". */
 fun isPersonInUse(row: OutboxEntity): Boolean =
     row.op == OutboxOp.DELETE_ACCOUNT && row.status == OutboxStatus.FAILED && row.lastError?.endsWith(IN_USE_TAIL) == true
 
@@ -411,11 +424,14 @@ class PushSync(
 
     /**
      * Eliminazione di una persona già sul server (ritocchi dei Debiti). Aspetta che le eliminazioni dei suoi movimenti
-     * in coda siano finite. Con [PURGE_HISTORY] elimina prima sul server ogni transazione della persona tranne le
-     * correzioni di saldo, anche quelle che il telefono non ha; poi elimina il conto. "Non trovata" vale come fatto
+     * in coda siano finite. Se un modello o una ricorrenza attiva del server usa la persona ([usedByTemplate]) la riga
+     * si ferma con [PERSON_IN_TEMPLATE_MESSAGE] prima di eliminare qualsiasi cosa: il server rifiuterebbe comunque il
+     * conto. Con [PURGE_HISTORY] elimina prima sul server ogni transazione della persona tranne le correzioni di saldo,
+     * anche quelle che il telefono non ha (solo quelle che usano davvero il conto: un elenco senza filtro non deve
+     * svuotare il registro); poi elimina il conto. "Non trovata" vale come fatto
      * (una gamba di un trasferimento già eliminata con l'altra, un conto già eliminato), quindi si può ripetere e non
      * resta mai con esito sconosciuto. Fatto, la persona sparisce dal telefono ([removeAccount]). Senza pulizia, un
-     * conto ancora usato sul server (204013) ferma la riga con [personInUseMessage]: va rifatta con "Elimina storico".
+     * conto ancora usato sul server (204013) ferma la riga con [PERSON_IN_USE_MESSAGE]: va rifatta con "Elimina storico".
      */
     private suspend fun pushAccountDelete(row: OutboxEntity, round: Round): Step {
         val account = db.accountDao().byId(row.entityId)
@@ -429,8 +445,16 @@ class PushSync(
         val sent = markProcessing(row) ?: return Step.Next
         val purge = sent.clientSessionId == PURGE_HISTORY
         try {
+            if (usedByTemplate(account.id)) {
+                fail(sent, label, PERSON_IN_TEMPLATE_MESSAGE, round)
+                return Step.Next
+            }
             if (purge) {
-                for (tx in read.transactionsOfAccount(account.id).filter { it.type != TxType.MODIFY_BALANCE }) {
+                val history = read.transactionsOfAccount(account.id).filter {
+                    it.type != TxType.MODIFY_BALANCE &&
+                        (it.sourceAccountId == account.id || it.destinationAccountId == account.id)
+                }
+                for (tx in history) {
                     try {
                         write.deleteTransaction(tx.id)
                     } catch (e: EzbException.Api) {
@@ -445,7 +469,7 @@ class PushSync(
             }
         } catch (e: EzbException) {
             if (!purge && (e as? EzbException.Api)?.errorCode == ACCOUNT_IN_USE) {
-                fail(sent, label, personInUseMessage(account.name), round)
+                fail(sent, label, PERSON_IN_USE_MESSAGE, round)
                 return Step.Next
             }
             return outcome(sent, label, e, round)
@@ -463,6 +487,17 @@ class PushSync(
         }
         return Step.Next
     }
+
+    /**
+     * Vero se un modello, o una ricorrenza attiva, del server usa il conto [accountId]: `DeleteAccount` v2.2.0 lo
+     * rifiuta con 204013 come un conto con transazioni (services/accounts.go). Si legge dal server e non dalla copia sul
+     * telefono, che si aggiorna solo con il download e non sa di un modello creato dopo.
+     */
+    private suspend fun usedByTemplate(accountId: String): Boolean =
+        (read.templates(TemplateType.NORMAL) + read.templates(TemplateType.SCHEDULE)).any {
+            (it.sourceAccountId == accountId || it.destinationAccountId == accountId) &&
+                (it.templateType == TemplateType.NORMAL || it.scheduledStatus !in INACTIVE_SCHEDULES)
+        }
 
     /** Vero se un movimento della persona [accountId] ha la sua eliminazione ancora in coda o in invio. */
     private suspend fun waitsForMovementDeletes(accountId: String): Boolean =
@@ -1060,6 +1095,9 @@ class PushSync(
 
         /** `ErrAccountInUseCannotBeDeleted` (204013, v2.2.0): il conto ha ancora transazioni (o un template). */
         private const val ACCOUNT_IN_USE = 204013
+
+        /** `scheduledStatus` di una ricorrenza che non blocca l'eliminazione di un conto: 2 disattivata, 3 scaduta. */
+        private val INACTIVE_SCHEDULES = setOf(2, 3)
 
         /**
          * Data del saldo iniziale di una persona nuova: 2000-01-01 00:00 UTC. Il server (v2.2.0) rifiuta ogni movimento

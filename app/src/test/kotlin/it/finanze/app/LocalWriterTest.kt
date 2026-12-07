@@ -33,7 +33,7 @@ import it.finanze.app.data.local.TransactionEntity
 import it.finanze.app.data.local.serverVersion
 import it.finanze.app.data.remote.baseHash
 import it.finanze.app.data.remote.toSnapshot
-import it.finanze.app.sync.personInUseMessage
+import it.finanze.app.sync.PERSON_IN_USE_MESSAGE
 import it.finanze.ezb.dto.TransactionDto
 import it.finanze.ezb.dto.TxType
 import kotlinx.coroutines.flow.first
@@ -1241,7 +1241,7 @@ class LocalWriterTest {
         db.outboxDao().insert(
             OutboxEntity(
                 op = OutboxOp.DELETE_ACCOUNT, entityId = "70", status = OutboxStatus.FAILED,
-                lastError = personInUseMessage("Alberto"), createdAt = 1, updatedAt = 1,
+                lastError = PERSON_IN_USE_MESSAGE, createdAt = 1, updatedAt = 1,
             ),
         )
 
@@ -1254,5 +1254,19 @@ class LocalWriterTest {
         assertEquals(OutboxOp.DELETE_ACCOUNT, riga.op)
         assertEquals("purge", riga.clientSessionId)
         assertNull(riga.lastError)
+    }
+    @Test
+    fun personaLocaleForseGiaSulServerDaBusy() = runBlocking {
+        db.seedReceipt()
+        val w = persone("p1", "p2", "p3")
+        val ugo = (w.createPerson(PersonData("Ugo")) as PersonResult.Saved).id
+        // L'invio della creazione ha avuto esito sconosciuto: Ugo potrebbe già essere sul server
+        val creazione = db.outboxDao().byEntityOp(ugo, OutboxOp.CREATE_ACCOUNT)!!
+        db.outboxDao().update(creazione.copy(status = OutboxStatus.PENDING, ambiguousSince = 5))
+        val prima = statoDb()
+
+        assertEquals(PersonDeleteResult.Busy, w.deletePerson(ugo, withHistory = true))
+
+        assertEquals(prima, statoDb())
     }
 }

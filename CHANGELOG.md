@@ -14,10 +14,11 @@ Le note di ogni versione diventano il testo della release su GitHub e compaiono 
 ### Correzioni
 - Debiti: le card mostrano solo il nome e il saldo, e il selettore Saldo / A–Z è più piccolo.
 - Pagina della persona: "Ti deve" / "Gli devi" sopra il saldo, senza ripetere il numero. Debito è rosso, Credito lime, e Segna debito ha una riga sua.
-- "+ Importo": il pulsante di conferma si vede di nuovo. "Debito" ora è una scelta nella riga Conto dei Dettagli e della pagina Modifica, solo per le uscite, e apre l'elenco delle persone.
+- "+ Importo": il pulsante di conferma si vede di nuovo. "Debito" ora è una scelta nella riga Conto dei Dettagli e della pagina Modifica, solo per le uscite, e apre l'elenco delle persone. Modificando una spesa "Segna debito" la persona compare solo come "Debito · nome", non due volte.
 
 ### Da sapere
 - Eliminare lo storico di una persona cambia i saldi dei conti usati e toglie le sue spese "Segna debito" dalle uscite. Non si può annullare.
+- Una persona usata da un modello o da una ricorrenza attiva di ezBookkeeping non si elimina, nemmeno con "Elimina storico": Moneta lo dice prima di toccare qualsiasi cosa. Toglila dal modello o dalla ricorrenza e riprova.
 
 ## [0.4.0] - 2026-12-06
 

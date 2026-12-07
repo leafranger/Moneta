@@ -117,8 +117,8 @@ data class AmountUi(
     val debtRecent: List<PersonRow> = emptyList(),
 )
 
-/** Voce selezionabile nei Dettagli (un conto, un tag). */
-data class Option(val id: String, val name: String)
+/** Voce selezionabile nei Dettagli (un conto, un tag). [person] è vero per il conto di una persona. */
+data class Option(val id: String, val name: String, val person: Boolean = false)
 
 /** Un gruppo di tag del server con i suoi tag visibili; "Altri tag" raccoglie quelli senza gruppo. */
 data class TagSection(val groupId: String, val name: String, val tags: List<Option>)
@@ -244,7 +244,7 @@ internal class Dati(
 ) {
     val vuoto = conti.isEmpty() || categorie.isEmpty()
 
-    val contiUsabili = userAccounts(conti, tenuti).map { Option(it.id, it.name) }
+    val contiUsabili = userAccounts(conti, tenuti).map { Option(it.id, it.name, it.category == PERSON_ACCOUNT_CATEGORY) }
     private val persone = conti.filter { it.category == PERSON_ACCOUNT_CATEGORY }
     val idPersone: Set<String> = persone.map { it.id }.toSet()
     private val usiPersona: Map<String, Int> = storico

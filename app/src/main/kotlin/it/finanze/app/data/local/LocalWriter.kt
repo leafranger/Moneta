@@ -718,7 +718,8 @@ class LocalWriter(
      * Elimina la persona [id] (ritocchi dei Debiti), tutto in una transazione del database.
      * - Senza [withHistory] non cambia nulla se ha movimenti ([movementsOf]) o se il server ha già rifiutato
      *   l'eliminazione semplice ([PersonMovements.olderOnServer]): il risultato è [PersonDeleteResult.HasMovements].
-     * - Con un movimento (o la persona stessa) in invio non cambia nulla: [PersonDeleteResult.Busy].
+     * - Con un movimento (o la persona stessa) in invio non cambia nulla: [PersonDeleteResult.Busy]. Lo stesso per una
+     *   persona mai arrivata sul server la cui creazione ha avuto esito sconosciuto: potrebbe esserci già.
      * - Una persona mai arrivata sul server sparisce dal telefono con i suoi movimenti, le sue righe di coda e
      *   l'immagine dell'icona in attesa.
      * - Una persona sul server: i movimenti mai inviati spariscono, gli altri entrano in coda per l'eliminazione come
@@ -735,8 +736,10 @@ class LocalWriter(
                 return@withTransaction PersonDeleteResult.HasMovements(movements.size)
             }
             val own = if (person.pending) OutboxOp.CREATE_ACCOUNT else OutboxOp.DELETE_ACCOUNT
+            val ownRow = db.outboxDao().byEntityOp(person.id, own)
+            // Una creazione con esito sconosciuto potrebbe essere già sul server: toglierla dal telefono la perderebbe
             val sending = movements.any { db.outboxDao().byEntity(it.localId)?.status == OutboxStatus.PROCESSING } ||
-                db.outboxDao().byEntityOp(person.id, own)?.status == OutboxStatus.PROCESSING
+                ownRow?.status == OutboxStatus.PROCESSING || (person.pending && ownRow?.ambiguousSince != null)
             if (sending) return@withTransaction PersonDeleteResult.Busy
             if (person.pending) removeLocalPerson(db, person, discarded) else queuePersonDelete(db, person, withHistory, discarded)
             PersonDeleteResult.Deleted

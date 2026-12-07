@@ -18,7 +18,7 @@ L'utente ha provato la 0.4.0. Le schermate dei Debiti ripetono il numero, la rig
 ### Pagina della persona (decisioni dell'utente)
 - Sopra il saldo, in piccolo, "Ti deve" o "Gli devi" (in pari: "In pari"). Il numero compare una volta sola.
 - Pulsante **Debito rosso**, **Credito lime**. "Segna debito" va su **una riga sua**, a tutta larghezza, nel **viola primario**.
-- Dopo la matita c'è un **cestino** che elimina la persona (vedi sotto).
+- Nella pagina di modifica, che si apre con la matita, c'è un **cestino** che elimina la persona (vedi sotto).
 
 ### Eliminare una persona (decisione dell'utente: A+B)
 Il server (ezBookkeeping 2.2.0, `AccountService.DeleteAccount`) elimina un conto solo se ha al più il saldo iniziale, altrimenti risponde "conto in uso". Per questo:
