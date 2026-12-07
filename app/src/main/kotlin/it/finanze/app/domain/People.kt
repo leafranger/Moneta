@@ -17,6 +17,13 @@ fun balanceWords(shown: Long): String = when {
     else -> "in pari"
 }
 
+/** La parola sopra il saldo mostrato, senza l'importo (che sta nel numero). */
+fun balanceLabel(shown: Long): String = when {
+    shown < 0 -> "Ti deve"
+    shown > 0 -> "Gli devi"
+    else -> "In pari"
+}
+
 enum class PeopleOrder { ALPHA, BALANCE }
 
 /** Una riga della scheda Debiti; [shownCents] ha già il segno della convenzione. */
@@ -33,10 +40,11 @@ data class PersonRow(
  * Le persone (conti di categoria 6, non nascosti) nell'ordine scelto: A–Z senza maiuscole e accenti, oppure dal saldo
  * mostrato più negativo al più positivo (in cima chi ti deve di più); a parità, per nome.
  */
-fun people(accounts: List<AccountEntity>, order: PeopleOrder): List<PersonRow> {
+fun people(accounts: List<AccountEntity>, order: PeopleOrder, hideSettled: Boolean = false): List<PersonRow> {
     val righe = accounts
         .filter { !it.hidden && it.category == PERSON_ACCOUNT_CATEGORY }
         .map { PersonRow(it.id, it.name, shownBalance(it.balanceCents), personGlyph(it.icon, it.iconType), it.color, it.pending) }
+        .filter { !hideSettled || it.shownCents != 0L }
     val perNome = compareBy<PersonRow> { foldText(it.name) }
     return when (order) {
         PeopleOrder.ALPHA -> righe.sortedWith(perNome)

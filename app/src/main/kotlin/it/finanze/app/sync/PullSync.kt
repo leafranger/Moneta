@@ -112,14 +112,25 @@ class PullSync(
 
     /**
      * Le persone con una modifica in coda (`update_account`) tengono nome, icona e colore del telefono finché la
-     * modifica non arriva: altrimenti l'invio successivo rimanderebbe al server i suoi valori vecchi. Una modifica
-     * fallita non parte più da sola: vincono i valori del server.
+     * modifica non arriva: altrimenti l'invio successivo rimanderebbe al server i suoi valori vecchi. Le persone con
+     * l'eliminazione in coda (`delete_account`) restano nascoste. Una modifica o un'eliminazione fallita non parte più
+     * da sola: vincono i valori del server.
      */
     private suspend fun keepLocalEdits(accounts: List<AccountEntity>): List<AccountEntity> = accounts.map { a ->
-        val status = db.outboxDao().byEntityOp(a.id, OutboxOp.UPDATE_ACCOUNT)?.status
-        if (status != OutboxStatus.PENDING && status != OutboxStatus.PROCESSING) return@map a
-        val local = db.accountDao().byId(a.id) ?: return@map a
-        a.copy(name = local.name, icon = local.icon, iconType = local.iconType, color = local.color)
+        val edited = if (isActive(a.id, OutboxOp.UPDATE_ACCOUNT)) {
+            db.accountDao().byId(a.id)?.let { local ->
+                a.copy(name = local.name, icon = local.icon, iconType = local.iconType, color = local.color)
+            } ?: a
+        } else {
+            a
+        }
+        if (isActive(a.id, OutboxOp.DELETE_ACCOUNT)) edited.copy(hidden = true) else edited
+    }
+
+    /** Vero se il conto [id] ha una riga [op] da inviare o in invio. */
+    private suspend fun isActive(id: String, op: String): Boolean {
+        val status = db.outboxDao().byEntityOp(id, op)?.status
+        return status == OutboxStatus.PENDING || status == OutboxStatus.PROCESSING
     }
 
     /**

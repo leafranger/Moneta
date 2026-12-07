@@ -14,6 +14,8 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -29,6 +31,10 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.snapshotFlow
+import kotlinx.coroutines.launch
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -78,27 +84,36 @@ fun AccountsScreen(
     val riepilogo = remember(conti) { summarize(conti) }
     var scheda by rememberSaveable { mutableIntStateOf(0) }
     var ordine by remember { mutableStateOf(prefs.peopleOrder) }
+    var inPari by remember { mutableStateOf(prefs.hideSettledPeople) }
+    val pager = rememberPagerState(initialPage = scheda) { 2 }
+    val scope = rememberCoroutineScope()
+    // La pillola segue lo swipe; il salvataggio tiene la pagina dopo una rotazione
+    LaunchedEffect(pager) { snapshotFlow { pager.currentPage }.collect { scheda = it } }
 
     Column(modifier.fillMaxSize()) {
         MonetaTopBar("Conti", TopBarNav.MENU, onOpenMenu)
-        PillTabs(SCHEDE, selected = scheda, modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp), onSelect = { scheda = it })
-        if (scheda == 1) {
-            DebtsTab(
-                conti, ordine,
-                onOrder = { ordine = it; prefs.peopleOrder = it },
-                onOpenPerson = onOpenPerson, onNewPerson = onNewPerson,
-                modifier = Modifier.weight(1f),
-            )
-        } else if (riepilogo.accounts.isEmpty()) {
-            Box(Modifier.weight(1f).fillMaxWidth().padding(horizontal = 16.dp), contentAlignment = Alignment.Center) {
-                EmptyState(
-                    Icons.Rounded.AccountBalance,
-                    "Nessun conto",
-                    "I conti di ezBookkeeping compaiono qui dopo la prima sincronizzazione.",
+        PillTabs(SCHEDE, selected = scheda, modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp), onSelect = { if (it < 2) { scheda = it; scope.launch { pager.animateScrollToPage(it) } } })
+        HorizontalPager(pager, Modifier.weight(1f).fillMaxWidth()) { pagina ->
+            if (pagina == 1) {
+                DebtsTab(
+                    conti, ordine,
+                    onOrder = { ordine = it; prefs.peopleOrder = it },
+                    hideSettled = inPari,
+                    onHideSettled = { inPari = it; prefs.hideSettledPeople = it },
+                    onOpenPerson = onOpenPerson, onNewPerson = onNewPerson,
+                    modifier = Modifier.fillMaxSize(),
                 )
+            } else if (riepilogo.accounts.isEmpty()) {
+                Box(Modifier.fillMaxSize().padding(horizontal = 16.dp), contentAlignment = Alignment.Center) {
+                    EmptyState(
+                        Icons.Rounded.AccountBalance,
+                        "Nessun conto",
+                        "I conti di ezBookkeeping compaiono qui dopo la prima sincronizzazione.",
+                    )
+                }
+            } else {
+                Conti(riepilogo, Modifier.padding(horizontal = 16.dp))
             }
-        } else {
-            Conti(riepilogo, Modifier.padding(horizontal = 16.dp))
         }
     }
 }

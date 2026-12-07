@@ -19,6 +19,9 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.People
+import androidx.compose.material.icons.rounded.Visibility
+import androidx.compose.material.icons.rounded.VisibilityOff
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.FloatingActionButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -35,7 +38,6 @@ import androidx.compose.ui.unit.dp
 import it.finanze.app.data.local.AccountEntity
 import it.finanze.app.domain.PeopleOrder
 import it.finanze.app.domain.PersonRow
-import it.finanze.app.domain.balanceWords
 import it.finanze.app.domain.people
 import it.finanze.app.domain.personColor
 import it.finanze.app.ui.components.EmptyState
@@ -57,13 +59,16 @@ fun DebtsTab(
     accounts: List<AccountEntity>,
     order: PeopleOrder,
     onOrder: (PeopleOrder) -> Unit,
+    hideSettled: Boolean,
+    onHideSettled: (Boolean) -> Unit,
     onOpenPerson: (String) -> Unit,
     onNewPerson: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    val righe = remember(accounts, order) { people(accounts, order) }
+    val righe = remember(accounts, order, hideSettled) { people(accounts, order, hideSettled) }
+    val nessunaPersona = remember(accounts) { people(accounts, PeopleOrder.ALPHA).isEmpty() }
     Box(modifier.fillMaxSize()) {
-        if (righe.isEmpty()) {
+        if (nessunaPersona) {
             Box(Modifier.fillMaxSize().padding(horizontal = 16.dp), contentAlignment = Alignment.Center) {
                 EmptyState(Icons.Rounded.People, "Nessuna persona", "Tocca + per aggiungerne una.")
             }
@@ -72,12 +77,22 @@ fun DebtsTab(
                 Row(Modifier.fillMaxWidth().padding(top = 8.dp, bottom = 8.dp), verticalAlignment = Alignment.CenterVertically) {
                     Text("Ordina", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     Spacer(Modifier.width(12.dp))
-                    PillTabs(ORDINI, selected = order.ordinal, onSelect = { onOrder(PeopleOrder.entries[it]) })
+                    PillTabs(ORDINI, selected = order.ordinal, modifier = Modifier.weight(1f), compact = true, onSelect = { onOrder(PeopleOrder.entries[it]) })
+                    IconButton(onClick = { onHideSettled(!hideSettled) }) {
+                        if (hideSettled) Icon(Icons.Rounded.VisibilityOff, contentDescription = "Mostra le persone in pari")
+                        else Icon(Icons.Rounded.Visibility, contentDescription = "Nascondi le persone in pari")
+                    }
                 }
-                LazyColumn(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    items(righe, key = { it.id }) { RigaPersona(it) { onOpenPerson(it.id) } }
-                    // Spazio perché il pulsante non copra l'ultima riga
-                    item(key = "fondo") { Spacer(Modifier.height(88.dp)) }
+                if (righe.isEmpty()) {
+                    Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                        EmptyState(Icons.Rounded.Visibility, "Tutti in pari", "Le persone a 0 € sono nascoste: tocca l'occhio per vederle.")
+                    }
+                } else {
+                    LazyColumn(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        items(righe, key = { it.id }) { RigaPersona(it) { onOpenPerson(it.id) } }
+                        // Spazio perché il pulsante non copra l'ultima riga
+                        item(key = "fondo") { Spacer(Modifier.height(88.dp)) }
+                    }
                 }
             }
         }
@@ -112,14 +127,11 @@ private fun RigaPersona(riga: PersonRow, onClick: () -> Unit) {
         PersonIcon(riga.glyph, personColor(riga.colorHex))
         Spacer(Modifier.width(12.dp))
         Text(riga.name, style = MaterialTheme.typography.bodyLarge, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
-        Column(horizontalAlignment = Alignment.End, modifier = Modifier.padding(start = 10.dp)) {
-            val colore = balanceColor(riga.shownCents)
-            Text(
-                formatCents(riga.shownCents, signed = true),
-                style = AmountStyle.copy(fontSize = MaterialTheme.typography.bodyLarge.fontSize),
-                color = colore,
-            )
-            Text(balanceWords(riga.shownCents), style = MaterialTheme.typography.labelSmall, color = colore)
-        }
+        Text(
+            formatCents(riga.shownCents, signed = true),
+            style = AmountStyle.copy(fontSize = MaterialTheme.typography.bodyLarge.fontSize),
+            color = balanceColor(riga.shownCents),
+            modifier = Modifier.padding(start = 10.dp),
+        )
     }
 }

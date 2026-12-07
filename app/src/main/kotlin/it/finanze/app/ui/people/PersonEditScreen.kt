@@ -10,6 +10,12 @@ import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Delete
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
@@ -50,6 +56,7 @@ fun PersonEditScreen(
     vm: PersonEditViewModel,
     onClose: () -> Unit,
     onSaved: (String) -> Unit,
+    onDeleted: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val ui by vm.ui.collectAsStateWithLifecycle()
@@ -57,11 +64,17 @@ fun PersonEditScreen(
     val sessione = LocalSessionStatus.current is SessionStatus.Valid
 
     LaunchedEffect(ui.savedId) { ui.savedId?.let(onSaved) }
+    LaunchedEffect(ui.deleted) { if (ui.deleted) onDeleted() }
     LaunchedEffect(ui.notFound) { if (ui.notFound) onClose() }
 
     Surface(modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
         Column(Modifier.fillMaxSize().navigationBarsPadding()) {
             MonetaTopBar(if (ui.isNew) "Nuova persona" else "Modifica persona", TopBarNav.CLOSE, onClose) {
+                if (!ui.isNew) {
+                    IconButton(onClick = vm::askDelete) {
+                        Icon(Icons.Rounded.Delete, contentDescription = "Elimina persona", tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                }
                 TextButton(onClick = vm::save, enabled = ui.canSave) { Text("Salva", fontWeight = FontWeight.SemiBold) }
             }
             if (!ui.loaded) return@Column
@@ -120,6 +133,8 @@ fun PersonEditScreen(
         }
     }
 
+    ui.deleteStep?.let { passo -> DeleteDialog(passo, ui.name, vm) }
+
     if (tastierino) {
         KeypadSheet(
             titolo = "Saldo iniziale",
@@ -139,4 +154,41 @@ private fun segno(ui: PersonEditUi): String? = when {
     ui.negative -> "−"
     ui.balance.isZero -> null
     else -> "+"
+}
+
+/** Le finestre per eliminare la persona: senza movimenti, con movimenti, e la conferma dello storico. */
+@Composable
+private fun DeleteDialog(passo: DeleteStep, nome: String, vm: PersonEditViewModel) {
+    val rosso = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.error)
+    val annulla: @Composable () -> Unit = { TextButton(onClick = vm::dismissDelete) { Text("Annulla") } }
+    when (passo) {
+        DeleteStep.Simple -> AlertDialog(
+            onDismissRequest = vm::dismissDelete,
+            title = { Text("Eliminare $nome?") },
+            text = { Text("La persona sparisce da Moneta e da ezBookkeeping.") },
+            dismissButton = annulla,
+            confirmButton = { TextButton(onClick = vm::confirmDelete, colors = rosso) { Text("Elimina") } },
+        )
+        is DeleteStep.HasMovements -> AlertDialog(
+            onDismissRequest = vm::dismissDelete,
+            title = { Text("$nome ha dei movimenti") },
+            text = { Text("Eliminali prima dallo storico.") },
+            dismissButton = annulla,
+            confirmButton = { TextButton(onClick = vm::confirmHistory) { Text("Elimina storico") } },
+        )
+        is DeleteStep.History -> {
+            val inizio = if (passo.count > 0) {
+                "Spariscono tutti i movimenti di $nome (${passo.count} sul telefono, più quelli che il telefono non mostra) e poi la persona."
+            } else {
+                "Spariscono tutti i movimenti di $nome, anche quelli che il telefono non mostra, e poi la persona."
+            }
+            AlertDialog(
+                onDismissRequest = vm::dismissDelete,
+                title = { Text("Eliminare lo storico di $nome?") },
+                text = { Text("$inizio I saldi dei conti usati (per esempio Cash) cambiano e le spese \"Segna debito\" escono dalle uscite. Non si può annullare.") },
+                dismissButton = annulla,
+                confirmButton = { TextButton(onClick = vm::confirmDelete, colors = rosso) { Text("Elimina") } },
+            )
+        }
+    }
 }

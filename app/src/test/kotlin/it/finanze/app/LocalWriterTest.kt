@@ -21,6 +21,8 @@ import it.finanze.app.data.local.OutboxEntity
 import it.finanze.app.data.local.OutboxOp
 import it.finanze.app.data.local.OutboxStatus
 import it.finanze.app.data.local.PersonData
+import it.finanze.app.data.local.PersonDeleteResult
+import it.finanze.app.data.local.PersonMovements
 import it.finanze.app.data.local.PersonMove
 import it.finanze.app.data.local.PersonResult
 import it.finanze.app.data.local.observeAccountsWithPending
@@ -31,6 +33,7 @@ import it.finanze.app.data.local.TransactionEntity
 import it.finanze.app.data.local.serverVersion
 import it.finanze.app.data.remote.baseHash
 import it.finanze.app.data.remote.toSnapshot
+import it.finanze.app.sync.PERSON_IN_USE_MESSAGE
 import it.finanze.ezb.dto.TransactionDto
 import it.finanze.ezb.dto.TxType
 import kotlinx.coroutines.flow.first
@@ -1113,5 +1116,157 @@ class LocalWriterTest {
         w.updatePerson(ugo, PersonData("Ugo B.", icon = "pending:$seconda", iconType = 1))
         assertEquals("901", db.accountDao().byId(ugo)!!.icon)
         assertEquals(0, db.accountDao().byId(ugo)!!.iconType)
+    }
+
+    // --- Eliminare una persona (ritocchi Debiti) ---
+
+    /** Un trasferimento da Contanti ad Alberto già sul server e scaricato (`synced`). */
+    private suspend fun movimentoInviato(localId: String = "S9", remoteId: String = "r9", cents: Long = 300) =
+        db.transactionDao().insertLocal(
+            TransactionEntity(
+                localId, remoteId, TxType.TRANSFER.code, "40", 1000, 60, "2", "70", cents, cents, false, "", "",
+                SyncStatus.SYNCED, "h", 0,
+            ),
+        )
+
+    /** La correzione del saldo iniziale di Alberto: non è un movimento. */
+    private suspend fun saldoIniziale() =
+        db.transactionDao().insertLocal(
+            TransactionEntity("B1", "r1", TxType.MODIFY_BALANCE.code, "0", 500, 60, "70", null, 1000, null, false, "", "", SyncStatus.SYNCED, "h", 0),
+        )
+
+    /** Quello che l'eliminazione potrebbe cambiare: conti, transazioni e coda. */
+    private suspend fun statoDb() = Triple(
+        db.accountDao().all(),
+        db.transactionDao().observeRecent(1000).first(),
+        db.outboxDao().active(),
+    )
+
+    @Test
+    fun eliminaPersonaSenzaMovimenti() = runBlocking {
+        alberto()
+        saldoIniziale()
+
+        assertEquals(PersonDeleteResult.Deleted, writer.deletePerson("70", withHistory = false))
+
+        val riga = db.outboxDao().byEntityOp("70", OutboxOp.DELETE_ACCOUNT)!!
+        assertEquals(OutboxStatus.PENDING, riga.status)
+        assertNull(riga.clientSessionId)
+        assertTrue(db.accountDao().byId("70")!!.hidden)
+        assertEquals(PersonMovements(0, olderOnServer = false), writer.personMovements("70"))
+        assertEquals(PersonDeleteResult.NotFound, writer.deletePerson("99", withHistory = true))
+        assertNull(writer.personMovements("99"))
+    }
+
+    @Test
+    fun personaConMovimentiChiedeStorico() = runBlocking {
+        db.seedReceipt()
+        alberto()
+        saldoIniziale()
+        movimentoInviato()
+        val w = persone("t1", "tag1")
+        w.savePersonMove("70", PersonMove.DEBITO, "2", 200, 1000, 60, "")!!
+        val prima = statoDb()
+
+        assertEquals(PersonDeleteResult.HasMovements(2), w.deletePerson("70", withHistory = false))
+
+        assertEquals(prima, statoDb())
+        assertEquals(PersonMovements(2, olderOnServer = false), w.personMovements("70"))
+    }
+
+    @Test
+    fun eliminaConStorico() = runBlocking {
+        db.seedReceipt()
+        alberto()
+        movimentoInviato()
+        val w = persone("t1", "tag1")
+        val maiInviato = w.savePersonMove("70", PersonMove.DEBITO, "2", 200, 1000, 60, "")!!
+        assertEquals(4_800L, observeAccountsWithPending(db).first().single { it.id == "2" }.balanceCents)
+
+        assertEquals(PersonDeleteResult.Deleted, w.deletePerson("70", withHistory = true))
+
+        // Quello inviato aspetta il server, nascosto; quello mai inviato sparisce
+        val inviato = db.transactionDao().byLocalId("S9")!!
+        assertEquals(LocalChange.DELETE, inviato.localChange)
+        assertEquals(OutboxOp.DELETE_TRANSACTION, db.outboxDao().byEntity("S9")!!.op)
+        assertNull(db.transactionDao().byLocalId(maiInviato))
+        assertNull(db.outboxDao().byEntity(maiInviato))
+        // I 3 € dati ad Alberto tornano subito in Contanti, i 2 € mai inviati non escono più
+        assertEquals(5_300L, observeAccountsWithPending(db).first().single { it.id == "2" }.balanceCents)
+        assertEquals("purge", db.outboxDao().byEntityOp("70", OutboxOp.DELETE_ACCOUNT)!!.clientSessionId)
+        assertTrue(db.accountDao().byId("70")!!.hidden)
+    }
+
+    @Test
+    fun eliminaPersonaLocale() = runBlocking {
+        db.seedReceipt()
+        val cancellate = mutableListOf<String>()
+        var seq = 0
+        val w = LocalWriter(
+            db = { db }, newId = { "id${++seq}" }, clock = { 777 },
+            saveImage = { _, _ -> }, deletePhoto = { cancellate += it },
+        )
+        val icona = w.stagePendingIcon(byteArrayOf(1))
+        val ugo = (w.createPerson(PersonData("Ugo"), pendingIconPath = icona) as PersonResult.Saved).id
+        assertTrue(ugo.startsWith(LOCAL_ACCOUNT_PREFIX))
+        val movimento = w.savePersonMove(ugo, PersonMove.DEBITO, "2", 350, 1000, 60, "")!!
+
+        assertEquals(PersonDeleteResult.Deleted, w.deletePerson(ugo, withHistory = true))
+
+        // Nulla resta: persona, movimento, tag della persona, coda; l'immagine in attesa è cancellata
+        assertNull(db.accountDao().byId(ugo))
+        assertNull(db.transactionDao().byLocalId(movimento))
+        assertTrue(db.outboxDao().active().toString(), db.outboxDao().active().isEmpty())
+        assertTrue(db.tagDao().inGroup("8").isEmpty())
+        assertEquals(listOf(icona), cancellate)
+    }
+
+    @Test
+    fun movimentoInInvioDaBusy() = runBlocking {
+        db.seedReceipt()
+        alberto()
+        val movimento = persone("t1", "tag1").savePersonMove("70", PersonMove.DEBITO, "2", 200, 1000, 60, "")!!
+        db.outboxDao().update(db.outboxDao().byEntity(movimento)!!.copy(status = OutboxStatus.PROCESSING))
+        val prima = statoDb()
+
+        assertEquals(PersonDeleteResult.Busy, writer.deletePerson("70", withHistory = true))
+
+        assertEquals(prima, statoDb())
+        assertFalse(db.accountDao().byId("70")!!.hidden)
+    }
+
+    @Test
+    fun rifiutoInUsoChiedeStorico() = runBlocking {
+        alberto()
+        db.outboxDao().insert(
+            OutboxEntity(
+                op = OutboxOp.DELETE_ACCOUNT, entityId = "70", status = OutboxStatus.FAILED,
+                lastError = PERSON_IN_USE_MESSAGE, createdAt = 1, updatedAt = 1,
+            ),
+        )
+
+        assertEquals(PersonDeleteResult.HasMovements(0), writer.deletePerson("70", withHistory = false))
+        assertEquals(PersonMovements(0, olderOnServer = true), writer.personMovements("70"))
+
+        // Con "Elimina storico" la stessa riga riparte, con la pulizia
+        assertEquals(PersonDeleteResult.Deleted, writer.deletePerson("70", withHistory = true))
+        val riga = db.outboxDao().active().single()
+        assertEquals(OutboxOp.DELETE_ACCOUNT, riga.op)
+        assertEquals("purge", riga.clientSessionId)
+        assertNull(riga.lastError)
+    }
+    @Test
+    fun personaLocaleForseGiaSulServerDaBusy() = runBlocking {
+        db.seedReceipt()
+        val w = persone("p1", "p2", "p3")
+        val ugo = (w.createPerson(PersonData("Ugo")) as PersonResult.Saved).id
+        // L'invio della creazione ha avuto esito sconosciuto: Ugo potrebbe già essere sul server
+        val creazione = db.outboxDao().byEntityOp(ugo, OutboxOp.CREATE_ACCOUNT)!!
+        db.outboxDao().update(creazione.copy(status = OutboxStatus.PENDING, ambiguousSince = 5))
+        val prima = statoDb()
+
+        assertEquals(PersonDeleteResult.Busy, w.deletePerson(ugo, withHistory = true))
+
+        assertEquals(prima, statoDb())
     }
 }

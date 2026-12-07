@@ -31,7 +31,6 @@ import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.CloudDownload
 import androidx.compose.material.icons.rounded.Edit
-import androidx.compose.material.icons.rounded.Person
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Storefront
 import androidx.compose.material3.Button
@@ -118,7 +117,7 @@ fun AmountScreen(
     val suPieno = colori.onFill
 
     // Categoria e negozio stanno sulla schermata: i Dettagli non li aprono
-    val azioni = remember(vm) { vm.formActions(onOpenCategory = { selettore = true }, onOpenPlace = { ricerca = true }) }
+    val azioni = remember(vm) { vm.formActions(onOpenCategory = { selettore = true }, onOpenPlace = { ricerca = true }, onOpenDebt = { persone = true }) }
 
     Box(modifier.fillMaxSize()) {
         Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
@@ -157,16 +156,6 @@ fun AmountScreen(
                                 TxKind.INCOME -> Unit
                             }
                             PulsanteDettagli(onClick = { dettagli = true })
-                        }
-                        // Chip Debito: la spesa è pagata da una persona (solo uscite)
-                        if (ui.kind == TxKind.EXPENSE) {
-                            Row {
-                                CellaLuogo(
-                                    Icons.Rounded.Person,
-                                    ui.debtPersonName?.let { "Debito · $it" } ?: "Debito",
-                                    onClick = { persone = true },
-                                )
-                            }
                         }
                     }
 

@@ -163,7 +163,8 @@ data class OutboxEntity(
     val transientFailures: Int = 0,
     /**
      * Solo per create_transaction e create_account; null = si usa [entityId]. Per upload_icon è il percorso
-     * dell'immagine in attesa nell'archivio (`icons/pending-<uuid>.png`).
+     * dell'immagine in attesa nell'archivio (`icons/pending-<uuid>.png`). Per delete_account è [PURGE_HISTORY] se
+     * prima vanno eliminate sul server tutte le transazioni della persona ("Elimina storico"), altrimenti null.
      */
     val clientSessionId: String? = null,
     val lastError: String? = null,
@@ -180,7 +181,13 @@ object OutboxOp {
     const val UPLOAD_PICTURE = "upload_picture"
     const val UPDATE_ACCOUNT = "update_account"
     const val UPLOAD_ICON = "upload_icon"
+
+    /** Eliminazione di una persona già sul server; [OutboxEntity.entityId] è l'id del conto. */
+    const val DELETE_ACCOUNT = "delete_account"
 }
+
+/** `clientSessionId` di una `delete_account` con "Elimina storico": prima si eliminano le transazioni della persona. */
+const val PURGE_HISTORY = "purge"
 
 object OutboxStatus {
     const val PENDING = "pending"

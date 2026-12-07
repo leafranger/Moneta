@@ -32,7 +32,7 @@ data class PillTab(val label: String, val enabled: Boolean = true)
  * [selected] è l'indice attivo (-1: nessuno). Le schede disattivate non rispondono al tocco.
  */
 @Composable
-fun PillTabs(tabs: List<PillTab>, selected: Int, modifier: Modifier = Modifier, onSelect: (Int) -> Unit = {}) {
+fun PillTabs(tabs: List<PillTab>, selected: Int, modifier: Modifier = Modifier, compact: Boolean = false, onSelect: (Int) -> Unit = {}) {
     Row(
         modifier
             .fillMaxWidth()
@@ -46,7 +46,7 @@ fun PillTabs(tabs: List<PillTab>, selected: Int, modifier: Modifier = Modifier, 
             Box(
                 Modifier
                     .weight(1f)
-                    .heightIn(min = 48.dp)
+                    .heightIn(min = if (compact) 32.dp else 48.dp)
                     .clip(CircleShape)
                     .background(if (scelta) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surfaceContainer)
                     .selectable(selected = scelta, enabled = tab.enabled, role = Role.Tab, onClick = { onSelect(i) }),
@@ -55,7 +55,7 @@ fun PillTabs(tabs: List<PillTab>, selected: Int, modifier: Modifier = Modifier, 
                 Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
                     Text(
                         tab.label,
-                        style = MaterialTheme.typography.bodyMedium,
+                        style = if (compact) MaterialTheme.typography.labelMedium else MaterialTheme.typography.bodyMedium,
                         fontWeight = if (scelta) FontWeight.SemiBold else FontWeight.Normal,
                         textAlign = TextAlign.Center,
                         maxLines = 1,

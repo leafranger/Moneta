@@ -157,7 +157,16 @@ class UserPrefs(private val prefs: SharedPreferences) {
             _changes.value++
         }
 
+    /** Nasconde dalla scheda Debiti le persone a 0 €; di serie sì. */
+    var hideSettledPeople: Boolean
+        get() = prefs.getBoolean(KEY_HIDE_SETTLED, true)
+        set(value) {
+            prefs.edit().putBoolean(KEY_HIDE_SETTLED, value).apply()
+            _changes.value++
+        }
+
     companion object {
+        private const val KEY_HIDE_SETTLED = "hide_settled_people"
         private const val KEY_PEOPLE_ORDER = "people_order"
         const val ENGINE_PHONE = "phone"
         const val ENGINE_GEMINI = "gemini"

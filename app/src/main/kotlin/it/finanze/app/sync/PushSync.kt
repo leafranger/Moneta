@@ -11,6 +11,7 @@ import it.finanze.app.data.local.MetaKeys
 import it.finanze.app.data.local.OutboxEntity
 import it.finanze.app.data.local.OutboxOp
 import it.finanze.app.data.local.OutboxStatus
+import it.finanze.app.data.local.PURGE_HISTORY
 import it.finanze.app.data.local.PendingPictureEntity
 import it.finanze.app.data.local.PictureStatus
 import it.finanze.app.data.local.SyncStatus
@@ -37,9 +38,36 @@ import it.finanze.ezb.dto.AccountModifyDto
 import it.finanze.ezb.dto.CustomIconDto
 import it.finanze.ezb.dto.PictureDto
 import it.finanze.ezb.dto.TagDto
+import it.finanze.ezb.dto.TemplateType
 import it.finanze.ezb.dto.TransactionDto
+import it.finanze.ezb.dto.TxType
 import java.io.IOException
 import kotlin.coroutines.cancellation.CancellationException
+
+/**
+ * Fine di [PERSON_IN_USE_MESSAGE]: lo riconosce [isPersonInUse], anche nelle righe di prima, che iniziavano con il nome
+ * della persona.
+ */
+private const val IN_USE_TAIL = ": eliminala di nuovo e scegli Elimina storico."
+
+/**
+ * Il motivo di una `delete_account` senza "Elimina storico" rifiutata dal server perché la persona ha ancora
+ * transazioni (204013): di solito più vecchie della finestra del telefono, che quindi non le conosce. Segue l'etichetta
+ * "Persona «nome»", quindi non ripete il nome.
+ */
+const val PERSON_IN_USE_MESSAGE =
+    "ha movimenti sul server più vecchi di quelli sul telefono: eliminala di nuovo e scegli Elimina storico."
+
+/**
+ * Il motivo di una `delete_account` ferma perché un modello o una ricorrenza attiva del server usa la persona: il
+ * server la rifiuterebbe (204013) anche senza storico. Non è il caso "Elimina storico" ([isPersonInUse] è falso).
+ */
+const val PERSON_IN_TEMPLATE_MESSAGE =
+    "è usata da un modello o una ricorrenza in ezBookkeeping: toglila da lì e riprova."
+
+/** Vero se [row] è una `delete_account` ferma per [PERSON_IN_USE_MESSAGE]: va rifatta con "Elimina storico". */
+fun isPersonInUse(row: OutboxEntity): Boolean =
+    row.op == OutboxOp.DELETE_ACCOUNT && row.status == OutboxStatus.FAILED && row.lastError?.endsWith(IN_USE_TAIL) == true
 
 /**
  * Le immagini sul telefono (foto degli scontrini, icone personalizzate delle persone) e la sessione della 3a per
@@ -116,6 +144,7 @@ class PushSync(
                 OutboxOp.CREATE_TRANSACTION -> pushTransaction(row, round)
                 OutboxOp.UPLOAD_PICTURE -> pushPicture(row, round)
                 OutboxOp.MODIFY_TRANSACTION, OutboxOp.DELETE_TRANSACTION -> pushChange(row, round)
+                OutboxOp.DELETE_ACCOUNT -> pushAccountDelete(row, round)
                 else -> Step.Next
             }
             if (step is Step.Stop) return step.state
@@ -128,7 +157,8 @@ class PushSync(
 
     /**
      * Prima le icone (le persone le usano), poi negozi e persone (le transazioni li usano), poi le creazioni, poi le
-     * foto (vanno sulle creazioni), poi il resto.
+     * foto (vanno sulle creazioni), poi modifiche e cancellazioni, per ultime le persone da eliminare (aspettano
+     * l'eliminazione dei loro movimenti).
      */
     private fun opOrder(op: String): Int = when (op) {
         OutboxOp.UPLOAD_ICON -> 0
@@ -137,6 +167,7 @@ class PushSync(
         OutboxOp.UPDATE_ACCOUNT -> 3
         OutboxOp.CREATE_TRANSACTION -> 4
         OutboxOp.UPLOAD_PICTURE -> 5
+        OutboxOp.DELETE_ACCOUNT -> 7
         else -> 6
     }
 
@@ -389,6 +420,103 @@ class PushSync(
             return interrupted(sent, e, mayHaveArrived = false)
         }
         return Step.Next
+    }
+
+    /**
+     * Eliminazione di una persona già sul server (ritocchi dei Debiti). Aspetta che le eliminazioni dei suoi movimenti
+     * in coda siano finite. Se un modello o una ricorrenza attiva del server usa la persona ([usedByTemplate]) la riga
+     * si ferma con [PERSON_IN_TEMPLATE_MESSAGE] prima di eliminare qualsiasi cosa: il server rifiuterebbe comunque il
+     * conto. Con [PURGE_HISTORY] elimina prima sul server ogni transazione della persona tranne le correzioni di saldo,
+     * anche quelle che il telefono non ha (solo quelle che usano davvero il conto: un elenco senza filtro non deve
+     * svuotare il registro); poi elimina il conto. "Non trovata" vale come fatto
+     * (una gamba di un trasferimento già eliminata con l'altra, un conto già eliminato), quindi si può ripetere e non
+     * resta mai con esito sconosciuto. Fatto, la persona sparisce dal telefono ([removeAccount]). Senza pulizia, un
+     * conto ancora usato sul server (204013) ferma la riga con [PERSON_IN_USE_MESSAGE]: va rifatta con "Elimina storico".
+     */
+    private suspend fun pushAccountDelete(row: OutboxEntity, round: Round): Step {
+        val account = db.accountDao().byId(row.entityId)
+        if (account == null) {
+            // Il download l'ha già tolta: il server non ce l'ha più
+            db.withTransaction { removeAccount(row.entityId) }
+            return Step.Next
+        }
+        if (waitsForMovementDeletes(account.id)) return Step.Next
+        val label = "Persona «${account.name}»"
+        val sent = markProcessing(row) ?: return Step.Next
+        val purge = sent.clientSessionId == PURGE_HISTORY
+        try {
+            if (usedByTemplate(account.id)) {
+                fail(sent, label, PERSON_IN_TEMPLATE_MESSAGE, round)
+                return Step.Next
+            }
+            if (purge) {
+                val history = read.transactionsOfAccount(account.id).filter {
+                    it.type != TxType.MODIFY_BALANCE &&
+                        (it.sourceAccountId == account.id || it.destinationAccountId == account.id)
+                }
+                for (tx in history) {
+                    try {
+                        write.deleteTransaction(tx.id)
+                    } catch (e: EzbException.Api) {
+                        if (!e.isNotFound && e.errorCode != ACCOUNT_NOT_FOUND) throw e
+                    }
+                }
+            }
+            try {
+                write.deleteAccount(account.id)
+            } catch (e: EzbException.Api) {
+                if (e.errorCode != ACCOUNT_NOT_FOUND) throw e
+            }
+        } catch (e: EzbException) {
+            if (!purge && (e as? EzbException.Api)?.errorCode == ACCOUNT_IN_USE) {
+                fail(sent, label, PERSON_IN_USE_MESSAGE, round)
+                return Step.Next
+            }
+            return outcome(sent, label, e, round)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            return interrupted(sent, e, mayHaveArrived = false)
+        }
+        try {
+            db.withTransaction { removeAccount(account.id) }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            return interrupted(sent, e, mayHaveArrived = false)
+        }
+        return Step.Next
+    }
+
+    /**
+     * Vero se un modello, o una ricorrenza attiva, del server usa il conto [accountId]: `DeleteAccount` v2.2.0 lo
+     * rifiuta con 204013 come un conto con transazioni (services/accounts.go). Si legge dal server e non dalla copia sul
+     * telefono, che si aggiorna solo con il download e non sa di un modello creato dopo.
+     */
+    private suspend fun usedByTemplate(accountId: String): Boolean =
+        (read.templates(TemplateType.NORMAL) + read.templates(TemplateType.SCHEDULE)).any {
+            (it.sourceAccountId == accountId || it.destinationAccountId == accountId) &&
+                (it.templateType == TemplateType.NORMAL || it.scheduledStatus !in INACTIVE_SCHEDULES)
+        }
+
+    /** Vero se un movimento della persona [accountId] ha la sua eliminazione ancora in coda o in invio. */
+    private suspend fun waitsForMovementDeletes(accountId: String): Boolean =
+        db.transactionDao().withAccount(accountId).any { tx ->
+            val out = db.outboxDao().byEntity(tx.localId)
+            out?.op == OutboxOp.DELETE_TRANSACTION && out.status in ACTIVE
+        }
+
+    /**
+     * La persona [accountId] non è più sul server: il conto sparisce dal telefono con le transazioni che lo usano ancora
+     * (correzioni di saldo, movimenti in conflitto) e con tutte le loro righe di coda, compresa la `delete_account`.
+     */
+    private suspend fun removeAccount(accountId: String) {
+        for (tx in db.transactionDao().withAccount(accountId)) {
+            db.transactionDao().deleteByLocalId(tx.localId)
+            db.transactionDao().deleteOutboxOf(tx.localId)
+        }
+        db.transactionDao().deleteOutboxOf(accountId)
+        db.accountDao().delete(accountId)
     }
 
     private suspend fun pushTransaction(row: OutboxEntity, round: Round): Step {
@@ -962,6 +1090,15 @@ class PushSync(
         private const val PERSON_MISSING = "La persona del movimento non c'è più: modificalo e scegline un'altra"
         private const val BEFORE_INITIAL_BALANCE = "Il movimento è prima del saldo iniziale della persona"
 
+        /** `ErrAccountNotFound` (204001, v2.2.0): il conto è già eliminato. */
+        private const val ACCOUNT_NOT_FOUND = 204001
+
+        /** `ErrAccountInUseCannotBeDeleted` (204013, v2.2.0): il conto ha ancora transazioni (o un template). */
+        private const val ACCOUNT_IN_USE = 204013
+
+        /** `scheduledStatus` di una ricorrenza che non blocca l'eliminazione di un conto: 2 disattivata, 3 scaduta. */
+        private val INACTIVE_SCHEDULES = setOf(2, 3)
+
         /**
          * Data del saldo iniziale di una persona nuova: 2000-01-01 00:00 UTC. Il server (v2.2.0) rifiuta ogni movimento
          * di quel conto con una data uguale o precedente al saldo iniziale (`ErrCannotAddTransactionBeforeBalanceModificationTransaction`):
@@ -988,7 +1125,8 @@ class PushSync(
             "jpg" to "image/jpeg", "jpeg" to "image/jpeg", "png" to "image/png", "gif" to "image/gif", "webp" to "image/webp",
         )
         private val ACTIVE = listOf(OutboxStatus.PENDING, OutboxStatus.PROCESSING)
-        private val CHANGE_OPS = listOf(OutboxOp.MODIFY_TRANSACTION, OutboxOp.DELETE_TRANSACTION, OutboxOp.UPDATE_ACCOUNT)
+        private val CHANGE_OPS =
+            listOf(OutboxOp.MODIFY_TRANSACTION, OutboxOp.DELETE_TRANSACTION, OutboxOp.UPDATE_ACCOUNT, OutboxOp.DELETE_ACCOUNT)
         private val TRANSACTION_OPS =
             listOf(OutboxOp.CREATE_TRANSACTION, OutboxOp.MODIFY_TRANSACTION, OutboxOp.DELETE_TRANSACTION)
     }

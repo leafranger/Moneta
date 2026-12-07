@@ -106,6 +106,7 @@ fun draftFormActions(
     onItem = {},
     onOpenCategory = onOpenCategory,
     onOpenPlace = onOpenPlace,
+    onOpenDebt = null,
     onAccount = { id -> edit { it.copy(accountId = id, uncertain = it.uncertain - DraftField.ACCOUNT) } },
     onDestination = {},
     onDestinationKey = {},

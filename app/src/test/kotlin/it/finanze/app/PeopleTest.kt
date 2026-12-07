@@ -2,6 +2,7 @@ package it.finanze.app
 
 import it.finanze.app.data.local.AccountEntity
 import it.finanze.app.domain.PeopleOrder
+import it.finanze.app.domain.balanceLabel
 import it.finanze.app.domain.balanceWords
 import it.finanze.app.domain.people
 import it.finanze.app.domain.personColor
@@ -29,11 +30,23 @@ class PeopleTest {
         assertEquals("in pari", balanceWords(0))
     }
 
+    @Test fun etichettaDelSaldo() {
+        assertEquals("Ti deve", balanceLabel(-500))
+        assertEquals("Gli devi", balanceLabel(350))
+        assertEquals("In pari", balanceLabel(0))
+    }
+
     @Test fun ordineSaldo() {
         val conti = listOf(persona("Bea", -500), persona("Ada", 0), persona("Ugo", 2000), persona("Zoe", 2000))
         val righe = people(conti, PeopleOrder.BALANCE)
         assertEquals(listOf("Ugo", "Zoe", "Ada", "Bea"), righe.map { it.name })
         assertEquals(listOf(-2000L, -2000L, 0L, 500L), righe.map { it.shownCents })
+    }
+
+    @Test fun nascondeIPari() {
+        val conti = listOf(persona("Ada", 500), persona("Bea", 0), persona("Ugo", -300))
+        assertEquals(listOf("Ada", "Ugo"), people(conti, PeopleOrder.BALANCE, hideSettled = true).map { it.name })
+        assertEquals(listOf("Ada", "Bea", "Ugo"), people(conti, PeopleOrder.BALANCE, hideSettled = false).map { it.name })
     }
 
     @Test fun ordineAlfabetico() {

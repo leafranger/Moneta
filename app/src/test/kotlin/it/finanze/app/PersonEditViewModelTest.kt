@@ -6,6 +6,11 @@ import androidx.test.ext.junit.runners.AndroidJUnit4
 import it.finanze.app.data.local.AccountEntity
 import it.finanze.app.data.local.FinanzeDatabase
 import it.finanze.app.data.local.LocalWriter
+import it.finanze.app.data.local.OutboxOp
+import it.finanze.app.data.local.SyncStatus
+import it.finanze.app.data.local.TransactionEntity
+import it.finanze.app.ui.people.DeleteStep
+import it.finanze.ezb.dto.TxType
 import it.finanze.app.ui.people.PersonEditUi
 import it.finanze.app.ui.people.PersonEditViewModel
 import kotlinx.coroutines.Dispatchers
@@ -19,6 +24,7 @@ import kotlinx.coroutines.withTimeout
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
@@ -57,6 +63,75 @@ class PersonEditViewModelTest {
 
     private suspend fun alberto() =
         db.accountDao().insertLocal(AccountEntity("70", "0", "Alberto", 6, "EUR", 1000, false, false, false, 1, icon = "900", color = "FFFFFF"))
+
+    private suspend fun movimentoInviato(localId: String, remoteId: String) =
+        db.transactionDao().insertLocal(
+            TransactionEntity(
+                localId, remoteId, TxType.TRANSFER.code, "40", 1000, 60, "2", "70", 300, 300, false, "", "",
+                SyncStatus.SYNCED, "h", 0,
+            ),
+        )
+
+    @Test
+    fun cestinoSenzaMovimentiChiedeConferma() = runTest {
+        alberto()
+        val vm = vm("70")
+        vm.attendi { it.loaded }
+        vm.askDelete()
+
+        assertEquals(DeleteStep.Simple, vm.attendi { it.deleteStep != null }.deleteStep)
+        assertNotNull(db.accountDao().byId("70"))
+        assertFalse(vm.ui.value.deleted)
+    }
+
+    @Test
+    fun confermaElimina() = runTest {
+        alberto()
+        val vm = vm("70")
+        vm.attendi { it.loaded }
+        vm.askDelete()
+        vm.attendi { it.deleteStep == DeleteStep.Simple }
+        vm.confirmDelete()
+
+        assertTrue(vm.attendi { it.deleted }.deleteStep == null)
+        val riga = db.outboxDao().byEntityOp("70", OutboxOp.DELETE_ACCOUNT)!!
+        assertNull(riga.clientSessionId)
+    }
+
+    @Test
+    fun conMovimentiDueConferme() = runTest {
+        db.seedReceipt()
+        alberto()
+        movimentoInviato("S9", "r9")
+        movimentoInviato("S8", "r8")
+        val vm = vm("70")
+        vm.attendi { it.loaded }
+        vm.askDelete()
+        assertEquals(DeleteStep.HasMovements(2), vm.attendi { it.deleteStep != null }.deleteStep)
+
+        vm.confirmHistory()
+        assertEquals(DeleteStep.History(2), vm.ui.value.deleteStep)
+        assertNull(db.outboxDao().byEntityOp("70", OutboxOp.DELETE_ACCOUNT))
+
+        vm.confirmDelete()
+        assertTrue(vm.attendi { it.deleted }.deleted)
+        assertEquals("purge", db.outboxDao().byEntityOp("70", OutboxOp.DELETE_ACCOUNT)!!.clientSessionId)
+    }
+
+    @Test
+    fun annullaNonCambiaNulla() = runTest {
+        alberto()
+        val vm = vm("70")
+        vm.attendi { it.loaded }
+        vm.askDelete()
+        vm.attendi { it.deleteStep != null }
+        vm.dismissDelete()
+
+        assertNull(vm.ui.value.deleteStep)
+        assertFalse(vm.ui.value.deleted)
+        assertFalse(db.accountDao().byId("70")!!.hidden)
+        assertNull(db.outboxDao().byEntityOp("70", OutboxOp.DELETE_ACCOUNT))
+    }
 
     @Test
     fun nomeDoppioBloccaSalva() = runTest {

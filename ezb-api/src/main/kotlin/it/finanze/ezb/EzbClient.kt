@@ -82,6 +82,19 @@ class EzbClient(config: EzbConfig, logger: ((String) -> Unit)? = null) {
             ListSerializer(TransactionDto.serializer()),
         )
 
+    /**
+     * Tutte le transazioni del conto [id], da sempre: `account_ids=<id>` con `start_time=0` e `end_time=0`.
+     * `TransactionListAllHandler` v2.2.0 mette limiti di tempo solo per valori maggiori di 0: con 0 non ci sono limiti
+     * e arriva tutto lo storico. Con un solo conto un trasferimento arriva una volta, come gamba di partenza (la gamba
+     * d'arrivo diventa quella di partenza); le correzioni di saldo (`MODIFY_BALANCE`) ci sono.
+     */
+    suspend fun transactionsOfAccount(id: String): List<TransactionDto> =
+        http.get(
+            "transactions/list/all.json",
+            mapOf("account_ids" to id, "start_time" to "0", "end_time" to "0"),
+            ListSerializer(TransactionDto.serializer()),
+        )
+
     /** Una transazione, con le sue foto (`with_pictures=true`). */
     suspend fun transaction(id: String): TransactionDto =
         http.get("transactions/get.json", mapOf("id" to id, "with_pictures" to "true"), TransactionDto.serializer())
@@ -118,6 +131,13 @@ class EzbClient(config: EzbConfig, logger: ((String) -> Unit)? = null) {
     /** Modifica nome, icona, colore, commento e visibilità di un conto; il saldo non si cambia da qui. */
     suspend fun modifyAccount(req: AccountModifyDto): AccountDto =
         http.postJson("accounts/modify.json", encode(AccountModifyDto.serializer(), req), AccountDto.serializer())
+
+    /**
+     * Elimina un conto (`accounts/delete.json`). `DeleteAccount` v2.2.0 lo rifiuta con 204013 se ha transazioni
+     * diverse dalla sola correzione del saldo iniziale (o un template che lo usa); un conto già eliminato dà 204001.
+     */
+    suspend fun deleteAccount(id: String): Boolean =
+        http.postJson("accounts/delete.json", idBody(id), Boolean.serializer())
 
     /**
      * Carica la foto di uno scontrino con il token API (campo multipart `picture`). L'app carica con la sessione:

@@ -117,8 +117,8 @@ data class AmountUi(
     val debtRecent: List<PersonRow> = emptyList(),
 )
 
-/** Voce selezionabile nei Dettagli (un conto, un tag). */
-data class Option(val id: String, val name: String)
+/** Voce selezionabile nei Dettagli (un conto, un tag). [person] è vero per il conto di una persona. */
+data class Option(val id: String, val name: String, val person: Boolean = false)
 
 /** Un gruppo di tag del server con i suoi tag visibili; "Altri tag" raccoglie quelli senza gruppo. */
 data class TagSection(val groupId: String, val name: String, val tags: List<Option>)
@@ -244,7 +244,7 @@ internal class Dati(
 ) {
     val vuoto = conti.isEmpty() || categorie.isEmpty()
 
-    val contiUsabili = userAccounts(conti, tenuti).map { Option(it.id, it.name) }
+    val contiUsabili = userAccounts(conti, tenuti).map { Option(it.id, it.name, it.category == PERSON_ACCOUNT_CATEGORY) }
     private val persone = conti.filter { it.category == PERSON_ACCOUNT_CATEGORY }
     val idPersone: Set<String> = persone.map { it.id }.toSet()
     private val usiPersona: Map<String, Int> = storico
@@ -823,7 +823,8 @@ class AmountViewModel(
     private fun Scelte.conCategoria(dalloStorico: String?): Scelte =
         if (categoriaScelta) this else copy(categoryId = dalloStorico)
 
-    fun setAccount(id: String) = scelte.update { it.copy(accountId = id) }
+    /** Un conto scelto a mano toglie la persona del Debito: con la persona il conto sarebbe il suo. */
+    fun setAccount(id: String) = scelte.update { it.copy(accountId = id, debtPersonId = null) }
 
     fun setDestination(id: String) = scelte.update { it.copy(destinationId = id) }
 
