@@ -30,6 +30,7 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import it.finanze.app.data.local.EditResult
 import it.finanze.app.ui.amount.AmountViewModel
+import it.finanze.app.ui.amount.PersonSearch
 import it.finanze.app.ui.amount.RicercaNegozi
 import it.finanze.app.ui.category.CategoryPickerSheet
 import it.finanze.app.ui.components.AmountDisplay
@@ -83,11 +84,12 @@ fun EditScreen(
     var tastierino by rememberSaveable { mutableStateOf(false) }
     var selettore by rememberSaveable { mutableStateOf(false) }
     var ricerca by rememberSaveable { mutableStateOf(false) }
+    var persone by rememberSaveable { mutableStateOf(false) }
     var annullare by rememberSaveable { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
     val messaggi = remember { SnackbarHostState() }
     val colori = animatedKindColors(ui.kind)
-    val azioni = remember(vm) { vm.formActions(onOpenCategory = { selettore = true }, onOpenPlace = { ricerca = true }) }
+    val azioni = remember(vm) { vm.formActions(onOpenCategory = { selettore = true }, onOpenPlace = { ricerca = true }, onOpenDebt = { persone = true }) }
 
     LaunchedEffect(ui.notFound) { if (ui.notFound) onClose() }
 
@@ -166,6 +168,23 @@ fun EditScreen(
                 selettore = false
             },
             onDismiss = { selettore = false },
+        )
+    }
+
+    if (persone) {
+        PersonSearch(
+            recenti = ui.debtRecent,
+            persone = ui.debtPeople,
+            scelta = ui.debtPersonId,
+            onAdd = {
+                persone = false
+                vm.addDebtPerson(it)
+            },
+            onSelect = {
+                persone = false
+                vm.selectDebtPerson(it)
+            },
+            onDismiss = { persone = false },
         )
     }
 

@@ -13,6 +13,7 @@ Le note di ogni versione diventano il testo della release su GitHub e compaiono 
 ### Correzioni
 - Debiti: le card mostrano solo il nome e il saldo, e il selettore Saldo / A–Z è più piccolo.
 - Pagina della persona: "Ti deve" / "Gli devi" sopra il saldo, senza ripetere il numero. Debito è rosso, Credito lime, e Segna debito ha una riga sua.
+- "+ Importo": il pulsante di conferma si vede di nuovo. "Debito" ora è una scelta nella riga Conto dei Dettagli e della pagina Modifica, solo per le uscite, e apre l'elenco delle persone.
 
 ## [0.4.0] - 2026-12-06
 

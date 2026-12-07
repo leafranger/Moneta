@@ -823,7 +823,8 @@ class AmountViewModel(
     private fun Scelte.conCategoria(dalloStorico: String?): Scelte =
         if (categoriaScelta) this else copy(categoryId = dalloStorico)
 
-    fun setAccount(id: String) = scelte.update { it.copy(accountId = id) }
+    /** Un conto scelto a mano toglie la persona del Debito: con la persona il conto sarebbe il suo. */
+    fun setAccount(id: String) = scelte.update { it.copy(accountId = id, debtPersonId = null) }
 
     fun setDestination(id: String) = scelte.update { it.copy(destinationId = id) }
 

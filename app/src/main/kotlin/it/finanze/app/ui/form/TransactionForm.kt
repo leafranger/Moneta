@@ -127,6 +127,8 @@ data class FormActions(
     val onItem: (String) -> Unit,
     val onOpenCategory: () -> Unit,
     val onOpenPlace: () -> Unit,
+    /** Null dove il Debito non si sceglie (la bozza): il chip non compare. */
+    val onOpenDebt: (() -> Unit)?,
     val onAccount: (String) -> Unit,
     val onDestination: (String) -> Unit,
     val onDestinationKey: (Char) -> Unit,
@@ -140,10 +142,11 @@ data class FormActions(
 )
 
 /** Le azioni del modulo collegate a [vm]. */
-fun AmountViewModel.formActions(onOpenCategory: () -> Unit, onOpenPlace: () -> Unit): FormActions = FormActions(
+fun AmountViewModel.formActions(onOpenCategory: () -> Unit, onOpenPlace: () -> Unit, onOpenDebt: () -> Unit): FormActions = FormActions(
     onItem = ::setItem,
     onOpenCategory = onOpenCategory,
     onOpenPlace = onOpenPlace,
+    onOpenDebt = onOpenDebt,
     onAccount = ::setAccount,
     onDestination = ::setDestination,
     onDestinationKey = ::destinationKey,
@@ -239,18 +242,19 @@ fun TransactionForm(
                     }
                 }
             } else {
-                if (ui.debtPersonName != null) {
-                    // Con il chip Debito il conto è quello della persona: non si apre
-                    Gruppo("Conto") {
-                        RigaScelta(
-                            icona = { CategoryIcon(Icons.Rounded.Person, null) },
-                            titolo = ui.debtPersonName,
-                            sotto = "Ha pagato lei",
-                            onClick = {},
-                        )
+                // Con una persona del Debito nessun conto è scelto: il conto è quello della persona
+                Gruppo("Conto") {
+                    Scelte(choices.accounts, ui.accountId.takeIf { ui.debtPersonName == null }, actions.onAccount) {
+                        val apriDebito = actions.onOpenDebt
+                        if (ui.kind == TxKind.EXPENSE && apriDebito != null) {
+                            MonetaChip(
+                                ui.debtPersonName?.let { "Debito · $it" } ?: "Debito",
+                                Icons.Rounded.Person,
+                                selected = ui.debtPersonName != null,
+                                onClick = apriDebito,
+                            )
+                        }
                     }
-                } else {
-                    Gruppo("Conto") { Scelte(choices.accounts, ui.accountId, actions.onAccount) }
                 }
             }
         }
@@ -534,12 +538,17 @@ private fun RigaInterruttore(icona: ImageVector, titolo: String, checked: Boolea
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun Scelte(opzioni: List<Option>, scelta: String?, onSelect: (String) -> Unit) {
-    if (opzioni.isEmpty()) {
-        Text("Nessuna voce disponibile", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-        return
-    }
-    FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+private fun Scelte(
+    opzioni: List<Option>,
+    scelta: String?,
+    onSelect: (String) -> Unit,
+    finale: @Composable () -> Unit = {},
+) {
+    FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        if (opzioni.isEmpty()) {
+            Text("Nessuna voce disponibile", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
         opzioni.forEach { o -> MonetaChip(o.name, null, selected = o.id == scelta, onClick = { onSelect(o.id) }) }
+        finale()
     }
 }

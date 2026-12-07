@@ -186,6 +186,19 @@ class AmountViewModelTest {
     }
 
     @Test
+    fun contoTogliePersona() = runTest {
+        seminaPersone()
+        val vm = vm()
+        vm.attendi { it.debtPeople.isNotEmpty() }
+        vm.selectDebtPerson("p1")
+        vm.attendi { it.debtPersonName == "Alberto" }
+        vm.setAccount("c2")
+        val ui = vm.attendi { it.debtPersonName == null }
+        assertNull(ui.debtPersonId)
+        assertEquals("c2", ui.accountId)
+    }
+
+    @Test
     fun modificaDaUscitaAEntrataTogliePersonaEConto() = runTest {
         seminaPersone()
         storico(tx("m1", 3, 18, "conad", importo = 250, cat = "spesa", conto = "p1"))
