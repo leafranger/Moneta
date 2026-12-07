@@ -9,6 +9,7 @@ import it.finanze.app.data.local.FinanzeDatabase
 import it.finanze.app.data.local.ImageKind
 import it.finanze.app.data.local.LocalWriter
 import it.finanze.app.data.local.PersonData
+import it.finanze.app.data.local.PersonDeleteResult
 import it.finanze.app.data.local.PersonResult
 import it.finanze.app.data.local.currentAccountId
 import it.finanze.app.domain.AmountInput
@@ -31,10 +32,24 @@ const val NAME_TAKEN = "Esiste già una persona con questo nome"
 /** Lunghezza massima del nome di un conto sul server. */
 private const val MAX_NOME = 64
 
+private const val ELIMINA_FALLITA = "Non è stato possibile eliminare la persona"
+
 private val ESADECIMALE = Regex("[0-9A-F]{6}")
 
 /** Icona e colore di una persona nuova: quelli di [PersonData]. */
 private val PREDEFINITA = PersonData("")
+
+/** Il passo della finestra di conferma per eliminare la persona. */
+sealed interface DeleteStep {
+    /** Senza movimenti: basta una conferma. */
+    data object Simple : DeleteStep
+
+    /** Ha movimenti ([count] sul telefono): si propone di eliminare lo storico. */
+    data class HasMovements(val count: Int) : DeleteStep
+
+    /** Seconda conferma, per eliminare lo storico e poi la persona. */
+    data class History(val count: Int) : DeleteStep
+}
 
 /**
  * Il modulo Nuova persona o Modifica. [icon] e [iconType] sono l'icona scelta fra quelle di ezBookkeeping (0) o
@@ -59,6 +74,8 @@ data class PersonEditUi(
     val savedId: String? = null,
     val error: String? = null,
     val notFound: Boolean = false,
+    val deleteStep: DeleteStep? = null,
+    val deleted: Boolean = false,
 ) {
     /** Sei cifre esadecimali, come vuole il server. */
     val colorValid: Boolean get() = color.matches(ESADECIMALE)
@@ -211,6 +228,65 @@ class PersonEditViewModel(
             }
         }
     }
+
+    /** Il cestino: legge i movimenti (non scrive nulla) e apre la finestra giusta. */
+    fun askDelete() {
+        val id = personId ?: return
+        if (stato.value.deleteStep != null || stato.value.deleted) return
+        viewModelScope.launch {
+            val movimenti = try {
+                writer.personMovements(id)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: IllegalStateException) {
+                null
+            }
+            stato.update {
+                when {
+                    movimenti == null -> it.copy(error = ELIMINA_FALLITA)
+                    movimenti.count == 0 && !movimenti.olderOnServer -> it.copy(deleteStep = DeleteStep.Simple, error = null)
+                    else -> it.copy(deleteStep = DeleteStep.HasMovements(movimenti.count), error = null)
+                }
+            }
+        }
+    }
+
+    /** "Elimina storico" nella finestra dei movimenti: apre la seconda conferma. */
+    fun confirmHistory() = stato.update {
+        val passo = it.deleteStep
+        if (passo is DeleteStep.HasMovements) it.copy(deleteStep = DeleteStep.History(passo.count)) else it
+    }
+
+    /** "Elimina": senza movimenti elimina la persona, dopo la seconda conferma anche lo storico. */
+    fun confirmDelete() {
+        val id = personId ?: return
+        val con = when (stato.value.deleteStep) {
+            DeleteStep.Simple -> false
+            is DeleteStep.History -> true
+            else -> return
+        }
+        stato.update { it.copy(deleteStep = null) }
+        viewModelScope.launch {
+            val esito = try {
+                writer.deletePerson(id, withHistory = con)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: IllegalStateException) {
+                // Database chiuso dal blocco
+                PersonDeleteResult.Failed
+            }
+            stato.update {
+                when (esito) {
+                    PersonDeleteResult.Deleted -> it.copy(deleted = true, error = null)
+                    PersonDeleteResult.Busy -> it.copy(error = "Invio in corso: riprova tra poco")
+                    // HasMovements: i movimenti sono comparsi dopo la lettura; si riparte dal cestino
+                    else -> it.copy(error = ELIMINA_FALLITA)
+                }
+            }
+        }
+    }
+
+    fun dismissDelete() = stato.update { it.copy(deleteStep = null) }
 
     /** Il modulo si chiude: un'immagine caricata e non salvata si cancella. */
     fun discardUnsaved() {

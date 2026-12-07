@@ -9,11 +9,15 @@ Le note di ogni versione diventano il testo della release su GitHub e compaiono 
 
 ### Novità
 - Debiti: le persone a 0 € si nascondono con l'occhio (di serie nascoste), e da Conti si passa a Debiti con uno swipe.
+- Eliminare una persona: nella sua pagina di modifica c'è il cestino. Se ha dei movimenti, Moneta lo dice e con "Elimina storico" li elimina insieme alla persona, dopo una seconda conferma. Funziona anche senza rete.
 
 ### Correzioni
 - Debiti: le card mostrano solo il nome e il saldo, e il selettore Saldo / A–Z è più piccolo.
 - Pagina della persona: "Ti deve" / "Gli devi" sopra il saldo, senza ripetere il numero. Debito è rosso, Credito lime, e Segna debito ha una riga sua.
 - "+ Importo": il pulsante di conferma si vede di nuovo. "Debito" ora è una scelta nella riga Conto dei Dettagli e della pagina Modifica, solo per le uscite, e apre l'elenco delle persone.
+
+### Da sapere
+- Eliminare lo storico di una persona cambia i saldi dei conti usati e toglie le sue spese "Segna debito" dalle uscite. Non si può annullare.
 
 ## [0.4.0] - 2026-12-06
 

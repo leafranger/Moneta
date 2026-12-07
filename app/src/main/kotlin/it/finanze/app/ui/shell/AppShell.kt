@@ -588,6 +588,11 @@ private fun Shell(
                             overlay = pagina.back
                             container.requestSync()
                         },
+                        // Persona eliminata: si chiudono anche la sua pagina e si torna a Conti (la scheda Debiti resta)
+                        onDeleted = {
+                            overlay = null
+                            container.requestSync()
+                        },
                         modifier = Modifier.safeDrawingPadding(),
                     )
                 }
