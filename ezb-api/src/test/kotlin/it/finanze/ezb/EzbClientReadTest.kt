@@ -9,6 +9,7 @@ import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.BeforeEach
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertTrue
 
 // Ogni metodo di lettura chiama il percorso giusto con i parametri giusti
 class EzbClientReadTest {
@@ -101,6 +102,18 @@ class EzbClientReadTest {
         risponde("""{"id":"7","type":3,"time":1,"sourceAccountId":"1","sourceAmount":1}""")
         client.transaction("7")
         assertEquals("/api/v1/transactions/get.json?id=7&with_pictures=true", server.takeRequest().path)
+    }
+
+    @Test
+    fun transactionsOfAccount() = runBlocking {
+        risponde("""[{"id":"9","type":4,"time":1,"sourceAccountId":"1","destinationAccountId":"42","sourceAmount":120}]""")
+        assertEquals("9", client.transactionsOfAccount("42").single().id)
+        val path = server.takeRequest().path!!
+        assertTrue(path.startsWith("/api/v1/transactions/list/all.json?"), path)
+        assertTrue(path.contains("account_ids=42"), path)
+        // Tempi a 0: nessun limite, tutto lo storico (TransactionListAllHandler v2.2.0)
+        assertTrue(path.contains("start_time=0"), path)
+        assertTrue(path.contains("end_time=0"), path)
     }
 
     @Test

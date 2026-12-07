@@ -7,6 +7,8 @@ import it.finanze.app.data.local.FinanzeDatabase
 import it.finanze.app.data.local.LocalChange
 import it.finanze.app.data.local.LocalWriter
 import it.finanze.app.data.local.NewTransaction
+import it.finanze.app.data.local.OutboxEntity
+import it.finanze.app.data.local.OutboxOp
 import it.finanze.app.data.local.OutboxStatus
 import it.finanze.app.data.local.SyncStatus
 import it.finanze.app.data.local.TransactionEdit
@@ -103,6 +105,8 @@ class PullSyncTest {
             return transactions.filter { it.time in start..end }
         }
         /** Come EzbRemoteSource: null se il server risponde "transazione inesistente" (205001). */
+        override suspend fun transactionsOfAccount(id: String): List<TransactionDto> =
+            transactions.filter { it.sourceAccountId == id || it.destinationAccountId == id }
         override suspend fun transaction(id: String): TransactionDto? {
             gets += id
             failOnGet?.let { throw it }
@@ -447,5 +451,25 @@ class PullSyncTest {
         val secondi = (System.nanoTime() - inizio) / 1e9
         assertEquals(SyncState.Offline, esito)
         assertTrue("troppo lento: $secondi s", secondi < 7)
+    }
+
+    @Test
+    fun personaInEliminazioneResta() = runBlocking {
+        val ugo = AccountDto(id = "80", name = "Ugo", category = 6, type = 1, currency = "EUR", balance = "0")
+        val remote = FakeRemote(accounts = listOf(conto("1"), ugo))
+        sync(remote).pull()
+        // Eliminata sul telefono, senza rete: la sua eliminazione è in coda
+        db.accountDao().update(db.accountDao().byId("80")!!.copy(hidden = true))
+        val id = db.outboxDao().insert(
+            OutboxEntity(op = OutboxOp.DELETE_ACCOUNT, entityId = "80", status = OutboxStatus.PENDING, createdAt = 1, updatedAt = 1),
+        )
+
+        assertEquals(SyncState.Done(now), sync(remote).pull())
+        assertTrue(db.accountDao().byId("80")!!.hidden)
+
+        // Eliminazione rifiutata: torna come la vuole il server
+        db.outboxDao().update(db.outboxDao().byId(id)!!.copy(status = OutboxStatus.FAILED, lastError = "no"))
+        assertEquals(SyncState.Done(now), sync(remote).pull())
+        assertFalse(db.accountDao().byId("80")!!.hidden)
     }
 }

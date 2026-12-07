@@ -17,6 +17,7 @@ import it.finanze.ezb.dto.TemplateType
 import it.finanze.ezb.dto.TransactionCreateDto
 import it.finanze.ezb.dto.TransactionDto
 import it.finanze.ezb.dto.TransactionModifyDto
+import it.finanze.ezb.dto.TxType
 import java.net.SocketTimeoutException
 
 /**
@@ -69,6 +70,13 @@ class FakeServer(var now: Long = 0) : RemoteSource, RemoteWriter {
     var onGet: suspend (id: String) -> Behaviour = { Behaviour.Ok }
     var onModify: suspend (TransactionModifyDto) -> Behaviour = { Behaviour.Ok }
     var onDelete: suspend (id: String) -> Behaviour = { Behaviour.Ok }
+    var onDeleteAccount: suspend (id: String) -> Behaviour = { Behaviour.Ok }
+
+    /**
+     * Se vero, l'elenco delle transazioni di un conto dà ogni trasferimento due volte, come le sue due gambe: la
+     * seconda eliminazione trova la transazione già eliminata.
+     */
+    var listBothLegs = false
 
     /** Se vero, la risposta di modify non ha le foto (come potrebbe fare modify.json v2.2.0); il server le tiene. */
     var modifyResponseWithoutPictures = false
@@ -87,6 +95,8 @@ class FakeServer(var now: Long = 0) : RemoteSource, RemoteWriter {
     var modifyCalls = 0
         private set
     var deleteCalls = 0
+        private set
+    var deleteAccountCalls = 0
         private set
 
     /** Chiamate di scrittura in corso adesso, e il massimo raggiunto. */
@@ -117,6 +127,15 @@ class FakeServer(var now: Long = 0) : RemoteSource, RemoteWriter {
         val behaviour = onList()
         if (behaviour is Behaviour.Throw) throw behaviour.e
         return transactions.filter { it.time in start..end }
+    }
+
+    /** Come `transactions/list/all.json` con `account_ids`: tutte le transazioni che usano il conto, da sempre. */
+    override suspend fun transactionsOfAccount(id: String): List<TransactionDto> {
+        listCalls++
+        val behaviour = onList()
+        if (behaviour is Behaviour.Throw) throw behaviour.e
+        val found = transactions.filter { it.sourceAccountId == id || it.destinationAccountId == id }
+        return if (listBothLegs) found.flatMap { if (it.type == TxType.TRANSFER) listOf(it, it) else listOf(it) } else found
     }
 
     override suspend fun transaction(id: String): TransactionDto? {
@@ -166,6 +185,24 @@ class FakeServer(var now: Long = 0) : RemoteSource, RemoteWriter {
         if (behaviour is Behaviour.Throw) throw behaviour.e
         if (behaviour == Behaviour.Timeout) throw timeout()
         transactions.remove(stored(id))
+        if (behaviour == Behaviour.SaveThenTimeout) throw timeout()
+    }
+
+    /**
+     * Come il server vero (DeleteAccount v2.2.0): un conto inesistente dà 204001; uno usato da transazioni diverse dalla
+     * correzione del saldo iniziale, o da più di una correzione, dà 204013.
+     */
+    override suspend fun deleteAccount(id: String): Unit = writing {
+        deleteAccountCalls++
+        val behaviour = onDeleteAccount(id)
+        if (behaviour is Behaviour.Throw) throw behaviour.e
+        if (behaviour == Behaviour.Timeout) throw timeout()
+        if (accounts.none { it.id == id }) throw EzbException.Api(ACCOUNT_NOT_FOUND, "account not found", 400)
+        val used = transactions.filter { it.sourceAccountId == id || it.destinationAccountId == id }
+        if (used.any { it.type != TxType.MODIFY_BALANCE } || used.size > 1) {
+            throw EzbException.Api(ACCOUNT_IN_USE, "account is in use and cannot be deleted", 400)
+        }
+        accounts.removeAll { it.id == id }
         if (behaviour == Behaviour.SaveThenTimeout) throw timeout()
     }
 
@@ -323,6 +360,9 @@ class FakeServer(var now: Long = 0) : RemoteSource, RemoteWriter {
         const val TRANSACTION_NOT_FOUND = 205001
         const val NOTHING_WILL_BE_UPDATED = 200004
         /** `ErrAccountNotFound` (v2.2.0). */
-        const val ACCOUNT_NOT_FOUND = 201000
+        const val ACCOUNT_NOT_FOUND = 204001
+
+        /** `ErrAccountInUseCannotBeDeleted` (v2.2.0). */
+        const val ACCOUNT_IN_USE = 204013
     }
 }

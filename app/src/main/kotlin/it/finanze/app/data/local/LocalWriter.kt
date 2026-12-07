@@ -16,6 +16,7 @@ import it.finanze.app.draft.engine.foldText
 import it.finanze.app.images.PENDING_ICON_PREFIX
 import it.finanze.app.images.pendingIcon
 import it.finanze.app.images.pendingIconPathOf
+import it.finanze.app.sync.isPersonInUse
 import it.finanze.app.sync.sameTagName
 import it.finanze.ezb.dto.TransactionDto
 import kotlinx.coroutines.Dispatchers
@@ -91,6 +92,34 @@ sealed interface PersonResult {
     /** Database chiuso, nome vuoto o persona inesistente. */
     data object Failed : PersonResult
 }
+
+/** Esito di [LocalWriter.deletePerson]. */
+sealed interface PersonDeleteResult {
+    /** Tolta dal telefono; se era già sul server, la sua eliminazione è in coda (`delete_account`). */
+    data object Deleted : PersonDeleteResult
+
+    /**
+     * Senza "Elimina storico" non si può: ha [count] movimenti sul telefono, oppure il server ha già rifiutato
+     * l'eliminazione per movimenti che il telefono non ha (allora [count] può essere 0). Nulla è cambiato.
+     */
+    data class HasMovements(val count: Int) : PersonDeleteResult
+
+    /** Un suo movimento (o la persona stessa) è in invio: si riprova tra poco. Nulla è cambiato. */
+    data object Busy : PersonDeleteResult
+
+    /** La persona non c'è, o il conto non è una persona. */
+    data object NotFound : PersonDeleteResult
+
+    /** Database chiuso. */
+    data object Failed : PersonDeleteResult
+}
+
+/**
+ * I movimenti di una persona, per chiedere conferma prima di eliminarla ([LocalWriter.personMovements]): [count] come
+ * in [LocalWriter.deletePerson]; [olderOnServer] se il server ha già rifiutato l'eliminazione semplice perché la
+ * persona ha movimenti che il telefono non ha.
+ */
+data class PersonMovements(val count: Int, val olderOnServer: Boolean)
 
 /** I soldi dati alla persona (Debito: il saldo mostrato scende) o ricevuti da lei (Credito: sale). Spec 3b.2 §5.3. */
 enum class PersonMove { DEBITO, CREDITO }
@@ -654,19 +683,143 @@ class LocalWriter(
             if (!row.editable) return@withTransaction EditResult.NOT_EDITABLE
             val out = db.outboxDao().byEntity(localId)
             blocked(row, out, forModify = false)?.let { return@withTransaction it }
-            if (row.remoteId == null) {
-                removeLocal(db, row)
-            } else {
-                val now = clock()
-                db.transactionDao().save(
-                    row.copy(
-                        localChange = LocalChange.DELETE, syncStatus = SyncStatus.PENDING, localUpdatedAt = now,
-                        serverSnapshot = serverCopy(row),
-                    ),
-                )
-                enqueueChange(db, localId, out, OutboxOp.DELETE_TRANSACTION, now)
-            }
+            if (row.remoteId == null) removeLocal(db, row) else markDeleted(db, row, out, clock())
             EditResult.OK
+        }
+    }
+
+    /**
+     * La transazione [row], già sul server, resta nascosta finché il server non conferma l'eliminazione: la sua riga di
+     * coda [out] diventa `delete_transaction`. La copia del server resta, per il saldo mostrato.
+     */
+    private suspend fun markDeleted(db: FinanzeDatabase, row: TransactionEntity, out: OutboxEntity?, now: Long) {
+        db.transactionDao().save(
+            row.copy(
+                localChange = LocalChange.DELETE, syncStatus = SyncStatus.PENDING, localUpdatedAt = now,
+                serverSnapshot = serverCopy(row),
+            ),
+        )
+        enqueueChange(db, row.localId, out, OutboxOp.DELETE_TRANSACTION, now)
+    }
+
+    /**
+     * I movimenti della persona [id] e se il server ha già rifiutato la sua eliminazione semplice; null se il database è
+     * chiuso o la persona non c'è. Sola lettura.
+     */
+    suspend fun personMovements(id: String): PersonMovements? {
+        val db = db() ?: return null
+        return db.withTransaction {
+            val person = personById(db, id) ?: return@withTransaction null
+            PersonMovements(movementsOf(db, person.id).size, olderOnServer(db, person.id))
+        }
+    }
+
+    /**
+     * Elimina la persona [id] (ritocchi dei Debiti), tutto in una transazione del database.
+     * - Senza [withHistory] non cambia nulla se ha movimenti ([movementsOf]) o se il server ha già rifiutato
+     *   l'eliminazione semplice ([PersonMovements.olderOnServer]): il risultato è [PersonDeleteResult.HasMovements].
+     * - Con un movimento (o la persona stessa) in invio non cambia nulla: [PersonDeleteResult.Busy].
+     * - Una persona mai arrivata sul server sparisce dal telefono con i suoi movimenti, le sue righe di coda e
+     *   l'immagine dell'icona in attesa.
+     * - Una persona sul server: i movimenti mai inviati spariscono, gli altri entrano in coda per l'eliminazione come
+     *   con [delete] (il saldo mostrato dei conti usati cambia subito); le sue modifiche e icone in coda si tolgono; la
+     *   persona si nasconde e la sua `delete_account` entra in coda, con [PURGE_HISTORY] se [withHistory].
+     */
+    suspend fun deletePerson(id: String, withHistory: Boolean): PersonDeleteResult {
+        val db = db() ?: return PersonDeleteResult.Failed
+        val discarded = mutableListOf<String>()
+        val result = db.withTransaction {
+            val person = personById(db, id) ?: return@withTransaction PersonDeleteResult.NotFound
+            val movements = movementsOf(db, person.id)
+            if (!withHistory && (movements.isNotEmpty() || olderOnServer(db, person.id))) {
+                return@withTransaction PersonDeleteResult.HasMovements(movements.size)
+            }
+            val own = if (person.pending) OutboxOp.CREATE_ACCOUNT else OutboxOp.DELETE_ACCOUNT
+            val sending = movements.any { db.outboxDao().byEntity(it.localId)?.status == OutboxStatus.PROCESSING } ||
+                db.outboxDao().byEntityOp(person.id, own)?.status == OutboxStatus.PROCESSING
+            if (sending) return@withTransaction PersonDeleteResult.Busy
+            if (person.pending) removeLocalPerson(db, person, discarded) else queuePersonDelete(db, person, withHistory, discarded)
+            PersonDeleteResult.Deleted
+        }
+        // Le icone in attesa della persona non servono a nessuno
+        discarded.distinct().forEach(::discardPendingIcon)
+        return result
+    }
+
+    private suspend fun personById(db: FinanzeDatabase, id: String): AccountEntity? =
+        db.accountDao().byId(currentAccountId(db, id))?.takeIf { it.category == PERSON_CATEGORY }
+
+    /**
+     * I movimenti della persona [accountId]: le transazioni dello storico della persona
+     * (TransactionDao.observeVisibleWithAccount) senza la correzione di saldo e senza quelle già in coda per
+     * l'eliminazione.
+     */
+    private suspend fun movementsOf(db: FinanzeDatabase, accountId: String): List<TransactionEntity> =
+        db.transactionDao().withAccount(accountId).filter {
+            it.type != TxType.MODIFY_BALANCE.code && it.localChange != LocalChange.DELETE
+        }
+
+    /** Vero se la `delete_account` della persona [accountId] è stata rifiutata per movimenti che il telefono non ha. */
+    private suspend fun olderOnServer(db: FinanzeDatabase, accountId: String): Boolean =
+        db.outboxDao().byEntityOp(accountId, OutboxOp.DELETE_ACCOUNT)?.let(::isPersonInUse) == true
+
+    /**
+     * Toglie dal telefono una persona mai arrivata sul server: i suoi movimenti (come [discard]), tutte le sue righe di
+     * coda e il conto. Le immagini delle sue icone in attesa vanno in [discarded].
+     */
+    private suspend fun removeLocalPerson(db: FinanzeDatabase, person: AccountEntity, discarded: MutableList<String>) {
+        for (tx in db.transactionDao().withAccount(person.id)) removeLocal(db, tx)
+        for (row in db.outboxDao().active().filter { it.entityId == person.id && it.op == OutboxOp.UPLOAD_ICON }) {
+            row.clientSessionId?.let(discarded::add)
+        }
+        pendingIconPathOf(person.icon)?.let(discarded::add)
+        db.transactionDao().deleteOutboxOf(person.id)
+        db.accountDao().delete(person.id)
+    }
+
+    /**
+     * Mette in coda l'eliminazione di una persona già sul server. I movimenti in conflitto o che il server non lascia
+     * modificare restano: con [withHistory] li elimina la pulizia sul server, e il telefono li toglie quando la
+     * persona non c'è più.
+     */
+    private suspend fun queuePersonDelete(
+        db: FinanzeDatabase,
+        person: AccountEntity,
+        withHistory: Boolean,
+        discarded: MutableList<String>,
+    ) {
+        val now = clock()
+        for (tx in db.transactionDao().withAccount(person.id)) {
+            if (tx.type == TxType.MODIFY_BALANCE.code) continue
+            val out = db.outboxDao().byEntity(tx.localId)
+            when {
+                tx.remoteId == null -> removeLocal(db, tx)
+                tx.localChange == LocalChange.DELETE && out?.status in ACTIVE -> Unit
+                !tx.editable || blocked(tx, out, forModify = false) != null -> Unit
+                else -> markDeleted(db, tx, out, now)
+            }
+        }
+        val edits = db.outboxDao().active().filter {
+            it.entityId == person.id && it.status == OutboxStatus.PENDING &&
+                (it.op == OutboxOp.UPDATE_ACCOUNT || it.op == OutboxOp.UPLOAD_ICON)
+        }
+        for (row in edits) {
+            if (row.op == OutboxOp.UPLOAD_ICON) row.clientSessionId?.let(discarded::add)
+            db.outboxDao().delete(row.id)
+        }
+        db.accountDao().update(person.copy(hidden = true))
+        val existing = db.outboxDao().byEntityOp(person.id, OutboxOp.DELETE_ACCOUNT)
+        // Una pulizia già chiesta resta
+        val purge = PURGE_HISTORY.takeIf { withHistory || existing?.clientSessionId == PURGE_HISTORY }
+        if (existing == null) {
+            db.outboxDao().insert(
+                OutboxEntity(
+                    op = OutboxOp.DELETE_ACCOUNT, entityId = person.id, status = OutboxStatus.PENDING,
+                    clientSessionId = purge, createdAt = now, updatedAt = now,
+                ),
+            )
+        } else {
+            db.outboxDao().update(requeued(existing, now).copy(clientSessionId = purge, lastError = null))
         }
     }
 
@@ -903,5 +1056,8 @@ class LocalWriter(
 
         /** Lunghezza massima del nome di un conto sul server (`AccountCreateRequest`, v2.2.0). */
         const val MAX_ACCOUNT_NAME = 64
+
+        /** Righe di coda ancora da inviare o in invio. */
+        val ACTIVE = listOf(OutboxStatus.PENDING, OutboxStatus.PROCESSING)
     }
 }

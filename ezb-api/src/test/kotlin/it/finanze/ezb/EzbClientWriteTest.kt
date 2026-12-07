@@ -109,6 +109,16 @@ class EzbClientWriteTest {
     }
 
     @Test
+    fun deleteAccount() = runBlocking {
+        risponde("true")
+        client.deleteAccount("42")
+        val req = server.takeRequest()
+        assertEquals("POST", req.method)
+        assertEquals("/api/v1/accounts/delete.json", req.path)
+        assertEquals("""{"id":"42"}""", req.body.readUtf8())
+    }
+
+    @Test
     fun uploadMultipart() = runBlocking {
         risponde("""{"pictureId":"77","originalUrl":"/pictures/x.jpg?token=segreto"}""")
         assertEquals("77", client.uploadPicture(byteArrayOf(1, 2, 3), "scontrino.jpg", "image/jpeg").pictureId)

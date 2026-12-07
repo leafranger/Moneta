@@ -29,6 +29,9 @@ interface RemoteSource {
     suspend fun templates(type: TemplateType): List<TemplateDto>
     suspend fun transactionsBetween(start: Long, end: Long): List<TransactionDto>
 
+    /** Tutte le transazioni del conto [id], da sempre, correzioni di saldo comprese ([EzbClient.transactionsOfAccount]). */
+    suspend fun transactionsOfAccount(id: String): List<TransactionDto>
+
     /** Una transazione con le sue foto; null se il server non la trova più. */
     suspend fun transaction(id: String): TransactionDto?
 
@@ -63,6 +66,9 @@ interface RemoteWriter {
 
     /** Modifica nome, icona, colore, commento e visibilità di un conto; il saldo no. */
     suspend fun modifyAccount(req: AccountModifyDto): AccountDto
+
+    /** Elimina un conto; 204013 se ha ancora transazioni, 204001 se non c'è ([EzbClient.deleteAccount]). */
+    suspend fun deleteAccount(id: String)
 }
 
 class EzbRemoteSource(private val client: EzbClient) : RemoteSource, RemoteWriter {
@@ -73,6 +79,7 @@ class EzbRemoteSource(private val client: EzbClient) : RemoteSource, RemoteWrite
     override suspend fun tagGroups() = client.tagGroups()
     override suspend fun templates(type: TemplateType) = client.templates(type)
     override suspend fun transactionsBetween(start: Long, end: Long) = client.transactionsBetween(start, end)
+    override suspend fun transactionsOfAccount(id: String) = client.transactionsOfAccount(id)
     override suspend fun transaction(id: String): TransactionDto? = try {
         client.transaction(id)
     } catch (e: EzbException.Api) {
@@ -86,6 +93,9 @@ class EzbRemoteSource(private val client: EzbClient) : RemoteSource, RemoteWrite
     override suspend fun addAccount(req: AccountCreateDto) = client.addAccount(req)
     override suspend fun account(id: String) = client.account(id)
     override suspend fun modifyAccount(req: AccountModifyDto) = client.modifyAccount(req)
+    override suspend fun deleteAccount(id: String) {
+        client.deleteAccount(id)
+    }
     override suspend fun uploadPicture(bytes: ByteArray, name: String, mime: String, sessionToken: String, clientSessionId: String) =
         EzbSessionClient(EzbConfigs.lan(sessionToken)).uploadPicture(bytes, name, mime, clientSessionId)
     override suspend fun uploadCustomIcon(png: ByteArray, sessionToken: String, clientSessionId: String) =
