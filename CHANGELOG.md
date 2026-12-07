@@ -18,7 +18,7 @@ Le note di ogni versione diventano il testo della release su GitHub e compaiono 
 
 ### Da sapere
 - Eliminare lo storico di una persona cambia i saldi dei conti usati e toglie le sue spese "Segna debito" dalle uscite. Non si può annullare.
-- Una persona usata da un modello o da una ricorrenza attiva di ezBookkeeping non si elimina, nemmeno con "Elimina storico": Moneta lo dice prima di toccare qualsiasi cosa. Toglila dal modello o dalla ricorrenza e riprova.
+- Una persona usata da un modello o da una ricorrenza attiva di ezBookkeeping non si elimina, nemmeno con "Elimina storico": lo segnala la coda di invio, e la persona e i suoi movimenti più vecchi restano. Con "Elimina storico" però i movimenti che vedi sul telefono partono prima e vengono eliminati. Meglio togliere prima la persona dal modello o dalla ricorrenza.
 
 ## [0.4.0] - 2026-12-06
 
