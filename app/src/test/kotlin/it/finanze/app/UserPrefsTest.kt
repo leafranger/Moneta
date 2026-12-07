@@ -120,6 +120,15 @@ class UserPrefsTest {
     }
 
     @Test
+    fun nascondePariDiSerie() {
+        val p = nuove()
+        assertTrue(p.hideSettledPeople)
+        p.hideSettledPeople = false
+        assertFalse(p.hideSettledPeople)
+        assertFalse(nuove().hideSettledPeople)
+    }
+
+    @Test
     fun ordineDellePersoneSiRicordaESiPartePerSaldo() {
         val p = nuove()
         assertEquals(PeopleOrder.BALANCE, p.peopleOrder)

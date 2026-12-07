@@ -33,10 +33,11 @@ data class PersonRow(
  * Le persone (conti di categoria 6, non nascosti) nell'ordine scelto: A–Z senza maiuscole e accenti, oppure dal saldo
  * mostrato più negativo al più positivo (in cima chi ti deve di più); a parità, per nome.
  */
-fun people(accounts: List<AccountEntity>, order: PeopleOrder): List<PersonRow> {
+fun people(accounts: List<AccountEntity>, order: PeopleOrder, hideSettled: Boolean = false): List<PersonRow> {
     val righe = accounts
         .filter { !it.hidden && it.category == PERSON_ACCOUNT_CATEGORY }
         .map { PersonRow(it.id, it.name, shownBalance(it.balanceCents), personGlyph(it.icon, it.iconType), it.color, it.pending) }
+        .filter { !hideSettled || it.shownCents != 0L }
     val perNome = compareBy<PersonRow> { foldText(it.name) }
     return when (order) {
         PeopleOrder.ALPHA -> righe.sortedWith(perNome)

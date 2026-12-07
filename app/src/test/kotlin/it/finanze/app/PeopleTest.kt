@@ -36,6 +36,12 @@ class PeopleTest {
         assertEquals(listOf(-2000L, -2000L, 0L, 500L), righe.map { it.shownCents })
     }
 
+    @Test fun nascondeIPari() {
+        val conti = listOf(persona("Ada", 500), persona("Bea", 0), persona("Ugo", -300))
+        assertEquals(listOf("Ada", "Ugo"), people(conti, PeopleOrder.BALANCE, hideSettled = true).map { it.name })
+        assertEquals(listOf("Ada", "Bea", "Ugo"), people(conti, PeopleOrder.BALANCE, hideSettled = false).map { it.name })
+    }
+
     @Test fun ordineAlfabetico() {
         val righe = people(listOf(persona("zoe"), persona("Àda"), persona("bea")), PeopleOrder.ALPHA)
         assertEquals(listOf("Àda", "bea", "zoe"), righe.map { it.name })

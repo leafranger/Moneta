@@ -7,6 +7,12 @@ Le note di ogni versione diventano il testo della release su GitHub e compaiono 
 
 ## [Non rilasciato]
 
+### Novità
+- Debiti: le persone a 0 € si nascondono con l'occhio (di serie nascoste), e da Conti si passa a Debiti con uno swipe.
+
+### Correzioni
+- Debiti: le card mostrano solo il nome e il saldo, e il selettore Saldo / A–Z è più piccolo.
+
 ## [0.4.0] - 2026-12-06
 
 ### Novità
