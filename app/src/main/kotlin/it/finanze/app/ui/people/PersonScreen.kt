@@ -18,7 +18,9 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.People
-import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonColors
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -41,7 +43,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import it.finanze.app.data.local.PersonMove
 import it.finanze.app.domain.RowStatus
-import it.finanze.app.domain.balanceWords
+import it.finanze.app.domain.balanceLabel
 import it.finanze.app.domain.personColor
 import it.finanze.app.domain.personGlyph
 import it.finanze.app.domain.rowStatusOf
@@ -67,7 +69,7 @@ private val GIORNO_MESE = DateTimeFormatter.ofPattern("dd/MM")
 private val GIORNO_MESE_ANNO = DateTimeFormatter.ofPattern("dd/MM/yy")
 
 /**
- * Pagina della persona (spec 3b.2 §5.2): icona, saldo con le parole, i pulsanti Debito, Credito e Segna debito, poi lo
+ * Pagina della persona (spec 3b.2 §5.2): icona, la parola e il saldo, i pulsanti Debito, Credito e Segna debito, poi lo
  * storico. La matita ([onEditPerson]) apre la modifica; un movimento dello storico apre il dettaglio di Movimenti.
  * [onEditPerson] e [onMarkDebt] ricevono l'id attuale della persona: quello del server, se l'invio l'ha creata mentre
  * la pagina era aperta.
@@ -123,10 +125,17 @@ fun PersonScreen(
                 else -> LazyColumn(Modifier.fillMaxSize().padding(horizontal = 16.dp)) {
                     item(key = "intestazione") { Intestazione(ui) }
                     item(key = "azioni") {
-                        Row(Modifier.fillMaxWidth().padding(vertical = 12.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            Azione("Debito", Modifier.weight(1f)) { vm.openMove(PersonMove.DEBITO) }
-                            Azione("Credito", Modifier.weight(1f)) { vm.openMove(PersonMove.CREDITO) }
-                            Azione("Segna debito", Modifier.weight(1f)) { onMarkDebt(persona.id) }
+                        val cs = MaterialTheme.colorScheme
+                        Column(Modifier.fillMaxWidth().padding(vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                Azione("Debito", Modifier.weight(1f), ButtonDefaults.buttonColors(containerColor = cs.error, contentColor = cs.onError)) {
+                                    vm.openMove(PersonMove.DEBITO)
+                                }
+                                Azione("Credito", Modifier.weight(1f), ButtonDefaults.buttonColors(containerColor = cs.secondary, contentColor = cs.onSecondary)) {
+                                    vm.openMove(PersonMove.CREDITO)
+                                }
+                            }
+                            Azione("Segna debito", Modifier.fillMaxWidth(), ButtonDefaults.buttonColors()) { onMarkDebt(persona.id) }
                         }
                     }
                     item(key = "titolo") {
@@ -208,7 +217,7 @@ fun PersonScreen(
     }
 }
 
-/** Icona grande, saldo con segno e colore, le parole; e perché l'icona scelta non è ancora sul server. */
+/** Icona grande, la parola ("Ti deve", "Gli devi") sopra il saldo con segno e colore; e perché l'icona scelta non è ancora sul server. */
 @Composable
 private fun Intestazione(ui: PersonUi) {
     val persona = ui.person ?: return
@@ -216,12 +225,12 @@ private fun Intestazione(ui: PersonUi) {
     Column(Modifier.fillMaxWidth().padding(top = 8.dp), horizontalAlignment = Alignment.CenterHorizontally) {
         PersonIcon(personGlyph(persona.icon, persona.iconType), personColor(persona.color), size = 64.dp)
         Text(
-            formatCents(ui.shownCents, signed = true),
-            style = AmountStyle.copy(fontSize = 34.sp),
-            color = colore,
+            balanceLabel(ui.shownCents),
+            style = MaterialTheme.typography.labelMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
             modifier = Modifier.padding(top = 10.dp),
         )
-        Text(balanceWords(ui.shownCents), style = MaterialTheme.typography.titleMedium, color = colore)
+        Text(formatCents(ui.shownCents, signed = true), style = AmountStyle.copy(fontSize = 34.sp), color = colore)
         if (ui.iconWaitsForSession) {
             Text(
                 "L'icona aspetta l'accesso con la sessione",
@@ -235,8 +244,8 @@ private fun Intestazione(ui: PersonUi) {
 }
 
 @Composable
-private fun Azione(testo: String, modifier: Modifier, onClick: () -> Unit) {
-    FilledTonalButton(onClick = onClick, modifier = modifier.heightIn(min = 48.dp)) {
+private fun Azione(testo: String, modifier: Modifier, colori: ButtonColors, onClick: () -> Unit) {
+    Button(onClick = onClick, colors = colori, modifier = modifier.heightIn(min = 48.dp)) {
         Text(testo, maxLines = 1, overflow = TextOverflow.Ellipsis)
     }
 }

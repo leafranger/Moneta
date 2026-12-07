@@ -2,6 +2,7 @@ package it.finanze.app
 
 import it.finanze.app.data.local.AccountEntity
 import it.finanze.app.domain.PeopleOrder
+import it.finanze.app.domain.balanceLabel
 import it.finanze.app.domain.balanceWords
 import it.finanze.app.domain.people
 import it.finanze.app.domain.personColor
@@ -27,6 +28,12 @@ class PeopleTest {
         assertEquals("ti deve 10,00 €", balanceWords(-1000))
         assertEquals("gli devi 6,50 €", balanceWords(650))
         assertEquals("in pari", balanceWords(0))
+    }
+
+    @Test fun etichettaDelSaldo() {
+        assertEquals("Ti deve", balanceLabel(-500))
+        assertEquals("Gli devi", balanceLabel(350))
+        assertEquals("In pari", balanceLabel(0))
     }
 
     @Test fun ordineSaldo() {

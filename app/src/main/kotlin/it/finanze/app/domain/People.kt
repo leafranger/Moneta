@@ -17,6 +17,13 @@ fun balanceWords(shown: Long): String = when {
     else -> "in pari"
 }
 
+/** La parola sopra il saldo mostrato, senza l'importo (che sta nel numero). */
+fun balanceLabel(shown: Long): String = when {
+    shown < 0 -> "Ti deve"
+    shown > 0 -> "Gli devi"
+    else -> "In pari"
+}
+
 enum class PeopleOrder { ALPHA, BALANCE }
 
 /** Una riga della scheda Debiti; [shownCents] ha già il segno della convenzione. */
