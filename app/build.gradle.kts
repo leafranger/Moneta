@@ -29,8 +29,8 @@ android {
         minSdk = 31
         targetSdk = 36
         // A ogni rilascio: versionCode +1 e versionName secondo CLAUDE.md, più la voce in CHANGELOG.md
-        versionCode = 9
-        versionName = "0.4.0"
+        versionCode = 10
+        versionName = "0.4.1"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         // Solo il telefono vero (arm64): le librerie native di ML Kit e LiteRT-LM per gli altri processori pesano decine di MB
         ndk { abiFilters += "arm64-v8a" }

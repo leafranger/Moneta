@@ -7,6 +7,8 @@ Le note di ogni versione diventano il testo della release su GitHub e compaiono 
 
 ## [Non rilasciato]
 
+## [0.4.1] - 2026-12-07
+
 ### Novità
 - Debiti: le persone a 0 € si nascondono con l'occhio (di serie nascoste), e da Conti si passa a Debiti con uno swipe.
 - Eliminare una persona: nella sua pagina di modifica c'è il cestino. Se ha dei movimenti, Moneta lo dice e con "Elimina storico" li elimina insieme alla persona, dopo una seconda conferma. Funziona anche senza rete.
